@@ -7,7 +7,7 @@ use crate::{
 };
 use media_format_core::Subtitle;
 use std::path::{Path, PathBuf};
-use subtitle_core::{Cue, Work, parse, render_text};
+use subtitle_core::{Work, parse, render_text};
 use tokio::task::spawn_blocking;
 
 const CHANGED: &str = "随片字幕已变化或无法确认原件，未写入";
@@ -23,7 +23,7 @@ fn original(path: &Path, hash: blake3::Hash, remaining: &mut u64) -> Option<Vec<
     (blake3::hash(&bytes) == hash).then_some(bytes)
 }
 
-async fn source(t: &Task, hash: blake3::Hash) -> Work<(PathBuf, Vec<Cue>)> {
+async fn source(t: &Task, hash: blake3::Hash) -> Work<(PathBuf, Vec<u8>)> {
     // Fresh files can remain alongside the video for the first 45 seconds.
     // An organizer rename can leave the old stem in the per-file archive.
     let mut paths = sidecars::discover(&t.path, &t.file_id).await;
@@ -35,7 +35,7 @@ async fn source(t: &Task, hash: blake3::Hash) -> Work<(PathBuf, Vec<Cue>)> {
             if Subtitle::path(&path) == Some(Subtitle::SubRip)
                 && let Some(bytes) = original(&path, hash, &mut remaining)
             {
-                return Ok((path, parse(&bytes)?));
+                return Ok((path, bytes));
             }
         }
         Err(CHANGED)
@@ -44,37 +44,64 @@ async fn source(t: &Task, hash: blake3::Hash) -> Work<(PathBuf, Vec<Cue>)> {
     .map_err(|_| CHANGED)?
 }
 
+pub(in crate::subtitles::process) enum Outcome {
+    Keep(&'static str),
+    Correct(String, String),
+    Replace(Original),
+}
+
+pub(in crate::subtitles::process) struct Original {
+    path: PathBuf,
+    hash: blake3::Hash,
+}
+
+impl Original {
+    pub(in crate::subtitles::process) async fn verify(&self, t: &Task) -> Work<()> {
+        let path = self.path.clone();
+        let hash = self.hash;
+        let unchanged = spawn_blocking(move || {
+            let mut remaining = sidecars::MAX_BYTES;
+            original(&path, hash, &mut remaining).is_some()
+        })
+        .await
+        .map_err(|_| CHANGED)?;
+        if !unchanged || !t.valid() {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+}
+
 pub(in crate::subtitles::process) async fn inspect(
     t: &Task,
     hash: &str,
-) -> Work<(Option<String>, String)> {
+    inspector: &mut Inspector,
+) -> Work<Outcome> {
     if t.private || t.review || !t.auto_fill || !t.covered || !db::uuid(&t.file_id) || !t.valid() {
         return Err(CHANGED);
     }
     let hash = blake3::Hash::from_hex(hash).map_err(|_| CHANGED)?;
-    let (path, cues) = source(t, hash).await?;
-    if !subtitle_text::matches(&cues, &t.language, true) {
-        return Err("随片字幕与媒体库语言不符，未写入");
-    }
-    let check = Inspector::default()
-        .inspect(t, &cues)
-        .await?
-        .ok_or("随片字幕时间轴与影片不符，已保留原件等待复核")?;
-    let unchanged = spawn_blocking(move || {
-        let mut remaining = sidecars::MAX_BYTES;
-        original(&path, hash, &mut remaining).is_some()
-    })
-    .await
-    .map_err(|_| CHANGED)?;
-    if !unchanged || !t.valid() {
-        return Err(CHANGED);
-    }
+    let (path, bytes) = source(t, hash).await?;
+    let receipt = Original { path, hash };
+    let cues = parse(&bytes).unwrap_or_default();
+    let check = if subtitle_text::matches(&cues, &t.language, true) {
+        inspector.inspect(t, &cues).await?
+    } else {
+        inspector.reject_candidate();
+        None
+    };
+    // Only a failed content check is recoverable. Missing or replaced files
+    // and failed audio sampling must never authorize an outbound request.
+    receipt.verify(t).await?;
+    let Some(check) = check else {
+        return Ok(Outcome::Replace(receipt));
+    };
     if check.offset == 0 {
-        return Ok((None, check.detail.into()));
+        return Ok(Outcome::Keep(check.detail));
     }
     let content = render_text(&cues, t.duration, check.offset)?;
-    Ok((
-        Some(captions::localized(&content, false, &t.language)),
+    Ok(Outcome::Correct(
+        captions::localized(&content, false, &t.language),
         format!("随片字幕 · {} · 偏移 {} 毫秒", check.detail, check.offset),
     ))
 }

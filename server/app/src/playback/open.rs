@@ -128,7 +128,7 @@ pub async fn start(
     let file_id = field("file");
     let subtitle_mode = field("subtitleMode");
     let locale = v["language"].as_str().unwrap_or_default();
-    let (raw, companions, (mut sidecars, timed)) = tokio::join!(
+    let (raw, companions, (mut sidecars, preferences)) = tokio::join!(
         inspection::load(&path, &fp, source, disc.is_some()),
         async {
             if playlist.is_some() || r.download && r.player != "mpv" && r.mode != "auto" {
@@ -139,7 +139,7 @@ pub async fn start(
         },
         async {
             let files = media::sidecars::available(&path, &file_id, true).await;
-            let selected = subtitles::timed(
+            let selected = subtitles::preferences(
                 &subtitle_mode,
                 locale,
                 &v["generatedSubtitle"],
@@ -244,8 +244,7 @@ pub async fn start(
             "index.m3u8"
         }
     );
-    let subtitle = timed
-        .unwrap_or_else(|| subtitles::automatic(&subtitle_mode, locale, &path, &sidecars, streams));
+    let subtitle = preferences.choose(&subtitle_mode, locale, &path, &sidecars, streams);
     let names: Vec<String> = sidecars
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())

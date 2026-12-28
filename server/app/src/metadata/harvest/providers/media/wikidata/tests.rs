@@ -44,6 +44,42 @@ async fn a_slow_entity_download_can_use_the_action_api() {
 }
 
 #[tokio::test]
+async fn an_immediate_server_error_uses_the_action_api_but_rejects_wrong_or_missing_ids() {
+    for invalid in [
+        json!({"entities":[]}),
+        json!({"entities":"unavailable"}),
+        json!(false),
+    ] {
+        assert!(entity_from_response(invalid, "Q1").is_err());
+    }
+    for id in ["Q1", "Q2", ""] {
+        let result = entity_response(
+            async { Err(Failure::Transient("HTTP 503".into())) },
+            async {
+                let data = json!({"entities":{"Q1":{"id":id,"claims":{}}}});
+                entity_from_response(data, "Q1")
+            },
+        )
+        .await;
+        if id == "Q1" {
+            assert_eq!(result.ok().unwrap()["id"], id);
+        } else {
+            assert!(matches!(result, Err(Failure::Unavailable(_))));
+        }
+    }
+    for failure in [
+        Failure::format_changed(),
+        Failure::Unavailable("HTTP 429".into()),
+    ] {
+        let result = entity_response(async { Err(failure) }, async {
+            panic!("a definitive error must not trigger another request")
+        })
+        .await;
+        assert!(matches!(result, Err(Failure::Unavailable(_))));
+    }
+}
+
+#[tokio::test]
 async fn a_completed_entity_response_does_not_query_the_action_api() {
     let result = entity_response(async { Err(Failure::NotFound) }, async {
         panic!("the alternate endpoint should not be requested");

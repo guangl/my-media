@@ -1,16 +1,23 @@
 //! Match only an exact video fingerprint. Never send library paths or media.
 use super::{
-    providers::{body, client},
+    providers::{UNAVAILABLE, body, client},
     setting,
 };
 use crate::media::language;
-use reqwest::Url;
+use reqwest::{Client, Response, Url};
 use serde_json::{Value, json};
-use std::{io::SeekFrom, path::Path};
+use std::{
+    collections::HashSet,
+    io::SeekFrom,
+    path::Path,
+    time::{Duration, Instant},
+    vec::IntoIter,
+};
 use subtitle_core::{self as srt, Cue, Work};
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncSeekExt},
+    time::timeout,
 };
 
 const API: &str = "https://api.opensubtitles.com/api/v1";
@@ -41,39 +48,76 @@ pub(super) async fn fingerprint(path: &Path) -> Work<Option<(String, u64)>> {
     Ok(Some((format!("{sum:016x}"), size)))
 }
 
-pub(super) fn candidate(reply: &Value, locale: &str) -> Option<(u64, bool)> {
+const AGENT: &str = concat!("MyMedia v", env!("CARGO_PKG_VERSION"));
+const MAX_DOWNLOADS: usize = 3;
+
+pub(super) struct Candidate {
+    pub(super) id: u64,
+    pub(super) label: String,
+    pub(super) matched: bool,
+}
+
+pub(super) fn candidates(reply: &Value, locale: &str, allow_foreign: bool) -> Vec<Candidate> {
     let languages = [
         "ja", "en", "ko", "fr", "es", "de", "zh-cn", "zh", "zh-tw", "it", "pt", "pt-br", "ru",
         "th", "hi",
     ];
-    reply["data"]
-        .as_array()?
-        .iter()
+    let mut ranked: Vec<_> = reply["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|item| {
             let attr = &item["attributes"];
             if attr["moviehash_match"] != true
                 || attr["foreign_parts_only"] == true
                 || attr["machine_translated"] == true
+                || attr["ai_translated"] == true
             {
                 return None;
             }
             let tag = attr["language"].as_str()?;
+            if language::tag(tag).is_empty() {
+                return None;
+            }
             let rank = if tag.eq_ignore_ascii_case(locale) {
                 0
             } else if language::matches(tag, locale) {
                 1
             } else if language::chinese(locale) && language::chinese(tag) {
                 2
+            } else if allow_foreign {
+                3 + languages
+                    .iter()
+                    .position(|lang| tag.eq_ignore_ascii_case(lang))?
             } else {
-                3 + languages.iter().position(|lang| *lang == tag)?
+                return None;
             };
             let [file] = attr["files"].as_array()?.as_slice() else {
                 return None;
             };
-            Some((rank, file["file_id"].as_u64()?))
+            let id = file["file_id"].as_u64().filter(|id| *id > 0)?;
+            Some((rank, attr["hearing_impaired"] == true, id, tag))
         })
-        .min_by_key(|(rank, _)| *rank)
-        .map(|(rank, id)| (id, rank < 3))
+        .collect();
+    ranked.sort_by_key(|&(rank, hearing, _, _)| (rank, hearing));
+    let mut seen = HashSet::new();
+    ranked
+        .into_iter()
+        .filter(|(_, _, id, _)| seen.insert(*id))
+        .take(MAX_DOWNLOADS)
+        .map(|(rank, _, id, label)| Candidate {
+            id,
+            label: label.into(),
+            matched: rank < 3,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub(super) fn candidate(reply: &Value, locale: &str) -> Option<(u64, bool)> {
+    candidates(reply, locale, true)
+        .first()
+        .map(|row| (row.id, row.matched))
 }
 
 pub(super) fn trusted(link: &Url) -> bool {
@@ -88,52 +132,122 @@ pub(super) fn trusted(link: &Url) -> bool {
         })
 }
 
-pub(super) async fn download(
-    path: &Path,
-    locale: &str,
-    allow_foreign: bool,
-) -> Work<Option<(Vec<Cue>, bool)>> {
-    let Some(key) = setting("MYMEDIA_OPENSUBTITLES_API_KEY") else {
-        return Ok(None);
-    };
-    let Some((hash, size)) = fingerprint(path).await? else {
-        return Ok(None);
-    };
-    let http = client()?;
-    let agent = concat!("MyMedia v", env!("CARGO_PKG_VERSION"));
-    let response = http
-        .get(format!("{API}/subtitles"))
-        .header("Api-Key", &key)
-        .header("User-Agent", agent)
-        .query(&[("moviebytesize", size.to_string()), ("moviehash", hash)])
-        .send()
-        .await
-        .map_err(|_| BAD)?;
-    let reply: Value = serde_json::from_slice(&body(response).await?).map_err(|_| BAD)?;
-    let Some((id, matched)) = candidate(&reply, locale) else {
-        return Ok(None);
-    };
-    if !matched && !allow_foreign {
-        return Ok(None);
+// A lookup performs a single hash query. Reserve at most three download
+// credits, lazily, so a validated first choice never spends the others.
+pub(super) struct Search {
+    http: Client,
+    key: String,
+    downloads: Downloads,
+}
+
+pub(super) struct Downloads {
+    choices: IntoIter<Candidate>,
+    remaining: Duration,
+}
+
+async fn response_bytes(response: Response) -> Work<Vec<u8>> {
+    if response.status().is_server_error()
+        || matches!(response.status().as_u16(), 401 | 403 | 406 | 408 | 429)
+    {
+        return Err(UNAVAILABLE);
     }
+    body(response).await
+}
+
+impl Search {
+    pub(super) async fn new(path: &Path, locale: &str, allow_foreign: bool) -> Work<Option<Self>> {
+        let Some(key) = setting("MYMEDIA_OPENSUBTITLES_API_KEY") else {
+            return Ok(None);
+        };
+        let Some((hash, size)) = fingerprint(path).await? else {
+            return Ok(None);
+        };
+        let http = client()?;
+        let response = http
+            .get(format!("{API}/subtitles"))
+            .header("Api-Key", &key)
+            .header("User-Agent", AGENT)
+            .query(&[("moviebytesize", size.to_string()), ("moviehash", hash)])
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        let reply: Value =
+            serde_json::from_slice(&response_bytes(response).await?).map_err(|_| BAD)?;
+        let downloads = Downloads::new(&reply, locale, allow_foreign);
+        Ok(Some(Self {
+            http,
+            key,
+            downloads,
+        }))
+    }
+
+    pub(super) async fn next(&mut self) -> Option<Work<(Candidate, Vec<Cue>)>> {
+        let http = &self.http;
+        let key = &self.key;
+        self.downloads
+            .next(async |id| download(http, key, id).await)
+            .await
+    }
+}
+
+// Keep the quota policy independent from credentials and transport.
+impl Downloads {
+    pub(super) fn new(reply: &Value, locale: &str, allow_foreign: bool) -> Self {
+        Self {
+            choices: candidates(reply, locale, allow_foreign).into_iter(),
+            remaining: Duration::from_secs(30),
+        }
+    }
+
+    pub(super) async fn next(
+        &mut self,
+        fetch: impl AsyncFnOnce(u64) -> Work<Vec<u8>>,
+    ) -> Option<Work<(Candidate, Vec<Cue>)>> {
+        if self.remaining.is_zero() {
+            return None;
+        }
+        let choice = self.choices.next()?;
+        let start = Instant::now();
+        let result = timeout(self.remaining, fetch(choice.id))
+            .await
+            .unwrap_or(Err(UNAVAILABLE))
+            .and_then(|bytes| srt::parse(&bytes));
+        // Never retry an ambiguous ticket POST or keep spending a refused quota.
+        self.remaining = if matches!(result, Err(UNAVAILABLE)) {
+            Duration::ZERO
+        } else {
+            self.remaining.saturating_sub(start.elapsed())
+        };
+        Some(result.map(|cues| (choice, cues)))
+    }
+}
+
+async fn download(http: &Client, key: &str, id: u64) -> Work<Vec<u8>> {
     let response = http
         .post(format!("{API}/download"))
-        .header("Api-Key", &key)
-        .header("User-Agent", agent)
+        .header("Api-Key", key)
+        .header("User-Agent", AGENT)
         .json(&json!({"file_id":id,"sub_format":"srt"}))
+        .timeout(Duration::from_secs(12))
         .send()
         .await
-        .map_err(|_| BAD)?;
-    let reply: Value = serde_json::from_slice(&body(response).await?).map_err(|_| BAD)?;
+        .map_err(|_| UNAVAILABLE)?;
+    let reply: Value = serde_json::from_slice(&response_bytes(response).await?).map_err(|_| BAD)?;
     let link = Url::parse(reply["link"].as_str().ok_or(BAD)?).map_err(|_| BAD)?;
     if !trusted(&link) {
         return Err(BAD);
     }
+    // The file host receives no API key. Redirects are disabled on this client.
     let response = http
         .get(link)
-        .header("User-Agent", agent)
+        .timeout(Duration::from_secs(12))
+        .header("User-Agent", AGENT)
         .send()
         .await
         .map_err(|_| BAD)?;
-    Ok(Some((srt::parse(&body(response).await?)?, matched)))
+    if response.status().as_u16() == 429 {
+        return Err(UNAVAILABLE);
+    }
+    body(response).await
 }

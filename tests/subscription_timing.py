@@ -85,7 +85,7 @@ def jobs(db):
         rows = cur.execute("""
             SELECT c.id, c.path, f.id AS file_id, c.media_info->'generatedSubtitle' AS generated,
                    j.status, j.attempt, j.review, j.review_version, j.auto_fill, j.updated,
-                   j.detail, j.digest, j.timing_source, j.version=c.fingerprint AS current_version,
+                   j.detail, j.digest, j.timing_source, j.retry_at, j.version=c.fingerprint AS current_version,
                    c.media_info->>'subtitleTarget'=l.language AND j.language=l.language AS covered
             FROM mymedia.catalog c JOIN mymedia.library l ON l.id=c.library_id
             JOIN mymedia.edition e ON e.media_id=c.id
@@ -97,11 +97,13 @@ def jobs(db):
     return items
 
 
-def wait_jobs(db, expected):
+def wait_jobs(db, expected, *, deferred=()):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         rows = jobs(db)
-        if {name: row["status"] for name, row in rows.items()} == expected:
+        if {name: row["status"] for name, row in rows.items()} == expected and all(
+            rows[name]["retry_at"] is not None for name in deferred
+        ):
             return rows
         time.sleep(0.2)
     raise AssertionError({name: (row["status"], row["detail"]) for name, row in rows.items()})
@@ -174,7 +176,7 @@ def exercise(api, db, root, template, requests):
         "Sparse": "done",
         "Bridge": "done",
         "Harbor": "done",
-        "Conflict": "failed",
+        "Conflict": "queued",
         "Changed": "failed",
     }
     pending = wait_jobs(db, {name: "queued" if state else None for name, state in expected.items()})
@@ -202,7 +204,8 @@ def exercise(api, db, root, template, requests):
     source.unlink()
     source.symlink_to(outside)
     db.execute("UPDATE mymedia.work_limit SET slots=1 WHERE kind='subtitle'")
-    finished = wait_jobs(db, expected)
+    # A first attempt and a deferred retry both use the "queued" status.
+    finished = wait_jobs(db, expected, deferred=("Conflict",))
     for name, row in finished.items():
         if name == "Legacy":
             continue
@@ -232,7 +235,9 @@ def exercise(api, db, root, template, requests):
     assert "时间一致" in finished["Ready"]["detail"]
     assert "仅核对时间范围" in finished["Sparse"]["detail"]
     assert "时间轴" in finished["Conflict"]["detail"]
+    assert finished["Conflict"]["retry_at"] > finished["Conflict"]["updated"]
     assert "原件" in finished["Changed"]["detail"]
+    assert finished["Changed"]["retry_at"] is None
     assert source.is_symlink() and outside.read_bytes() == original and active.read_bytes() == aligned
     for name, raw in (("Coast", original), ("Ready", aligned), ("Sparse", sparse), ("Conflict", conflict)):
         archived = managed(finished[name], "original") / f"{name} (2025).en.srt"
@@ -251,15 +256,20 @@ def exercise(api, db, root, template, requests):
     assert harbor.read_bytes() == subtitles(CHINESE)
     assert not list(managed(finished["Bridge"], "active").glob("import-*.srt"))
     assert jobs(db) == finished
-    assert not requests, requests
+    assert ("GET", "/Conflict.mkv.en.srt") in requests
+    assert all(method == "GET" and path.startswith("/Conflict.mkv.") for method, path in requests)
+    assert len(requests) == len(set(requests))
 
 
 def main():
     requests = []
 
     class Trap(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
         def do_GET(self):
-            requests.append(self.command)
+            requests.append((self.command, self.path))
             self.send_error(404)
 
         do_POST = do_GET

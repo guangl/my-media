@@ -68,7 +68,9 @@ LEFT JOIN LATERAL (
     WHERE item_id=c.id AND fingerprint=c.fingerprint LIMIT 1
 ) a ON true
 LEFT JOIN LATERAL (
-    SELECT status,stage LIKE '%翻译%' OR stage LIKE '%校对%' OR detail LIKE '%翻译%' AS translating
+    SELECT CASE WHEN status='queued' AND auto_fill AND NOT review AND retry_at>now()
+                THEN 'retrying' ELSE status END AS status,
+           stage LIKE '%翻译%' OR stage LIKE '%校对%' OR detail LIKE '%翻译%' AS translating
     FROM mymedia.subtitle_job
     WHERE item_id=c.id AND version=c.fingerprint AND language=l.language LIMIT 1
 ) j ON true

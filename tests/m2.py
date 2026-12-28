@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import choose, collect_coverage, server, url, wait_for
+from harness import SCHEMA, choose, collect_coverage, server, url, wait_for
 
 gate = Event()
 started = Event()
@@ -408,7 +408,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 23 and summary["upgrades"][0]["target"] == 23
+        assert summary["runtime"]["schema"] == summary["upgrades"][0]["target"] == SCHEMA
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():

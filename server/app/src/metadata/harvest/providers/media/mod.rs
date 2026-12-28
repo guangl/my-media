@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::{Failure, request};
 use crate::metadata::harvest::collect::Source;
+use crate::metadata::reuse;
 use bangumi::Bangumi;
 pub(crate) use tmdb::Tmdb;
 pub(crate) mod bangumi;
@@ -397,7 +398,32 @@ async fn wikidata_and_links(
 
 async fn get_json(client: &Client, url: &Url) -> Result<Value, Failure> {
     let body = request(client, url, "application/json").await?;
-    serde_json::from_str(&body).map_err(|_| Failure::format_changed())
+    parse_json(&body)
+}
+
+fn parse_json(body: &str) -> Result<Value, Failure> {
+    let data = serde_json::from_str(body).map_err(|_| Failure::format_changed())?;
+    if reuse::api_error(&data) {
+        return Err(Failure::Unavailable("来源未能完成请求。".into()));
+    }
+    Ok(data)
+}
+
+// Only transport failures and retryable server errors justify a second
+// endpoint. Authentication, rate limits and identity errors are final.
+async fn with_fallback(
+    primary: Result<Value, Failure>,
+    alternate: impl Future<Output = Result<Value, Failure>>,
+) -> Result<(Value, bool), Failure> {
+    match primary {
+        Err(error @ Failure::Transient(_)) => {
+            tokio::time::timeout(Duration::from_secs(5), alternate)
+                .await
+                .unwrap_or(Err(error))
+                .map(|data| (data, true))
+        }
+        result => result.map(|data| (data, false)),
+    }
 }
 
 fn year(date: &str) -> Option<u16> {

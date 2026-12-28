@@ -1,5 +1,24 @@
-use super::{fields, languages};
+use super::{combine_details, fields, languages};
+use crate::metadata::harvest::providers::Failure;
 use serde_json::{Value, json};
+
+#[test]
+fn distinguishes_reduced_show_details_from_missing_or_conflicting_data() {
+    let show = json!({"id":27,"name":"A series"});
+    let episodes = json!([{"id":53,"season":1,"number":1,"name":"First"}]);
+    let partial = combine_details(27, Ok((show.clone(), true)), Ok(episodes.clone()));
+    assert_eq!(partial.status, "partial");
+    assert_eq!(partial.data["_embedded"]["episodeswithspecials"], episodes);
+    let missing = combine_details(27, Ok((show.clone(), true)), Err(Failure::NotFound));
+    assert!(missing.note.unwrap().contains("分集列表暂不可用"));
+    let wrong = combine_details(26, Ok((show, true)), Ok(episodes.clone()));
+    assert_eq!(wrong.status, "unavailable");
+    assert!(wrong.fields.is_empty());
+    let malformed = json!({"id":27,"name":"A series","_embedded":"invalid"});
+    let answer = combine_details(27, Ok((malformed, false)), Ok(episodes));
+    assert_eq!(answer.status, "partial");
+    assert_eq!(answer.fields["title"], "A series");
+}
 
 #[test]
 fn normalizes_tvmaze_languages_without_guessing_unknown_values() {

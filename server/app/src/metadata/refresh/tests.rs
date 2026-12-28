@@ -536,6 +536,10 @@ fn only_an_automatic_unbound_public_movie_can_use_wikidata_fallback() {
         ("path", json!("/media/[TMDBID=17]/Sintel [tmdbid=44].mkv")),
         ("fields", json!({"_remember":{"provider":"tmdb","id":"42"}})),
         ("fields", json!({"bangumiId":"123"})),
+        ("fields", json!({"imdb":"tt1234567"})),
+        ("fields", json!({"wikidata":"Q925587"})),
+        ("locked", json!(["title"])),
+        ("identification", json!({"verified":{"id":42}})),
     ] {
         let mut changed = movie.clone();
         changed[key] = value;

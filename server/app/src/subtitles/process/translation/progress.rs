@@ -26,7 +26,7 @@ pub(super) fn identity(
     file: &str,
     version: &str,
     locale: &str,
-    endpoint: [&[u8]; 2],
+    endpoint: [&[u8]; 4],
     cues: &[Cue],
 ) -> Hash {
     let mut hasher = Hasher::new();

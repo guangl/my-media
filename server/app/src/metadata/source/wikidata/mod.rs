@@ -5,7 +5,9 @@ use crate::metadata::harvest::providers::media::{
     wikidata::{claim_values, matches_kind, publication_date, search_query},
 };
 use crate::providers::valid_id;
+use reqwest::RequestBuilder;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 fn languages(locale: &str) -> Vec<String> {
     let tag = locale.replace('_', "-").to_ascii_lowercase();
@@ -83,7 +85,12 @@ pub(super) fn fields(item: &Value, id: &str, locale: &str) -> Result<Value> {
     Ok(fields)
 }
 
-fn exact_movie(item: &Value, query: &str, year: &str) -> bool {
+pub(super) fn identified(data: &Value, id: &str) -> bool {
+    let item = &data["entities"][id];
+    item["id"] == id && item["claims"].is_object() && item.get("missing").is_none()
+}
+
+fn exact_movie(item: &Value, query: &str, year: &str, locales: Option<&[String]>) -> bool {
     let query = normalized_title(query);
     !query.is_empty()
         && matches_kind(item, MediaKind::Movie)
@@ -91,13 +98,25 @@ fn exact_movie(item: &Value, query: &str, year: &str) -> bool {
         && item["labels"]
             .as_object()
             .into_iter()
-            .flat_map(|v| v.values())
-            .filter_map(|v| v["value"].as_str())
+            .flatten()
+            .filter(|(lang, _)| locales.is_none_or(|allowed| allowed.contains(lang)))
+            .filter_map(|(_, label)| label["value"].as_str())
             .chain(claim_values(item, "P1476").filter_map(|v| v["text"].as_str()))
             .any(|name| normalized_title(name) == query)
 }
 
 impl Source {
+    pub(super) fn wikidata_entities(&self, ids: &str) -> RequestBuilder {
+        self.get("/w/api.php").query(&[
+            ("format", "json"),
+            ("action", "wbgetentities"),
+            ("ids", ids),
+            ("props", "labels|descriptions|claims|sitelinks"),
+            ("sitefilter", "enwiki"),
+            ("languages", &languages(&self.lang).join("|")),
+        ])
+    }
+
     // Keep automatic matching independent of the untyped manual entity search.
     // A partial page or a missing entity cannot prove that a match is unique.
     pub(in crate::metadata) async fn wikidata_movie(
@@ -143,23 +162,30 @@ impl Source {
                     .ok_or_else(fail)
             })
             .collect::<Result<Vec<_>>>()?;
-        let details = self
-            .shared(self.get("/w/api.php").query(&[
-                ("format", "json"),
-                ("action", "wbgetentities"),
-                ("ids", &ids.join("|")),
-                ("props", "labels|descriptions|claims|sitelinks"),
-                ("sitefilter", "enwiki"),
-                ("languages", &languages(&self.lang).join("|")),
-            ]))
-            .await?;
+        let complete = |data: &Value| ids.iter().all(|id| identified(data, id));
+        let (details, locales) = match self
+            .shared_checked(self.wikidata_entities(&ids.join("|")), &complete)
+            .await
+        {
+            // Do not fan out a failed batch or infer uniqueness from a subset.
+            Err(error) if ids.len() == 1 && Self::transient(&error) => {
+                let path = format!("/wiki/Special:EntityData/{}.json", ids[0]);
+                let details = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    self.shared_checked(self.get(&path), &complete),
+                )
+                .await
+                .unwrap_or(Err(error))?;
+                // The full entity includes unrelated translations that were
+                // not requested from the primary API.
+                (details, Some(languages(&self.lang)))
+            }
+            result => (result?, None),
+        };
         let mut selected = None;
         for id in ids {
             let item = &details["entities"][id];
-            if item["id"] != id || !item["claims"].is_object() || item.get("missing").is_some() {
-                return Err(fail());
-            }
-            if exact_movie(item, title, year) {
+            if exact_movie(item, title, year, locales.as_deref()) {
                 if selected.is_some() {
                     return Ok(None);
                 }

@@ -83,7 +83,7 @@ async fn fetch(request: RequestBuilder) -> Result<Value> {
 }
 
 fn request_error(error: reqwest::Error) -> ConnectError {
-    if error.is_timeout() {
+    let result = if error.is_timeout() {
         ConnectError::deadline_exceeded("元数据来源响应超时")
     } else if let Some(status) = error.status() {
         let code = status.as_u16();
@@ -97,17 +97,26 @@ fn request_error(error: reqwest::Error) -> ConnectError {
         ConnectError::unavailable(format!("{reason}（HTTP {code}）"))
     } else {
         ConnectError::unavailable("无法连接来源或读取响应")
-    }
+    };
+    // Preserve a typed cause for retry decisions without changing the RPC
+    // status contract or retaining a URL containing credentials or search text.
+    result.with_source(error.without_url())
 }
 
 async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
     let _permit = NETWORK.acquire().await.map_err(offline)?;
-    let mut res = request
-        .send()
-        .await
-        .map_err(request_error)?
-        .error_for_status()
-        .map_err(request_error)?;
+    let response = request.send().await.map_err(request_error)?;
+    if response.status().is_server_error()
+        && response
+            .headers()
+            .contains_key(reqwest::header::RETRY_AFTER)
+    {
+        return Err(ConnectError::unavailable(format!(
+            "来源要求稍后重试（HTTP {}）",
+            response.status().as_u16()
+        )));
+    }
+    let mut res = response.error_for_status().map_err(request_error)?;
     let mut buf = vec![];
     while let Some(part) = res.chunk().await.map_err(request_error)? {
         if buf.len() + part.len() > 8 * 1024 * 1024 {
@@ -119,6 +128,18 @@ async fn fetch_bytes(request: RequestBuilder) -> Result<Vec<u8>> {
 }
 
 impl Source {
+    pub(in crate::metadata) fn transient(error: &ConnectError) -> bool {
+        error.source_arc().is_some_and(|cause| {
+            cause.downcast_ref::<reqwest::Error>().is_some_and(|e| {
+                e.is_timeout()
+                    || e.is_connect()
+                    || e.is_body()
+                    || e.is_request() && e.status().is_none()
+                    || e.status().is_some_and(|status| status.is_server_error())
+            })
+        })
+    }
+
     pub(super) async fn find_episode(&self, tvdb: u32) -> Result<Value> {
         self.shared(
             self.get(&format!("/find/{tvdb}"))

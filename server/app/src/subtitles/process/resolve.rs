@@ -6,10 +6,17 @@ use super::{
 use crate::{
     db, library,
     media::{captions, language, subtitle_text},
-    subtitles::{Task, opensubtitles, providers},
+    subtitles::{Task, opensubtitles, providers, setting},
 };
 use std::path::Path;
-use subtitle_core::{self as srt, Work};
+use subtitle_core::{self as srt, Cue, Work};
+
+fn private(t: &Task) -> bool {
+    t.private
+        || Path::new(&t.path)
+            .iter()
+            .any(|part| part == ".private-video")
+}
 
 fn target_labels(locale: &str) -> Vec<&str> {
     let tag = language::tag(locale);
@@ -28,29 +35,25 @@ fn target_labels(locale: &str) -> Vec<&str> {
     labels
 }
 
-async fn lookup(
+// A bad label, broken SRT or wrong edition rejects this candidate, never a
+// different provider. A stale task or broken audio sampler still stops the job.
+async fn validate(
     t: &Task,
     label: &str,
     target: bool,
-    search: &mut providers::Search,
+    cues: Vec<Cue>,
     inspector: &mut timing::Inspector,
 ) -> Work<Option<Track>> {
-    if !t.valid() {
-        return Err("文件已变化");
+    if !subtitle_text::matches(&cues, label, true) {
+        inspector.reject_candidate();
+        return Ok(None);
     }
-    let cues = match search.find(Path::new(&t.path), label).await {
-        Ok(Some(cues)) => cues,
-        Err(message) => {
-            tracing::warn!(language = label, message, "subtitle lookup failed");
-            return Ok(None);
-        }
-        _ => return Ok(None),
-    };
     let Some(check) = inspector.inspect(t, &cues).await? else {
         return Ok(None);
     };
     let matched = subtitle_text::matches(&cues, &t.language, target);
     if target && !matched {
+        inspector.reject_candidate();
         return Ok(None);
     }
     Ok(Some(Track {
@@ -60,69 +63,153 @@ async fn lookup(
     }))
 }
 
-async fn resolve(pool: &db::Db, t: &Task) -> Work<(Track, &'static str)> {
-    let mut inspector = timing::Inspector::default();
-    t.stage(pool, "核对本地字幕、内封轨和时间轴").await?;
-    let local = match local::find(t, &mut inspector).await? {
-        Some(track) if track.matched => return Ok((track, "匹配本地字幕")),
-        other => other,
-    };
-    t.stage(pool, "查找媒体库语言字幕").await?;
-    let mut search = providers::Search::new(!t.private);
-    let labels = target_labels(&t.language);
-    for label in &labels {
-        if let Some(track) = lookup(t, label, true, &mut search, &mut inspector).await? {
-            return Ok((track, "匹配同名字幕"));
-        }
+fn skipped(inspector: &mut timing::Inspector, message: &'static str) {
+    if message != providers::UNAVAILABLE {
+        inspector.reject_candidate();
     }
+    tracing::warn!(
+        message,
+        "skipping unavailable or invalid subtitle candidate"
+    );
+}
+
+async fn named(
+    pool: &db::Db,
+    t: &Task,
+    labels: &[&str],
+    target: bool,
+    sources: &mut [providers::Source],
+    inspector: &mut timing::Inspector,
+) -> Work<Option<Track>> {
     let path = Path::new(&t.path);
-    if !t.private {
-        if !t.valid() {
-            return Err("文件已变化");
-        }
-        match opensubtitles::download(path, &t.language, local.is_none()).await {
-            Ok(Some((cues, label))) => {
-                if let Some(check) = inspector.inspect(t, &cues).await? {
-                    let matched = subtitle_text::matches(&cues, &t.language, label);
-                    if matched || local.is_none() {
-                        return Ok((
-                            Track {
-                                cues,
-                                check,
-                                matched,
-                            },
-                            if matched {
-                                "指纹匹配字幕"
-                            } else {
-                                "外语字幕下载翻译"
-                            },
-                        ));
+    // Try all local aliases before sending a basename outside the library.
+    for source in sources {
+        for label in labels {
+            if !source.available() {
+                break;
+            }
+            if !t.valid() {
+                return Err("文件已变化");
+            }
+            if source.remote() {
+                t.stage(pool, "下载并验收同名字幕").await?;
+            }
+            match source.read(path, label).await {
+                Ok(Some(cues)) => {
+                    if let Some(track) = validate(t, label, target, cues, inspector).await? {
+                        return Ok(Some(track));
                     }
                 }
+                Ok(None) => {}
+                Err(message) => skipped(inspector, message),
             }
-            Err(message) => tracing::warn!(message, "subtitle provider unavailable"),
-            _ => {}
         }
+    }
+    Ok(None)
+}
+
+async fn fingerprint(
+    pool: &db::Db,
+    t: &Task,
+    allow_foreign: bool,
+    inspector: &mut timing::Inspector,
+) -> Work<Option<Track>> {
+    if private(t) || setting("MYMEDIA_OPENSUBTITLES_API_KEY").is_none() {
+        return Ok(None);
+    }
+    t.stage(pool, "查找指纹匹配字幕").await?;
+    let mut search =
+        match opensubtitles::Search::new(Path::new(&t.path), &t.language, allow_foreign).await {
+            Ok(Some(search)) => search,
+            Ok(None) => return Ok(None),
+            Err(message) => {
+                skipped(inspector, message);
+                return Ok(None);
+            }
+        };
+    loop {
+        t.stage(pool, "下载并验收指纹匹配字幕").await?;
+        match search.next().await {
+            Some(Ok((choice, cues))) => {
+                if let Some(track) =
+                    validate(t, &choice.label, choice.matched, cues, inspector).await?
+                {
+                    return Ok(Some(track));
+                }
+            }
+            Some(Err(message)) => skipped(inspector, message),
+            None => return Ok(None),
+        }
+    }
+}
+
+async fn resolve(
+    pool: &db::Db,
+    t: &Task,
+    inspector: &mut timing::Inspector,
+) -> Work<(Track, &'static str)> {
+    // A rejected arrival already came from the local/archived inventory.
+    // Never treat its normalized import as a second, independent source.
+    let local = if t.timing_source.is_some() {
+        None
+    } else {
+        t.stage(pool, "核对本地字幕、内封轨和时间轴").await?;
+        match local::find(t, inspector).await? {
+            Some(track) if track.matched => return Ok((track, "匹配本地字幕")),
+            other => other,
+        }
+    };
+    t.stage(pool, "查找媒体库语言字幕").await?;
+    let mut sources = providers::named_sources(!private(t));
+    let labels = target_labels(&t.language);
+    if let Some(track) = named(pool, t, &labels, true, &mut sources, inspector).await? {
+        return Ok((track, "匹配同名字幕"));
+    }
+    if let Some(track) = fingerprint(pool, t, local.is_none(), inspector).await? {
+        let source = if track.matched {
+            "指纹匹配字幕"
+        } else {
+            "外语字幕下载翻译"
+        };
+        return Ok((track, source));
     }
     if let Some(track) = local {
         return Ok((track, "字幕翻译"));
     }
     t.stage(pool, "查找可翻译的字幕").await?;
-    for label in [
+    let foreign: Vec<_> = [
         "ja", "en", "ko", "fr", "es", "de", "zh", "it", "pt", "ru", "th", "hi",
-    ] {
-        if !labels.contains(&label)
-            && let Some(track) = lookup(t, label, false, &mut search, &mut inspector).await?
-        {
-            return Ok((track, "外语字幕下载翻译"));
-        }
+    ]
+    .into_iter()
+    .filter(|label| !labels.contains(label))
+    .collect();
+    if let Some(track) = named(pool, t, &foreign, false, &mut sources, inspector).await? {
+        return Ok((track, "外语字幕下载翻译"));
     }
-    if inspector.rejected() && crate::subtitles::setting("MYMEDIA_WHISPER_MODEL").is_none() {
-        return Err("候选字幕与视频时间不符，未写入。可配置本地 Whisper 转写");
+    if setting("MYMEDIA_WHISPER_MODEL").is_none() {
+        return Err(if inspector.rejected() {
+            providers::REJECTED
+        } else {
+            providers::UNAVAILABLE
+        });
     }
     t.stage(pool, "本地音轨转写").await?;
-    let cues = transcribe(path).await?;
-    let check = timing::native(&cues, t.duration).ok_or("转写字幕时间超出视频范围")?;
+    let cues = match transcribe(Path::new(&t.path)).await {
+        Err(reason) if t.auto_fill => {
+            tracing::warn!(reason, "本地转写未完成，保留自动查找字幕的任务");
+            return Err(if inspector.rejected() {
+                providers::REJECTED
+            } else {
+                providers::TRANSCRIPTION_FAILED
+            });
+        }
+        result => result?,
+    };
+    let check = timing::native(&cues, t.duration).ok_or(if t.auto_fill {
+        providers::REJECTED
+    } else {
+        "转写字幕时间超出视频范围"
+    })?;
     let matched = subtitle_text::matches(&cues, &t.language, false);
     Ok((
         Track {
@@ -138,11 +225,15 @@ async fn resolve(pool: &db::Db, t: &Task) -> Work<(Track, &'static str)> {
     ))
 }
 
-pub(super) async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
-    let (mut track, source) = resolve(pool, t).await?;
+pub(super) async fn produce(
+    pool: &db::Db,
+    t: &Task,
+    inspector: &mut timing::Inspector,
+) -> Work<(String, String)> {
+    let (mut track, source) = resolve(pool, t, inspector).await?;
     let mut reviewed = false;
     if !track.matched {
-        if t.private && !library::private_auto_captions(&t.root) {
+        if private(t) && !library::private_auto_captions(&t.root) {
             return Err("私密库未启用台词翻译，已保留原文件");
         }
         reviewed = translation::translate(pool, t, &mut track.cues).await?;

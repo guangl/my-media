@@ -1,8 +1,8 @@
-use super::{Inspector, checked, native, whisper};
+use super::{Inspector, checked, identity, native, whisper};
 use crate::{media::version, subtitles::Task};
 use serde_json::json;
 use std::{env, fs, path::Path, process::Command, thread};
-use subtitle_core::{Cue, timing::Alignment};
+use subtitle_core::{Cue, parse, timing::Alignment};
 use tempfile::tempdir;
 
 fn line(start: i64) -> Cue {
@@ -11,6 +11,21 @@ fn line(start: i64) -> Cue {
         end: start + 1000,
         text: "Hello".into(),
     }
+}
+
+#[test]
+fn identifies_the_same_rejected_track_across_repackaged_srt_files() {
+    let first = parse(b"1\n00:00:00,500 --> 00:00:01,500\nHello\n").unwrap();
+    let repacked = parse(b"\xef\xbb\xbf9\r\n00:00:00.500 --> 00:00:01.500\r\nHello\r\n").unwrap();
+    assert_eq!(identity(&first), identity(&repacked));
+    assert_ne!(identity(&first), identity(&[line(600)]));
+    let mut inspector = Inspector::default();
+    inspector.reject_candidate();
+    assert!(inspector.rejected() && inspector.refused.is_empty());
+    inspector.reject_timeline(&first);
+    inspector.reject_timeline(&repacked);
+    assert_eq!(inspector.refused.len(), 1);
+    assert!(inspector.rejected());
 }
 
 #[test]
@@ -141,6 +156,15 @@ async fn seeks_three_regions_and_reuses_evidence_across_candidates() {
     }
     assert!(inspector.inspect(&task, &cues).await.unwrap().is_none());
     assert_eq!(inspector.samples.len(), 3);
+    // A replacement with too little timing evidence must not undo a
+    // confirmed cut mismatch, even though the new lines are in range.
+    assert!(
+        inspector
+            .inspect(&task, &[line(4000)])
+            .await
+            .unwrap()
+            .is_none()
+    );
     let cached = inspector.samples.as_ptr();
     for cue in &mut cues[8..] {
         *cue = line(cue.start - 2000);

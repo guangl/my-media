@@ -2,7 +2,11 @@
 use super::{output, tool};
 use crate::{media, subtitles::Task};
 use serde_json::Value;
-use std::time::Duration;
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 use subtitle_core::{
     Cue, Work,
     timing::{Alignment, Sample, compare, within},
@@ -34,19 +38,63 @@ pub(super) struct Inspector {
     speech: whisper::Evidence,
     version: String,
     rejected: bool,
+    refused: HashSet<blake3::Hash>,
+    rejected_sources: BTreeMap<String, String>,
+    conflict: bool,
+}
+
+// Compare parsed cues, so changing the BOM, line endings or sequence numbers
+// cannot make a rejected subtitle look new at another provider.
+fn identity(cues: &[Cue]) -> blake3::Hash {
+    let mut hash = blake3::Hasher::new();
+    for cue in cues {
+        hash.update(&cue.start.to_le_bytes());
+        hash.update(&cue.end.to_le_bytes());
+        hash.update(cue.text.trim().as_bytes());
+        hash.update(&[0]);
+    }
+    hash.finalize()
 }
 
 impl Inspector {
+    pub(super) fn reject_file(&mut self, path: &Path, bytes: &[u8]) {
+        self.rejected_sources.insert(
+            media::captions::sidecar_key(path),
+            blake3::hash(bytes).to_hex().to_string(),
+        );
+    }
+
+    pub(super) fn rejected_sources(&self) -> Option<String> {
+        (!self.rejected_sources.is_empty())
+            .then(|| serde_json::to_string(&self.rejected_sources).ok())
+            .flatten()
+    }
+
     pub(super) fn rejected(&self) -> bool {
         self.rejected
+    }
+
+    // A language label belongs to the individual source. Another station can
+    // correctly identify those same cues and make them usable for translation.
+    pub(super) fn reject_candidate(&mut self) {
+        self.rejected = true;
+    }
+
+    // A timing failure belongs to the cues regardless of the source label.
+    fn reject_timeline(&mut self, cues: &[Cue]) {
+        self.reject_candidate();
+        self.refused.insert(identity(cues));
     }
 
     pub(super) async fn inspect(&mut self, t: &Task, cues: &[Cue]) -> Work<Option<Check>> {
         if !t.valid() || (!self.version.is_empty() && self.version != t.version) {
             return Err("核对字幕时影片已变化");
         }
+        if !self.refused.is_empty() && self.refused.contains(&identity(cues)) {
+            return Ok(None);
+        }
         if !within(cues, t.duration, 0) {
-            self.rejected = true;
+            self.reject_timeline(cues);
             return Ok(None);
         }
         // At least two independent windows with three spans each are needed.
@@ -75,7 +123,15 @@ impl Inspector {
         if !t.valid() {
             return Err("核对字幕时影片已变化");
         }
-        let mut result = checked(cues, t.duration, spoken.unwrap_or(alignment));
+        let evidence = spoken.unwrap_or(alignment);
+        self.conflict |= evidence == Alignment::Conflict;
+        // Once different cuts have been observed, bounds alone cannot prove
+        // that a replacement belongs to the video.
+        let mut result = if self.conflict && evidence == Alignment::Inconclusive {
+            None
+        } else {
+            checked(cues, t.duration, evidence)
+        };
         if spoken.is_some()
             && let Some(check) = &mut result
         {
@@ -85,7 +141,9 @@ impl Inspector {
                 "已按两段原声对白校时"
             };
         }
-        self.rejected |= result.is_none();
+        if result.is_none() {
+            self.reject_timeline(cues);
+        }
         Ok(result)
     }
 }

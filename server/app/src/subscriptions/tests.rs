@@ -173,6 +173,7 @@ fn requires_playable_tracks_matching_episodes_and_a_finished_library_language_jo
                 "failed",
                 "running",
                 "queued",
+                "retrying",
                 "/private/path",
             ][..],
         ),
@@ -187,6 +188,13 @@ fn requires_playable_tracks_matching_episodes_and_a_finished_library_language_jo
         }
     }
     let mut record = facts();
+    record["subtitles"] = json!("retrying");
+    assert_eq!(
+        evidence(record.clone()).check(&job)["reason"],
+        "字幕尚未通过验收，等待自动重试"
+    );
+    record["translating"] = json!(true);
+    assert_eq!(evidence(record.clone()).check(&job)["stage"], "translation");
     record["subtitles"] = Value::Null;
     assert_eq!(evidence(record.clone()).check(&job)["ready"], true);
     record["subtitles"] = json!("running");

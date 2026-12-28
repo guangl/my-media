@@ -61,6 +61,102 @@ fn external_key(name: &str) -> String {
     )
 }
 
+#[derive(Default)]
+pub(in crate::playback) struct Preferences {
+    timed: Option<String>,
+    fallback: Option<PathBuf>,
+    excluded: Vec<PathBuf>,
+}
+
+impl Preferences {
+    pub(in crate::playback) fn choose(
+        self,
+        mode: &str,
+        locale: &str,
+        video: &str,
+        files: &[PathBuf],
+        streams: &[Value],
+    ) -> String {
+        if let Some(key) = self.timed {
+            return key;
+        }
+        if self.excluded.is_empty() && self.fallback.is_none() {
+            return automatic(mode, locale, video, files, streams);
+        }
+        // Filter only the automatic choice. The original paths and ordinals
+        // remain available in the session for explicit user selection.
+        let mut eligible: Vec<_> = files
+            .iter()
+            .filter(|file| !self.excluded.contains(file))
+            .cloned()
+            .collect();
+        if let Some(copy) = self.fallback {
+            // A newly supplied full track wins ties with the fallback.
+            eligible.sort_by_key(|file| *file == copy);
+        }
+        automatic(mode, locale, video, &eligible, streams)
+    }
+}
+
+pub(in crate::playback) async fn preferences(
+    mode: &str,
+    locale: &str,
+    generated: &Value,
+    sidecars: &[PathBuf],
+    managed: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+) -> Preferences {
+    if mode != "zh" || sidecars.is_empty() {
+        return Preferences::default();
+    }
+    let Some(rejected) = generated["rejectedSources"]
+        .as_object()
+        .filter(|s| !s.is_empty())
+    else {
+        return Preferences {
+            timed: timed(mode, locale, generated, sidecars, managed).await,
+            ..Default::default()
+        };
+    };
+    let tag = language::tag(generated["tag"].as_str().unwrap_or_default());
+    if tag.is_empty() || generated["tag"] != tag {
+        return Preferences::default();
+    }
+    let matches = language::tag(locale) == tag;
+    let output = generated["digest"]
+        .as_str()
+        .and_then(|s| blake3::Hash::from_hex(s).ok());
+    let candidates: Vec<_> = sidecars
+        .iter()
+        .filter_map(|file| {
+            let digest = rejected.get(&captions::sidecar_key(file))?.as_str()?;
+            Some((file.clone(), blake3::Hash::from_hex(digest).ok()?))
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let mut preferences = Preferences::default();
+        let mut edited = false;
+        for (file, original) in candidates {
+            // Changing script preferences cannot repair a rejected timeline.
+            // A manually corrected file, on the other hand, is a new source.
+            match captions::sidecar_digest(&file) {
+                Some(current) if current != original => edited = true,
+                _ => preferences.excluded.push(file),
+            }
+        }
+        if let Some(dir) = managed() {
+            let copy = dir.join(format!("mymedia.{tag}.srt"));
+            if !matches || edited || output.is_none() || captions::sidecar_digest(&copy) != output {
+                preferences.excluded.push(copy);
+            } else {
+                preferences.fallback = Some(copy);
+            }
+        }
+        preferences
+    })
+    .await
+    .unwrap_or_default()
+}
+
 // Only elevate the generated copy linked to this file and this language.
 // The list and ordinals stay intact for users choosing a different track.
 pub(in crate::playback) async fn timed(

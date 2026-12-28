@@ -85,7 +85,10 @@ impl Evidence {
             Some("failed") if self.translating => {
                 pending("translation", "字幕翻译或校对失败，等待复查")
             }
-            Some("queued") if self.translating => pending("translation", "等待字幕翻译重试"),
+            Some("queued" | "retrying") if self.translating => {
+                pending("translation", "等待字幕翻译重试")
+            }
+            Some("retrying") => pending("subtitles", "字幕尚未通过验收，等待自动重试"),
             Some("failed") => pending("subtitles", "字幕处理失败，等待复查"),
             Some("paused") => pending("subtitles", "字幕处理已暂停"),
             Some("cancelled") => pending("subtitles", "字幕处理已取消"),

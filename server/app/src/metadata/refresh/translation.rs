@@ -278,8 +278,13 @@ pub(super) async fn translate(
     }
     let configured = if missing.is_empty() {
         true
-    } else if let Some(values) =
-        automatic::translate(&job.library_id, &job.language, &missing).await
+    } else if let Some(values) = automatic::translate(
+        &job.library_id,
+        &job.language,
+        &missing,
+        job.public_translation && job.provider != "av",
+    )
+    .await
     {
         reused.extend(values);
         true

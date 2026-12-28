@@ -1,8 +1,15 @@
 use super::{Endpoint, Failure, Reply, Request};
-use axum::{Json, Router, http::StatusCode, routing::post};
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode, Uri},
+    routing::post,
+};
 use reqwest::{Client, Method, header::AUTHORIZATION};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::net::TcpListener;
 
 #[test]
@@ -39,6 +46,137 @@ fn rejects_invalid_addresses_and_tokens() {
     for token in ["", "invalid space", "invalid\r\nheader", "非 ASCII"] {
         assert!(Endpoint::from_base("https://example.org", token.into()).is_err());
     }
+}
+
+#[test]
+fn standby_requires_a_complete_distinct_endpoint_and_partitions_caches() {
+    let primary = || Endpoint::from_base("https://example.org", "one".into()).unwrap();
+    for (base, token) in [
+        (None, Some("two")),
+        (Some("https://two.test"), None),
+        (Some("https://two.test"), Some("bad token")),
+        (Some("https://example.org//"), Some("two")),
+        (Some("https://two.test/?x"), Some("two")),
+    ] {
+        let endpoint = primary().configure_standby(base.map(String::from), token.map(String::from));
+        assert!(endpoint.standby.is_none());
+        assert_eq!(endpoint.cache_identity(), primary().cache_identity());
+    }
+    let alternate = |token: &str| {
+        primary().configure_standby(Some("https://two.test/alt".into()), Some(token.into()))
+    };
+    assert_ne!(
+        alternate("two").cache_identity(),
+        primary().cache_identity()
+    );
+    assert_ne!(
+        alternate("two").cache_identity(),
+        alternate("rotated").cache_identity()
+    );
+    let explicit = Endpoint::metadata_override(
+        Some("https://metadata.test/translate".into()),
+        Some("dedicated".into()),
+        || Ok(alternate("two")),
+    )
+    .unwrap();
+    assert!(explicit.standby.is_none());
+    for code in ["timeout", "interrupted", "invalid_json"] {
+        assert!(!Failure::local(code, "test").can_switch());
+    }
+    assert!(Failure::local("connect", "test").can_switch());
+}
+
+#[tokio::test]
+async fn standby_obeys_vetoes_rechecks_the_lease_and_switches_back() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let endpoint = Endpoint::from_base(&base, "primary".into())
+        .unwrap()
+        .configure_standby(Some(format!("{base}/backup")), Some("secondary".into()));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    let handler = post(
+        move |uri: Uri, headers: HeaderMap, Json(body): Json<Value>| {
+            let seen = Arc::clone(&seen);
+            async move {
+                let backup = uri.path() == "/backup/translate";
+                let token = if backup {
+                    "Bearer secondary"
+                } else {
+                    "Bearer primary"
+                };
+                assert_eq!(headers[AUTHORIZATION], token);
+                let text = body["texts"][0].as_str().unwrap();
+                seen.lock().unwrap().push((text.to_owned(), backup));
+                let (status, response) = match text {
+                    "auth" => (401, json!({})),
+                    "timeout" => (504, json!({})),
+                    "veto" => (429, json!({"error":{"retryable":false}})),
+                    "quota" => (502, json!({"error":{"code":"provider_quota"}})),
+                    "count" => (200, json!({"translations":[]})),
+                    "stale" | "both" => (503, json!({})),
+                    "outage" if !backup => (503, json!({})),
+                    "return" if backup => (429, json!({})),
+                    _ => (200, json!({"translations":["成功"]})),
+                };
+                (StatusCode::from_u16(status).unwrap(), Json(response))
+            }
+        },
+    );
+    let app = Router::new()
+        .route("/translate", handler.clone())
+        .route("/backup/translate", handler);
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = Client::builder().no_proxy().build().unwrap();
+    let request = |text: &str| Request {
+        target_language: "zh-CN".into(),
+        texts: vec![text.into()],
+        ..Request::default()
+    };
+    let verify = |text: &str, order: &[bool]| {
+        let expected: Vec<_> = order
+            .iter()
+            .map(|&backup| (text.to_owned(), backup))
+            .collect();
+        assert_eq!(std::mem::take(&mut *calls.lock().unwrap()), expected);
+    };
+    for text in ["auth", "timeout", "veto", "quota", "count"] {
+        assert!(
+            endpoint
+                .send::<String>(&client, &request(text))
+                .await
+                .is_err()
+        );
+        verify(text, &[false]);
+    }
+    let stale = endpoint
+        .send_checked::<String>(&client, &request("stale"), async || Err("stopped"))
+        .await
+        .unwrap_err();
+    assert_eq!(stale.message, "stopped");
+    verify("stale", &[false]);
+    assert!(
+        endpoint
+            .send::<String>(&client, &request("both"))
+            .await
+            .unwrap_err()
+            .retryable
+    );
+    verify("both", &[false, true]);
+    for (text, order) in [
+        ("outage", &[false, true][..]),
+        ("next", &[true]),
+        ("return", &[true, false]),
+        ("normal", &[false]),
+    ] {
+        let result = endpoint
+            .send::<String>(&client, &request(text))
+            .await
+            .unwrap();
+        assert_eq!(result.translations, ["成功"]);
+        verify(text, order);
+    }
+    task.abort();
 }
 
 #[test]

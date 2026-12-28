@@ -29,6 +29,21 @@ struct Entry {
 // Waiting on the same key never holds a database connection.
 static BUCKETS: [Mutex<VecDeque<Entry>>; 128] = [const { Mutex::const_new(VecDeque::new()) }; 128];
 
+// HTTP success alone does not mean a provider returned usable data. Recognize
+// error envelopes before caching them, including a previously persisted result.
+pub(super) fn api_error(value: &Value) -> bool {
+    value["success"] == false
+        || value
+            .get("error")
+            .is_some_and(|error| !error.is_null() && error != false && error != 0 && error != "")
+        || value["errors"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+        || value["status"]
+            .as_u64()
+            .is_some_and(|s| (400..600).contains(&s))
+}
+
 pub(super) async fn recent<E>(
     key: blake3::Hash,
     fetch: impl Future<Output = Result<Option<String>, E>>,
@@ -46,7 +61,8 @@ pub(super) async fn recent<E>(
     let size = |v: &Option<String>| v.as_ref().map_or(0, String::len);
     if text.as_ref().is_none_or(|body| {
         body.len() <= 512 * 1024
-            && serde_json::from_str::<Value>(body).is_ok_and(|v| v.is_object() || v.is_array())
+            && serde_json::from_str::<Value>(body)
+                .is_ok_and(|v| v.is_array() || v.is_object() && !api_error(&v))
     }) {
         while bucket.len() >= 32
             || bucket.iter().map(|e| size(&e.text)).sum::<usize>() + size(&text) > 512 * 1024

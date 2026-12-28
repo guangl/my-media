@@ -19,7 +19,7 @@ const BATCH: usize = 12;
 
 pub(super) async fn translate(pool: &db::Db, task: &Task, cues: &mut [Cue]) -> Work<bool> {
     let target = providers::target_language(&task.language);
-    let endpoint = Endpoint::try_shared()?;
+    let endpoint = Endpoint::try_shared()?.with_standby(task.auto_fill && !task.private);
     let client = providers::client()
         .map_err(|_| "无法初始化翻译连接。请检查系统证书和网络配置后重启片屿")?;
     let key = task.auto_fill.then(|| {
@@ -107,12 +107,15 @@ async fn send(
         if task.private && !task.auto_fill && !library::private_auto_captions(&task.root) {
             return Err("私密库未启用台词翻译，已保留原文件");
         }
-        match endpoint.send(client, request).await {
+        match endpoint
+            .send_checked(client, request, async || task.stage(pool, stage).await)
+            .await
+        {
             Ok(result) => return Ok(result),
             Err(failure) if failure.retryable && wait != 3 => continue,
             Err(failure) => {
                 tracing::warn!(?failure, "字幕翻译失败，保留原文件");
-                if task.auto_fill && failure.retryable {
+                if task.auto_fill && failure.can_switch() {
                     return Err(providers::BUSY);
                 }
                 return Err(failure.message);

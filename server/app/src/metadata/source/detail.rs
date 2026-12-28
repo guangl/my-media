@@ -5,6 +5,8 @@ use crate::metadata::harvest::providers::media::tvmaze::plain_summary;
 use crate::providers::valid_id;
 use connectrpc::ConnectError;
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 
 pub(super) fn names(v: &Value) -> String {
     v.as_array()
@@ -17,6 +19,50 @@ pub(super) fn names(v: &Value) -> String {
 }
 
 impl Source {
+    // Extended work responses can fail independently of the base endpoint.
+    // Retry once with the same service, credentials, language and established ID.
+    async fn work_response(&self, path: &str, id: &str) -> Result<Arc<Value>> {
+        // Some legacy primary responses omit their ID. An explicit conflicting
+        // one must never be persisted, even if the next refresh would reject it.
+        let consistent = |data: &Value| {
+            let item = if self.name == "wikidata" {
+                &data["entities"][id]
+            } else {
+                data
+            };
+            item.is_object()
+                && item.get("missing").is_none()
+                && item.get("id").is_none_or(|value| string(value) == id)
+        };
+        let error = match self.shared_checked(self.get(path), &consistent).await {
+            Err(error) if Self::transient(&error) => error,
+            result => return result,
+        };
+        let request = match self.name.as_str() {
+            "tmdb" => self.get(&format!("/{}/{id}", self.kind)),
+            "tvmaze" => self.get(&format!("/shows/{id}")),
+            "wikidata" => self.wikidata_entities(id),
+            _ => return Err(error),
+        };
+        let same_work = |data: &Value| {
+            if self.name == "wikidata" {
+                return wikidata::identified(data, id);
+            }
+            let key = if self.name == "tmdb" && self.kind == "movie" {
+                "title"
+            } else {
+                "name"
+            };
+            string(&data["id"]) == id && data[key].as_str().is_some_and(|s| !s.trim().is_empty())
+        };
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            self.shared_checked(request, &same_work),
+        )
+        .await
+        .unwrap_or(Err(error))
+    }
+
     pub(in crate::metadata) async fn detail(
         &self,
         id: &str,
@@ -41,15 +87,12 @@ impl Source {
             "tvmaze" => format!("/shows/{id}?embed=cast"),
             _ => format!("/wiki/Special:EntityData/{id}.json"),
         };
-        let v = self.shared(self.get(&path)).await?;
+        let v = self.work_response(&path, id).await?;
         if self.name == "wikidata" {
             let entity = &v["entities"][id];
             return wikidata::fields(entity, id, &self.lang);
         }
         let c = self.candidate(&v);
-        if !c.external_id.is_empty() && c.external_id != id {
-            return Err(fail());
-        }
         let poster = match self.name.as_str() {
             "tmdb" => c.poster.replacen("/t/p/w500/", "/t/p/original/", 1),
             "bangumi" => first(&v["images"], &["large", "common", "medium"]),

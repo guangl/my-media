@@ -108,13 +108,17 @@ pub(in crate::metadata) async fn translate(
     library: &str,
     language: &str,
     texts: &Texts,
+    allow_standby: bool,
 ) -> Option<Texts> {
-    static SETTINGS: LazyLock<LanguageSettings> = LazyLock::new(LanguageSettings::new);
-    if !SETTINGS.can_translate() {
+    static PUBLIC: LazyLock<LanguageSettings> =
+        LazyLock::new(|| LanguageSettings::with_automatic_fallback(true));
+    static PRIVATE: LazyLock<LanguageSettings> = LazyLock::new(LanguageSettings::new);
+    let settings = if allow_standby { &PUBLIC } else { &PRIVATE };
+    if !settings.can_translate() {
         return None;
     }
     Some(
-        SETTINGS
+        settings
             .localize(
                 &CLIENT,
                 library,

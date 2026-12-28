@@ -36,12 +36,8 @@ pub(super) async fn lookup(client: &Client, code: &Identifier) -> Source {
         (Ok(details), Ok(fallback)) => (details, fallback),
         (Ok(details), Err(_)) => (details, &Value::Null),
         (Err(_), Ok(fallback)) if content_id.is_some() => (&Value::Null, fallback),
-        (Err(error @ Failure::Unavailable(_)), _) => {
-            return Source::failure(
-                NAME,
-                &combined_url,
-                Failure::Unavailable(error.description().into()),
-            );
+        (Err(error @ (Failure::Unavailable(_) | Failure::Transient(_))), _) => {
+            return Source::failure(NAME, &combined_url, error.clone());
         }
         (_, Err(error)) => return Source::failure(NAME, &dvd_url, error.clone()),
         _ => return Source::failure(NAME, &combined_url, Failure::format_changed()),

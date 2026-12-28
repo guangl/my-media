@@ -9,9 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import server, url, wait_for, wait_for_idle_library
-
-SCHEMA = 25
+from harness import SCHEMA, server, url, wait_for, wait_for_idle_library
 
 
 def check_subtitle_ownership(db, item, script):
@@ -83,13 +81,18 @@ def check_subtitle_batches(db, item, source):
         cur.execute("UPDATE mymedia.work_limit SET retries=0,delay=5 WHERE kind='subtitle'")
         cur.execute("""UPDATE mymedia.subtitle_job SET status='queued',auto_fill=true,
             version=%s,digest=NULL WHERE item_id=%s""", (fp, item))
-        for name, types in [("claim", "bool"), ("retry", "text"), ("finish", "text,text,text,bool,text,text"),
+        for name, types in [("claim", "bool"), ("retry", "text"), ("defer", "text,text,bool,text,text,bool"),
+                            ("finish", "text,text,text,bool,text,text"),
                             ("stage", "text,text,float8,text,text,text,text,bool,bool,bool,bool,bool,text,text")]:
             cur.execute(f"PREPARE batch_{name}({types}) AS " + (source / (name + ".sql")).read_text())
 
         def claim():
             row = cur.execute("EXECUTE batch_claim(false)").fetchone()
             return json.loads(row[0]) if row else None
+
+        def defer(t, busy=False):
+            return cur.execute("""EXECUTE batch_defer(%s,'等待备用字幕',%s,%s,%s,%s)""",
+                               (t["lease"], busy, t["path"], t["root"], t["private"])).rowcount
 
         def stage(t, enabled=True, valid=True):
             row = cur.execute("""EXECUTE batch_stage(%s,'翻译',1,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
@@ -108,6 +111,10 @@ def check_subtitle_batches(db, item, source):
                 assert denied["private"] and not denied["path"] and denied["timing_source"] is None
             task = claim()
             assert task["covered"] and task["timing_source"] == digest and stage(task) == "running"
+            with db.transaction(force_rollback=True):
+                assert defer(task) == 1 and defer(task) == 0 and claim() is None
+                assert cur.execute("""SELECT timing_source,lease,retry_at=now()+interval '15 minutes'
+                    FROM mymedia.subtitle_job WHERE item_id=%s""", (item,)).fetchone() == (digest, None, True)
             with db.transaction(force_rollback=True):
                 assert stage(dict(task, timing_source="c" * 64)) == "queued"
             with db.transaction(force_rollback=True):
@@ -136,6 +143,7 @@ def check_subtitle_batches(db, item, source):
         ]:
             with db.transaction(force_rollback=True):
                 cur.execute(update, (item,))
+                assert defer(task) == 0
                 assert stage(task) == expected
                 assert stage(task) is None  # The revoked lease cannot start another batch.
         for enabled, valid, expected in [(False, True, "paused"), (True, False, "cancelled")]:
@@ -146,6 +154,7 @@ def check_subtitle_batches(db, item, source):
         with db.transaction(force_rollback=True):
             cur.execute("UPDATE mymedia.work_limit SET retries=1 WHERE kind='subtitle'")
             assert cur.execute("EXECUTE batch_retry(%s)", (task["lease"],)).rowcount == 0
+            assert defer(task) == 0
             cur.execute("UPDATE mymedia.subtitle_job SET status='failed',lease=NULL WHERE item_id=%s", (item,))
             assert cur.execute("SELECT status,failures FROM mymedia.subtitle_job WHERE item_id=%s",
                                (item,)).fetchone() == ("queued", 1)
@@ -158,6 +167,16 @@ def check_subtitle_batches(db, item, source):
             task = claim()
             assert stage(task) == "running"
         assert cur.execute("EXECUTE batch_retry(%s)", (task["lease"],)).rowcount == 0
+        with db.transaction(force_rollback=True):
+            pending = task
+            for minutes in (15, 30, 60, 120, 240, 360, 360):
+                assert defer(pending, busy=True) == 1 and claim() is None
+                row = cur.execute("""SELECT status,lease,extract(epoch from retry_at-now())::int
+                    FROM mymedia.subtitle_job WHERE item_id=%s""", (item,)).fetchone()
+                assert row == ("queued", None, 60 * minutes), row
+                cur.execute("UPDATE mymedia.subtitle_job SET retry_at=now() WHERE item_id=%s", (item,))
+                pending = claim()
+                assert pending["lease"] != task["lease"] and stage(pending) == "running"
         cur.execute("UPDATE mymedia.library SET language='ja',dirty_at=NULL WHERE id=%s", (lib,))
         assert stage(task) == "queued"
         replacement = claim()
@@ -167,7 +186,8 @@ def check_subtitle_batches(db, item, source):
                            (item,)).fetchone() == (0, 1)
         cur.execute("UPDATE mymedia.subtitle_job SET auto_fill=false WHERE item_id=%s", (item,))
         assert cur.execute("EXECUTE batch_retry(%s)", (replacement["lease"],)).rowcount == 0
-        for name in ("claim", "retry", "stage", "finish"):
+        assert defer(replacement) == 0
+        for name in ("claim", "retry", "defer", "stage", "finish"):
             cur.execute(f"DEALLOCATE batch_{name}")
 
 

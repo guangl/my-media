@@ -5,7 +5,7 @@ use futures_util::{StreamExt, stream};
 
 use super::{
     Candidate, EntityCache, Failure, MediaKind, MediaProvider, SearchResult, bangumi, get_json,
-    year,
+    with_fallback, year,
 };
 use crate::metadata::harvest::collect::Source;
 use crate::metadata::harvest::providers::field_map;
@@ -49,11 +49,7 @@ async fn api(client: &Client, args: &[(&str, &str)]) -> Result<Value, Failure> {
     url.query_pairs_mut()
         .append_pair("format", "json")
         .extend_pairs(args.iter().copied());
-    let data = get_json(client, &url).await?;
-    if data.get("error").is_some() {
-        return Err(Failure::Unavailable("Wikidata 暂时无法完成请求。".into()));
-    }
-    Ok(data)
+    get_json(client, &url).await
 }
 
 async fn entities(
@@ -216,9 +212,16 @@ pub(super) async fn entity(
 }
 
 fn entity_from_response(mut data: Value, id: &str) -> Result<Value, Failure> {
-    let entity = data["entities"][id].take();
+    let entity = data
+        .get_mut("entities")
+        .and_then(|entries| entries.get_mut(id))
+        .map(Value::take)
+        .ok_or(Failure::NotFound)?;
     if entity.is_null() || entity.get("missing").is_some() {
         return Err(Failure::NotFound);
+    }
+    if entity["id"] != id || !entity["claims"].is_object() {
+        return Err(Failure::format_changed());
     }
     Ok(entity)
 }
@@ -231,14 +234,13 @@ async fn entity_response(
     // Special:EntityData and the Action API expose the same entity format.
     // Give the cacheable endpoint a head start before querying the other endpoint.
     if let Ok(result) = tokio::time::timeout(Duration::from_millis(1500), &mut primary).await {
-        return result;
+        return with_fallback(result, alternate)
+            .await
+            .map(|(entity, _)| entity);
     }
     tokio::pin!(alternate);
     tokio::select! {
-        result = &mut primary => match result {
-            Ok(entity) => Ok(entity),
-            Err(error) => alternate.await.or(Err(error)),
-        },
+        result = &mut primary => with_fallback(result, alternate).await.map(|(entity, _)| entity),
         result = &mut alternate => match result {
             Ok(entity) => Ok(entity),
             Err(_) => primary.await,

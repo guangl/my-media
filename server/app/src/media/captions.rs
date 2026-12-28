@@ -349,6 +349,22 @@ pub(crate) fn active_dir(id: &str) -> Option<PathBuf> {
     managed_dir(&managed_root(false)?, id, false)
 }
 
+// A rejected track is local to one media file and one exact sidecar path.
+// Keep paths out of catalog metadata, including those in private libraries.
+pub(crate) fn sidecar_key(path: &Path) -> String {
+    blake3::hash(path.as_os_str().as_encoded_bytes())
+        .to_hex()
+        .to_string()
+}
+
+pub(crate) fn sidecar_digest(path: &Path) -> Option<blake3::Hash> {
+    let meta = path.symlink_metadata().ok()?;
+    if !(1..=8 << 20).contains(&meta.len()) {
+        return None;
+    }
+    Some(blake3::hash(&read_regular(path, &meta).ok()?))
+}
+
 /// Read only the regular file observed by the caller, without following a
 /// replaced link or accepting a partial write.
 pub(crate) fn read_regular(path: &Path, meta: &fs::Metadata) -> io::Result<Vec<u8>> {
@@ -413,11 +429,7 @@ impl TimingProof {
 
     pub(crate) fn verified(&self, dir: &Path) -> Option<PathBuf> {
         let path = dir.join(format!("mymedia.{}.srt", self.tag));
-        let meta = path.symlink_metadata().ok()?;
-        if !(1..=8 << 20).contains(&meta.len()) {
-            return None;
-        }
-        (blake3::hash(&read_regular(&path, &meta).ok()?) == self.output).then_some(path)
+        (sidecar_digest(&path)? == self.output).then_some(path)
     }
 }
 

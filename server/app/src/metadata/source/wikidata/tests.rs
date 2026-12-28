@@ -1,8 +1,12 @@
-use super::{exact_movie, fields};
+use super::{exact_movie, fields, languages};
 use crate::metadata::source::Source;
-use axum::{Json, Router, extract::Query, routing::get};
+use axum::{Json, Router, extract::Query, http::StatusCode, response::IntoResponse, routing::get};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tokio::net::TcpListener;
 
 fn film(id: &str) -> Value {
@@ -24,16 +28,22 @@ fn film(id: &str) -> Value {
 #[test]
 fn requires_film_title_and_precise_release_year() {
     let mut item = film("Q925587");
-    assert!(exact_movie(&item, "辛特尔", "2010"));
-    assert!(exact_movie(&item, " sintel ", "2010"));
-    assert!(!exact_movie(&item, "Sintel", "2011"));
-    assert!(!exact_movie(&item, "Sin", "2010"));
+    assert!(exact_movie(&item, "辛特尔", "2010", None));
+    assert!(exact_movie(&item, " sintel ", "2010", None));
+    assert!(!exact_movie(&item, "Sintel", "2011", None));
+    assert!(!exact_movie(&item, "Sin", "2010", None));
+    assert!(!exact_movie(
+        &item,
+        "辛特爾",
+        "2010",
+        Some(&languages("zh-CN"))
+    ));
     item["claims"]["P580"] = item["claims"]["P577"].clone();
     item["claims"]["P577"][0]["mainsnak"]["datavalue"]["value"]["precision"] = json!(8);
-    assert!(!exact_movie(&item, "Sintel", "2010"));
+    assert!(!exact_movie(&item, "Sintel", "2010", None));
     item = film("Q925587");
     item["claims"]["P31"][0]["rank"] = json!("deprecated");
-    assert!(!exact_movie(&item, "Sintel", "2010"));
+    assert!(!exact_movie(&item, "Sintel", "2010", None));
 }
 
 #[test]
@@ -78,6 +88,112 @@ fn keeps_real_descriptions_and_requires_a_film_with_an_english_sitelink() {
     item["sitelinks"]["enwiki"]["site"] = json!("enwiki");
     item["claims"]["P31"][0]["rank"] = json!("deprecated");
     assert!(mapped(&item).get("_enwiki").is_none());
+}
+
+#[tokio::test]
+async fn established_wikidata_id_uses_the_same_entity_in_the_library_language() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = Source {
+        name: "wikidata".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        cache: None,
+        batch: None,
+        key: String::new(),
+        lang: "zh-TW".into(),
+        kind: "movie".into(),
+    };
+    let app = Router::new()
+        .route(
+            "/wiki/Special:EntityData/{file}",
+            get(|| async { StatusCode::BAD_GATEWAY }),
+        )
+        .route(
+            "/w/api.php",
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                assert_eq!(q["action"], "wbgetentities");
+                assert_eq!(q["sitefilter"], "enwiki");
+                assert!(q["languages"].contains("zh-hant"));
+                let id = q["ids"].as_str();
+                let item = match id {
+                    "Q925587" => film(id),
+                    "Q1" => film("Q2"),
+                    "Q2" => json!({"id":id,"missing":"","claims":{}}),
+                    _ => json!({"labels":{"en":{"value":"Missing identity"}}}),
+                };
+                Json(json!({"entities":{(id):item}}))
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let data = source.detail("Q925587", "", "", "").await.unwrap();
+    assert_eq!(data["wikidata"], "Q925587");
+    assert_eq!(data["title"], "辛特爾");
+    assert_eq!(data["_titleLocale"], "zh-TW");
+    for id in ["Q1", "Q2", "Q3"] {
+        assert!(source.detail(id, "", "", "").await.is_err(), "{id}");
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn only_a_single_wikidata_hit_can_use_the_entity_download_after_an_outage() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = Source {
+        name: "wikidata".into(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        cache: None,
+        batch: None,
+        key: String::new(),
+        lang: "zh-CN".into(),
+        kind: "movie".into(),
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let attempts = calls.clone();
+    let app = Router::new()
+        .route(
+            "/w/api.php",
+            get(|Query(q): Query<HashMap<String, String>>| async move {
+                if q["action"] == "query" {
+                    let mut rows = vec![json!({"title":"Q925587"})];
+                    if q["srsearch"].contains("Sintel") {
+                        rows.push(json!({"title":"Q2"}));
+                    }
+                    return Json(json!({"query":{"search":rows}})).into_response();
+                }
+                StatusCode::BAD_GATEWAY.into_response()
+            }),
+        )
+        .route(
+            "/wiki/Special:EntityData/Q925587.json",
+            get(move || {
+                attempts.fetch_add(1, Ordering::Relaxed);
+                async { Json(json!({"entities":{"Q925587":film("Q925587")}})) }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    assert!(source.wikidata_movie("Sintel", "2010").await.is_err());
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let answer = source
+        .wikidata_movie("辛特尔", "2010")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.0, "Q925587");
+    assert!(
+        source
+            .wikidata_movie("辛特尔", "2011")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        source
+            .wikidata_movie("辛特爾", "2010")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    server.abort();
 }
 
 #[tokio::test]

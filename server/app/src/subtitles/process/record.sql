@@ -2,7 +2,8 @@
 UPDATE mymedia.catalog f SET revision=f.revision+1,
     media_info=f.media_info||jsonb_build_object('subtitleTarget',l.language,
         'generatedSubtitle',jsonb_strip_nulls(jsonb_build_object(
-           'tag',$5::text,'digest',j.digest,'timingSource',j.timing_source)))
+           'tag',$5::text,'digest',j.digest,'timingSource',j.timing_source,
+           'rejectedSources',$10::jsonb)))
         || CASE WHEN $6 THEN jsonb_build_object('sidecar','yes')
                 WHEN $9 THEN jsonb_build_object('sidecar','no')
                 ELSE '{}'::jsonb END

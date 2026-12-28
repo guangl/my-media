@@ -2,7 +2,7 @@ use super::downloads::Turn;
 use super::live::{Health, Reading, Transfer};
 use super::matroska::packet_end;
 use super::recent::{RECENT, Recent};
-use super::subtitles::{automatic, font_indices, text_window, timed};
+use super::subtitles::{automatic, font_indices, preferences, text_window, timed};
 use super::{
     Entry, SESSIONS, Session, close, deliver,
     delivery::{PREVIEWS, preview},
@@ -13,6 +13,7 @@ use super::{
 use crate::media::discs::{Extent, Layout};
 use crate::media::version;
 use crate::media::{
+    captions::sidecar_key,
     probe::probe_file,
     range::{READ_BLOCK, original, range},
 };
@@ -611,6 +612,68 @@ async fn prefers_verified_retimed_sidecars_without_changing_manual_choices() {
     std::fs::write(&copy, original).unwrap();
     assert!(check("zh", "zh-CN", &record, &files).await.is_none());
     assert_eq!(regular, automatic("zh", "zh-CN", video, &files, &[]));
+}
+
+#[tokio::test]
+async fn restricts_fallback_to_the_exact_failed_source_and_verified_copy() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let active = dir.join("active");
+    std::fs::create_dir(&active).unwrap();
+    let video = dir.join("Film.mkv");
+    let video = video.to_str().unwrap();
+    let source = dir.join("Film.zh-Hans.srt");
+    let copy = active.join("mymedia.zh.srt");
+    let files = [source.clone(), copy.clone()];
+    std::fs::write(&source, b"bad").unwrap();
+    std::fs::write(&copy, b"good").unwrap();
+    let record = json!({
+        "tag": "zh",
+        "digest": blake3::hash(b"good").to_hex().as_str(),
+        "rejectedSources": {
+            (sidecar_key(&source)): blake3::hash(b"bad").to_hex().as_str()
+        }
+    });
+    let decide = |mode, locale| {
+        let active = active.clone();
+        preferences(mode, locale, &record, &files, move || Some(active))
+    };
+    let auto = async || {
+        decide("zh", "zh-CN")
+            .await
+            .choose("zh", "zh-CN", video, &files, &[])
+    };
+    let first = automatic("zh", "zh-CN", video, &files[..1], &[]);
+    let second = automatic("zh", "zh-CN", video, &files[1..], &[]);
+    assert_ne!(first, second);
+    assert_eq!(auto().await, second);
+    assert_eq!(
+        decide("off", "zh-CN")
+            .await
+            .choose("off", "zh-CN", video, &files, &[]),
+        "no"
+    );
+    assert_eq!(
+        decide("zh", "zh-TW")
+            .await
+            .choose("zh", "zh-TW", video, &files, &[]),
+        "no"
+    );
+    let manual = dir.join("Film.zh.srt");
+    std::fs::write(&manual, b"new").unwrap();
+    let additional = [copy.clone(), source.clone(), manual];
+    let root = active.clone();
+    let choice = preferences("zh", "zh-CN", &record, &additional, move || Some(root)).await;
+    assert_eq!(
+        choice.choose("zh", "zh-CN", video, &additional, &[]),
+        automatic("zh", "zh-CN", video, &additional[2..], &[])
+    );
+    std::fs::write(&copy, b"edit").unwrap();
+    assert_eq!(auto().await, "no");
+    std::fs::write(&source, b"new").unwrap();
+    assert_eq!(auto().await, first);
+    std::fs::write(&copy, b"good").unwrap();
+    assert_eq!(auto().await, first);
 }
 
 #[test]

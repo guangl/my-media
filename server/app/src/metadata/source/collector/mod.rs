@@ -4,8 +4,9 @@ use crate::metadata::{chinese_field, chinese_text, tagged_chinese};
 use crate::mymedia::v1::Candidate;
 use crate::providers::valid_id;
 use chrono::NaiveDate;
-use connectrpc::{ConnectError, ErrorCode};
+use connectrpc::ConnectError;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::time::Duration;
 
 fn usable(title: &str) -> bool {
@@ -198,7 +199,7 @@ fn listed_episode(data: &Value, tmdb: bool, id: &str, season: u32, episode: u32)
     Some(row.clone())
 }
 
-fn complete_subject(subject: &Value, id: &str) -> Option<Vec<Value>> {
+fn complete_subject<'a>(subject: &'a Value, id: &str) -> Option<Vec<&'a Value>> {
     let count = subject["eps_count"].as_u64()?;
     if string(&subject["id"]) != id || subject["type"] != 2 || count == 0 {
         return None;
@@ -207,11 +208,15 @@ fn complete_subject(subject: &Value, id: &str) -> Option<Vec<Value>> {
         .as_array()?
         .iter()
         .filter(|ep| ep["type"] == 0)
-        .cloned()
         .collect();
+    let mut seen = HashSet::new();
     (rows.len() as u64 == count
         && rows.iter().enumerate().all(|(i, ep)| {
-            number(ep, false) == Some(i as u64 + 1) && valid_id("bangumi", &string(&ep["id"]))
+            let episode = string(&ep["id"]);
+            number(ep, false) == Some(i as u64 + 1)
+                && ep.get("subject_id").is_none_or(|v| string(v) == id)
+                && valid_id("bangumi", &episode)
+                && seen.insert(episode)
         }))
     .then_some(rows)
 }
@@ -306,19 +311,25 @@ impl Source {
             {
                 Ok(page) => page,
                 Err(error)
-                    if error.code == ErrorCode::DeadlineExceeded
+                    if Self::transient(&error)
                         && offset == 0
                         && !special
-                        && self.base == "https://api.bgm.tv/v0"
+                        && self.name == "bangumi"
                         && valid_id("bangumi", id) =>
                 {
+                    // Stay on the configured origin, including loopback fixtures.
+                    // The public legacy endpoint takes no account credentials.
+                    let base = self.base.strip_suffix("/v0").unwrap_or(&self.base);
+                    let request = HTTP
+                        .get(format!("{base}/subject/{id}?responseGroup=large"))
+                        .timeout(Duration::from_secs(5));
                     let subject = self
-                        .shared(HTTP.get(format!(
-                            "https://api.bgm.tv/subject/{id}?responseGroup=large"
-                        )))
+                        .shared_checked(request, &|data| {
+                            string(&data["id"]) == id && data["type"] == 2
+                        })
                         .await?;
                     let rows = complete_subject(&subject, id).ok_or(error)?;
-                    for (i, ep) in rows.iter().enumerate() {
+                    for (i, ep) in rows.into_iter().enumerate() {
                         visit(i as u64 + 1, ep)?;
                     }
                     return Ok(());

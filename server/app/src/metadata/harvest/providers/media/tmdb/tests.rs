@@ -1,7 +1,82 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
-use super::{candidate, fields};
+use super::{Tmdb, candidate, fields};
 use crate::metadata::harvest::providers::media::MediaKind;
+use axum::{
+    Json, Router,
+    extract::{Path, Query},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::get,
+};
+use reqwest::{Client, Url};
 use serde_json::json;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn reports_partial_metadata_only_for_the_requested_movie_after_a_recoverable_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut tmdb = Tmdb::new("fixture").unwrap();
+    tmdb.api_root = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let attempts = calls.clone();
+    let app = Router::new().route(
+        "/movie/{id}",
+        get(
+            move |Path(id): Path<u32>,
+                  Query(query): Query<HashMap<String, String>>,
+                  headers: HeaderMap| {
+                let extended = query.contains_key("append_to_response");
+                attempts.lock().unwrap().push((id, extended));
+                async move {
+                    assert_eq!(query["language"], "zh-CN");
+                    assert_eq!(headers["authorization"], "Bearer fixture");
+                    if extended {
+                        return match id {
+                            1 | 2 => StatusCode::BAD_GATEWAY.into_response(),
+                            3 => StatusCode::UNAUTHORIZED.into_response(),
+                            4 => StatusCode::TOO_MANY_REQUESTS.into_response(),
+                            5 => (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "60")])
+                                .into_response(),
+                            _ => Json(json!({"success":false,"id":id,"title":"Blocked"}))
+                                .into_response(),
+                        };
+                    }
+                    Json(json!({"id":1,"title":"追光","release_date":"2008-01-01"})).into_response()
+                }
+            },
+        ),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = Client::new();
+    let answer = tmdb.details(&client, MediaKind::Movie, 1, "zh-CN").await;
+    assert_eq!(answer.status, "partial");
+    assert_eq!(answer.data["title"], "追光");
+    assert!(answer.note.unwrap().contains("扩展资料"));
+    for id in 2..=6 {
+        let result = tmdb.details(&client, MediaKind::Movie, id, "zh-CN").await;
+        assert_eq!(result.status, "unavailable");
+        assert!(result.fields.is_empty());
+    }
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            (1, true),
+            (1, false),
+            (2, true),
+            (2, false),
+            (3, true),
+            (4, true),
+            (5, true),
+            (6, true)
+        ]
+    );
+    server.abort();
+}
+
 #[test]
 fn separates_localized_landscape_from_clean_background_and_keeps_png_logos() {
     let data = json!({"original_language":"ja","images":{

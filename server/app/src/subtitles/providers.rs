@@ -2,13 +2,16 @@ use super::setting;
 use crate::media::language;
 use reqwest::{Client, Response, StatusCode, Url, redirect::Policy};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use subtitle_core::{self as srt, Cue, Work};
 use tokio::{fs, io::AsyncReadExt};
 
 pub(super) const BUSY: &str = "翻译服务暂不可用，请检查服务健康状态和模型限流后重试";
+pub(super) const UNAVAILABLE: &str = "暂未找到可用字幕，请检查下载源或配置本地 Whisper 转写";
+pub(super) const TRANSCRIPTION_FAILED: &str = "本地转写未完成，请检查音轨、whisper-cli 和模型";
+pub(super) const REJECTED: &str = "字幕格式、语言或时间轴未通过验收，已保留原件，暂无合格替代字幕";
 const MAX: usize = 4 * 1024 * 1024;
 
 pub(super) async fn local(path: &Path) -> Work<Vec<u8>> {
@@ -50,6 +53,12 @@ pub(super) async fn body(mut response: Response) -> Work<Vec<u8>> {
     if !response.status().is_success() {
         return Err("字幕或翻译服务请求失败，请核对地址、授权和额度");
     }
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX as u64)
+    {
+        return Err("服务返回内容过大");
+    }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| "服务返回不完整")? {
         if bytes.len() + chunk.len() > MAX {
@@ -62,47 +71,116 @@ pub(super) async fn body(mut response: Response) -> Work<Vec<u8>> {
 
 // Only request the exact media basename from a configured static SRT mirror.
 // Do not expose a media path or let a browser request choose a server URL.
-pub(super) struct Search {
-    mirror: Option<(Client, Url)>,
-    remaining: Duration,
+pub(super) enum Source {
+    Inbox(Option<PathBuf>),
+    Mirror {
+        client: Client,
+        base: Url,
+        remaining: Duration,
+    },
 }
 
-impl Search {
-    pub(super) fn new(remote: bool) -> Self {
-        let mirror = remote
-            .then(|| setting("MYMEDIA_SUBTITLE_MIRROR"))
-            .flatten()
-            .and_then(|base| Url::parse(&base).ok())
-            .filter(|url| matches!(url.scheme(), "http" | "https") && url.host().is_some())
-            .and_then(|url| Some((client().ok()?, url)));
-        Self {
-            mirror,
-            remaining: Duration::from_secs(20),
+pub(super) fn named_sources(remote: bool) -> Vec<Source> {
+    let inbox = setting("MYMEDIA_SUBTITLE_INBOX").map(PathBuf::from);
+    let (primary, others) = if remote {
+        (
+            setting("MYMEDIA_SUBTITLE_MIRROR"),
+            setting("MYMEDIA_SUBTITLE_FALLBACK_MIRRORS"),
+        )
+    } else {
+        (None, None)
+    };
+    sources(
+        inbox,
+        primary.as_deref(),
+        others.as_deref(),
+        Duration::from_secs(20),
+    )
+}
+
+pub(super) fn sources(
+    inbox: Option<PathBuf>,
+    primary: Option<&str>,
+    others: Option<&str>,
+    budget: Duration,
+) -> Vec<Source> {
+    let mut sources = Vec::with_capacity(4);
+    if let Some(root) = inbox {
+        sources.push(Source::Inbox(Some(root)));
+    }
+    let mut mirrors = Vec::new();
+    for base in primary
+        .into_iter()
+        .chain(others.unwrap_or_default().split_whitespace())
+    {
+        let Ok(mut url) = Url::parse(base) else {
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+        {
+            continue;
+        }
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.pop_if_empty();
+        }
+        if !mirrors.contains(&url) {
+            mirrors.push(url);
+            if mirrors.len() == 3 {
+                break;
+            }
+        }
+    }
+    // Reserve a share for each station. A hung primary cannot spend the entire budget.
+    if !mirrors.is_empty()
+        && let Ok(client) = client()
+    {
+        let remaining = budget / mirrors.len() as u32;
+        sources.extend(mirrors.into_iter().map(|base| Source::Mirror {
+            client: client.clone(),
+            base,
+            remaining,
+        }));
+    }
+    sources
+}
+
+impl Source {
+    pub(super) fn available(&self) -> bool {
+        match self {
+            Self::Inbox(dir) => dir.is_some(),
+            Self::Mirror { remaining, .. } => !remaining.is_zero(),
         }
     }
 
-    pub(super) async fn find(&mut self, video: &Path, language: &str) -> Work<Option<Vec<Cue>>> {
-        let name = format!(
-            "{}.{language}.srt",
-            video
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or("文件名无效")?
-        );
-        if let Some(dir) = setting("MYMEDIA_SUBTITLE_INBOX") {
-            let path = Path::new(&dir).join(&name);
-            match fs::symlink_metadata(&path).await {
-                Ok(_) => return Ok(Some(srt::parse(&local(&path).await?)?)),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && Path::new(&dir).is_dir() => {}
-                _ => return Err("字幕收件目录不可访问"),
+    pub(super) fn remote(&self) -> bool {
+        matches!(self, Self::Mirror { .. })
+    }
+
+    pub(super) async fn read(&mut self, video: &Path, label: &str) -> Work<Option<Vec<Cue>>> {
+        let (client, base, remaining) = match self {
+            Self::Inbox(dir) => {
+                let Some(root) = dir else { return Ok(None) };
+                let path = root.join(name(video, label)?);
+                return match fs::symlink_metadata(&path).await {
+                    Ok(_) => Ok(Some(srt::parse(&local(&path).await?)?)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    _ => {
+                        *dir = None;
+                        Err(UNAVAILABLE)
+                    }
+                };
             }
-        }
-        // Reuse the connection and bound all alias lookups together. The local
-        // inbox remains available for every alias even if the mirror is offline.
-        let Some((client, base)) = &self.mirror else {
-            return Ok(None);
+            Self::Mirror {
+                client,
+                base,
+                remaining,
+            } => (client, base, remaining),
         };
-        if self.remaining.is_zero() {
+        if remaining.is_zero() {
             return Ok(None);
         }
         let bad = "字幕镜像不可用";
@@ -110,31 +188,54 @@ impl Search {
         url.path_segments_mut()
             .map_err(|_| bad)?
             .pop_if_empty()
-            .push(&name);
+            .push(&name(video, label)?);
         let start = Instant::now();
         let response = client
             .get(url)
-            .timeout(self.remaining.min(Duration::from_secs(12)))
+            .timeout((*remaining).min(Duration::from_secs(12)))
             .send()
             .await;
         let result = match response {
             Ok(response) if response.status() == StatusCode::NOT_FOUND => Ok(None),
             Ok(response) if matches!(response.status().as_u16(), 401 | 403 | 429) => {
-                self.mirror = None;
-                Err(bad)
+                *remaining = Duration::ZERO;
+                Err(UNAVAILABLE)
+            }
+            // A mirror can proxy multiple upstreams. A failed language route
+            // must not suppress another language within the remaining budget.
+            Ok(response)
+                if response.status().is_server_error()
+                    || response.status() == StatusCode::REQUEST_TIMEOUT =>
+            {
+                Err(UNAVAILABLE)
             }
             Ok(response) => body(response)
                 .await
                 .and_then(|raw| srt::parse(&raw))
                 .map(Some),
             Err(_) => {
-                self.mirror = None;
-                Err(bad)
+                *remaining = Duration::ZERO;
+                Err(UNAVAILABLE)
             }
         };
-        self.remaining = self.remaining.saturating_sub(start.elapsed());
+        *remaining = remaining.saturating_sub(start.elapsed());
         result
     }
+}
+
+fn name(video: &Path, label: &str) -> Work<String> {
+    if label.is_empty()
+        || !label
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'-')
+    {
+        return Err("字幕语言无效");
+    }
+    let name = video
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("文件名无效")?;
+    Ok(format!("{name}.{label}.srt"))
 }
 
 // Preserve the legacy zh target accepted by existing bridges. Other locales

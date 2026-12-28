@@ -161,6 +161,48 @@ impl Task {
         self.update_stage(pool, stage, 0).await
     }
 
+    async fn reschedule(&self, pool: &db::Db, error: &str) -> Result<bool> {
+        if !self.auto_fill || self.review {
+            return Ok(false);
+        }
+        let detail = match error {
+            providers::BUSY => "翻译服务暂不可用，稍后自动重试".to_owned(),
+            providers::UNAVAILABLE | providers::REJECTED | providers::TRANSCRIPTION_FAILED => {
+                format!("{error}，稍后自动查找其他字幕")
+            }
+            _ => return Ok(false),
+        };
+        // A pause, replacement or locale change during the last request wins.
+        match self.stage(pool, "检查自动重试条件").await {
+            Ok(()) => {}
+            Err(STALE) => return Ok(true),
+            Err(error) => return Err(offline(error)),
+        }
+        let mut conn = db::connection(pool).await?;
+        let busy = error == providers::BUSY;
+        if busy
+            && sql_query(include_str!("retry.sql"))
+                .bind::<Text, _>(&self.lease)
+                .execute(&mut conn)
+                .await
+                .map_err(offline)?
+                != 0
+        {
+            return Ok(true);
+        }
+        let queued = sql_query(include_str!("defer.sql"))
+            .bind::<Text, _>(&self.lease)
+            .bind::<Text, _>(detail)
+            .bind::<Bool, _>(busy)
+            .bind::<Text, _>(&self.path)
+            .bind::<Text, _>(&self.root)
+            .bind::<Bool, _>(self.private)
+            .execute(&mut conn)
+            .await
+            .map_err(offline)?;
+        Ok(queued != 0)
+    }
+
     async fn update_stage(&self, pool: &db::Db, stage: &str, frame: usize) -> Work<()> {
         let enabled = !self.auto_fill || self.auto_enabled();
         let valid = self.valid();
@@ -268,21 +310,8 @@ async fn tick(pool: &db::Db) -> Result<()> {
             }
         }
     };
-    if task.auto_fill && state == "failed" && detail == providers::BUSY {
-        // A change made during the last request takes precedence over retrying.
-        match task.stage(pool, "等待翻译服务恢复").await {
-            Ok(()) => {}
-            Err(STALE) => return Ok(()),
-            Err(error) => return Err(offline(error)),
-        }
-        let queued = sql_query(include_str!("retry.sql"))
-            .bind::<Text, _>(&task.lease)
-            .execute(&mut db::connection(pool).await?)
-            .await
-            .map_err(offline)?;
-        if queued != 0 {
-            return Ok(());
-        }
+    if state == "failed" && task.reschedule(pool, &detail).await? {
+        return Ok(());
     }
     // Sampling cannot prove absence. Leave captionReview untouched and only
     // schedule a separate, non-destructive sidecar job for new imports.

@@ -13,13 +13,20 @@ fn resumes_only_the_same_input_and_restores_original_translation_pairs() {
             end: i * 1000 + 900,
         })
         .collect();
-    let endpoint: [&[u8]; 2] = [b"url", b"token"];
+    let endpoint: [&[u8]; 4] = [b"url", b"token", b"", b""];
     let key = identity("id", "v1", "zh-TW", endpoint, &cues);
     for other in [
         identity("id2", "v1", "zh-TW", endpoint, &cues),
         identity("id", "v2", "zh-TW", endpoint, &cues),
         identity("id", "v1", "zh-CN", endpoint, &cues),
-        identity("id", "v1", "zh-TW", [b"url", b"changed"], &cues),
+        identity("id", "v1", "zh-TW", [b"url", b"changed", b"", b""], &cues),
+        identity(
+            "id",
+            "v1",
+            "zh-TW",
+            [b"url", b"token", b"alt", b"alt-key"],
+            &cues,
+        ),
         identity("id", "v1", "zh-TW", endpoint, &cues[..13]),
     ] {
         assert_ne!(key, other);

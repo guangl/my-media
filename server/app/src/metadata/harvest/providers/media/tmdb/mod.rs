@@ -5,7 +5,7 @@ use reqwest::header::ACCEPT;
 use serde_json::json;
 use tokio::sync::Semaphore;
 
-use super::{Candidate, Failure, MediaKind, MediaProvider, year};
+use super::{Candidate, Failure, MediaKind, MediaProvider, parse_json, with_fallback, year};
 use crate::metadata::harvest::collect::Source;
 use crate::metadata::harvest::{
     collect::Fields,
@@ -69,7 +69,7 @@ impl Tmdb {
             )
         })
         .await?;
-        serde_json::from_str(&body).map_err(|_| Failure::format_changed())
+        parse_json(&body)
     }
 
     pub(super) async fn search(
@@ -133,7 +133,8 @@ impl Tmdb {
     ) -> Source {
         let namespace = namespace(kind);
         let page = Url::parse(&format!("https://www.themoviedb.org/{namespace}/{id}")).unwrap();
-        let mut details = self.endpoint(&format!("{namespace}/{id}"), language);
+        let basic = self.endpoint(&format!("{namespace}/{id}"), language);
+        let mut details = basic.clone();
         let extra = if kind == MediaKind::Movie {
             "credits,release_dates"
         } else {
@@ -154,17 +155,20 @@ impl Tmdb {
                     language.split('-').next().unwrap_or(language)
                 ),
             );
-        let mut data = match self.get(client, &details).await {
-            Ok(data)
-                if data["id"].as_u64() == Some(u64::from(id)) && title(kind, &data).is_some() =>
-            {
-                data
-            }
-            Ok(_) => return Source::failure(NAME, &page, Failure::format_changed()),
-            Err(error) => return Source::failure(NAME, &page, error),
-        };
+        let (mut data, reduced) =
+            match with_fallback(self.get(client, &details).await, self.get(client, &basic)).await {
+                Ok((data, reduced))
+                    if data["id"].as_u64() == Some(u64::from(id))
+                        && title(kind, &data).is_some() =>
+                {
+                    (data, reduced)
+                }
+                Ok(_) => return Source::failure(NAME, &page, Failure::format_changed()),
+                Err(error) => return Source::failure(NAME, &page, error),
+            };
 
-        if include_episodes
+        if !reduced
+            && include_episodes
             && language.split('-').next() != Some("en")
             && !list(&data["videos"]["results"]).any(|video| video["type"] == "Trailer")
         {
@@ -177,8 +181,8 @@ impl Tmdb {
             }
         }
 
-        let mut stage_note = None;
-        if include_episodes && kind == MediaKind::Series {
+        let mut stage_note = reduced.then(|| "已取得基础资料，扩展资料暂不可用。".to_owned());
+        if !reduced && include_episodes && kind == MediaKind::Series {
             let season_numbers = data["seasons"]
                 .as_array()
                 .into_iter()

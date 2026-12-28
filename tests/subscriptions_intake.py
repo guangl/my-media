@@ -25,22 +25,34 @@ def prepare(api, db, media):
         folder = media / name
         folder.mkdir()
         (folder / ".media-subscriptions-root").touch()
-    api("Configure", dict(apply=True, serverName="订阅交付测试", cacheGib=1))
+    api("Configure", {"apply": True, "serverName": "订阅交付测试", "cacheGib": 1})
     libraries = {}
     for name, folder in FOLDERS.items():
         roots = [str(media / folder)]
-        library = api("CreateLibrary", dict(name=name, kind="series" if name == "series" else "movie",
-                                            language="zh-CN", provider="local", roots=roots))["id"]
+        library = api(
+            "CreateLibrary",
+            {
+                "name": name,
+                "kind": "series" if name == "series" else "movie",
+                "language": "zh-CN",
+                "provider": "local",
+                "roots": roots,
+            },
+        )["id"]
         wait_for(api, "completed")
         wait_for_idle_library(db, library)
-        assert not api("Catalog", dict(libraryId=library)).get("items")
+        assert not api("Catalog", {"libraryId": library}).get("items")
         libraries[name] = library
     return libraries
 
 
 def publish(project, root):
-    env = dict(PATH=os.environ["PATH"], TMPDIR=str(root), PYTHONPATH=str(project),
-               STATE=str(root / "isolated.json"))
+    env = {
+        "PATH": os.environ["PATH"],
+        "TMPDIR": str(root),
+        "PYTHONPATH": str(project),
+        "STATE": str(root / "isolated.json"),
+    }
     output = subprocess.check_output(
         [project / ".venv/bin/python", "-B", "tests/intake_fixture.py", root / "media"],
         cwd=project, env=env, timeout=90,
@@ -53,7 +65,7 @@ def publish(project, root):
 def wait_for_deliveries(api, libraries):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
-        rows = {k: api("Catalog", dict(libraryId=lib)).get("items", [])
+        rows = {k: api("Catalog", {"libraryId": lib}).get("items", [])
                 for k, lib in libraries.items()}
         if all(len(v) == 1 and v[0].get("playable") for v in rows.values()):
             return {k: v[0] for k, v in rows.items()}
@@ -64,7 +76,7 @@ def wait_for_deliveries(api, libraries):
 
 def check_session(api, item, video, subtitle):
     # Direct byte ranges and the session-scoped caption must be the files just delivered.
-    stream = api("Playback", dict(itemId=item["id"], player="mpv", mode="direct"))
+    stream = api("Playback", {"itemId": item["id"], "player": "mpv", "mode": "direct"})
     try:
         address = api.base + stream["url"]
         with urlopen(Request(address, headers={"Range": "bytes=0-63"}), timeout=5) as response:
@@ -73,7 +85,7 @@ def check_session(api, item, video, subtitle):
         with urlopen(address.rsplit("/", 1)[0] + "/sidecar-0", timeout=5) as response:
             assert response.read() == subtitle.read_bytes()
     finally:
-        api("WatchState", dict(action="close", session=stream["session"]))
+        api("WatchState", {"action": "close", "session": stream["session"]})
 
 
 def exercise(project, db, root):
@@ -98,7 +110,7 @@ def exercise(project, db, root):
         for lib in libraries.values():
             wait_for_idle_library(db, lib)
         for kind, lib in libraries.items():
-            [again] = api("Catalog", dict(libraryId=lib))["items"]
+            [again] = api("Catalog", {"libraryId": lib})["items"]
             assert again["id"] == items[kind]["id"]
         source = root / "source.mkv"
         shutil.copyfile(items["movie"]["path"], source)
@@ -129,9 +141,15 @@ def exercise_private_arrival(db, root, source):
             origin = self.path.split("/")[1]
             requests.append(origin)
             if origin == "R18.dev":
-                data = json.dumps(dict(dvd_id=code, content_id="zzz891", title_ja="信号测试片",
-                                       comment_ja="测试人员接收到了一段奇怪的信号。",
-                                       jacket_full_url="https://pics.dmm.co.jp/fixture.jpg")).encode()
+                data = json.dumps(
+                    {
+                        "dvd_id": code,
+                        "content_id": "zzz891",
+                        "title_ja": "信号测试片",
+                        "comment_ja": "测试人员接收到了一段奇怪的信号。",
+                        "jacket_full_url": "https://pics.dmm.co.jp/fixture.jpg",
+                    }
+                ).encode()
             elif origin == "images":
                 data = cover
             else:
@@ -156,8 +174,16 @@ def exercise_private_arrival(db, root, source):
                     MYMEDIA_TRANSLATION_TOKEN="fixture", MYMEDIA_OPENSUBTITLES_API_KEY="",
                     MYMEDIA_REDIS_URL="", MYMEDIA_SUBSCRIPTIONS_URL=endpoint,
                     MYMEDIA_SUBSCRIPTIONS_TOKEN="test-only") as api:
-            lib = api("CreateLibrary", dict(name="Private", kind="movie", provider="auto",
-                                             language="zh-CN", roots=[str(area)]))["id"]
+            lib = api(
+                "CreateLibrary",
+                {
+                    "name": "Private",
+                    "kind": "movie",
+                    "provider": "auto",
+                    "language": "zh-CN",
+                    "roots": [str(area)],
+                },
+            )["id"]
             wait_for(api, "completed")
             wait_for_idle_library(db, lib)
             check(api, cases)
@@ -165,14 +191,14 @@ def exercise_private_arrival(db, root, source):
             video.rename(area / video.name)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
-                items = api("Catalog", dict(libraryId=lib)).get("items", [])
+                items = api("Catalog", {"libraryId": lib}).get("items", [])
                 if len(items) == 1 and items[0].get("provider") == "av":
                     break
                 time.sleep(.25)
             else:
                 raise AssertionError(("private import timed out", requests))
             wait_for_idle_library(db, lib)
-            [item] = api("Catalog", dict(libraryId=lib))["items"]
+            [item] = api("Catalog", {"libraryId": lib})["items"]
             fields = {f["key"]: f.get("value") for f in item["fields"]}
             assert fields["title"] == "信号测试片" and "奇怪的信号" in fields["summary"]
             assert fields["poster"].startswith("/images/") and item["audioCodecs"]
@@ -191,6 +217,7 @@ def exercise_managed_arrival(db, root, source):
     (area / ".media-subscriptions-root").touch()
     translated = []
     refused = []
+    standby_requests = []
     requested = []
 
     class Mirror(BaseHTTPRequestHandler):
@@ -217,14 +244,24 @@ def exercise_managed_arrival(db, root, source):
                 self.reply(404)
 
         def do_POST(self):
-            assert self.path == "/translate"
-            assert self.headers["Authorization"] == "Bearer fixture"
+            assert self.path in ("/translate", "/standby/translate")
+            standby = self.path == "/standby/translate"
+            assert self.headers["Authorization"] == ("Bearer backup" if standby else "Bearer fixture")
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             count = len(body["texts"])
             assert body["subtitle"] and body["texts"] == ["こんにちは"] * count
             assert count in (1, 12)
             target = body["target_language"]
             text = {"en-GB": "Hello", "fr-FR": "Bonjour"}[target]
+            if standby:
+                standby_requests.append((target, count))
+                if target == "en-GB":
+                    self.reply(503)
+                    return
+            elif target == "fr-FR":
+                assert count == 12  # The tail should go straight to standby after success.
+                self.reply(503)
+                return
             if count == 1:
                 assert body["context"]["previous"] == [["こんにちは", text]] * 3
                 # Refuse the entire first set of immediate retries. The server
@@ -259,12 +296,14 @@ def exercise_managed_arrival(db, root, source):
                     MYMEDIA_AUTO_CAPTION_REVIEW="1", MYMEDIA_SUBTITLE_INBOX="",
                     MYMEDIA_OPENSUBTITLES_API_KEY="", MYMEDIA_TRANSLATION_TOKEN="fixture",
                     MYMEDIA_SUBTITLE_MIRROR=base + "/mirror", MYMEDIA_TRANSLATION_URL=base,
+                    MYMEDIA_TRANSLATION_FALLBACK_URL=base + "/standby",
+                    MYMEDIA_TRANSLATION_FALLBACK_TOKEN="backup",
                     MYMEDIA_REDIS_URL="", MYMEDIA_SUBSCRIPTIONS_URL="") as api:
-            config = dict(name="Autumn", kind="movie", roots=[str(area)])
+            config = {"name": "Autumn", "kind": "movie", "roots": [str(area)]}
             lib = api("CreateLibrary", dict(**config, provider="local", language="en-GB"))["id"]
             wait_for(api, "completed")
             wait_for_idle_library(db, lib)
-            assert not api("Catalog", dict(libraryId=lib)).get("items")
+            assert not api("Catalog", {"libraryId": lib}).get("items")
             db.execute("UPDATE mymedia.work_limit SET delay=5, retries=0 WHERE kind='subtitle'")
             folder = area / "Autumn (2025)"
             folder.mkdir()
@@ -291,8 +330,9 @@ def exercise_managed_arrival(db, root, source):
             assert sorted(p.name for p in active.glob("*.srt")) == ["mymedia.fr.srt"]
             assert "Bonjour" in (active / "mymedia.fr.srt").read_text()
             assert len(refused) == 3
+            assert standby_requests == [("en-GB", 1)] * 3 + [("fr-FR", 12), ("fr-FR", 1)]
             assert translated == [("en-GB", 12), ("en-GB", 1), ("fr-FR", 12), ("fr-FR", 1)]
-            [item] = api("Catalog", dict(libraryId=lib))["items"]
+            [item] = api("Catalog", {"libraryId": lib})["items"]
             check_session(api, item, path, active / "mymedia.fr.srt")
             print("Automatic intake, version handoff, wrong-cut rejection, batch recovery and locale change OK")
         site.shutdown()

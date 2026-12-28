@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use super::{Job, bangumi_hint, mapping, policy::combine, set_batch, translation::enabled};
 
+type Collected = (String, String, Value);
+
 pub(super) fn allow_wikidata_movie(job: &Job) -> bool {
     // A malformed or conflicting explicit tag must not become a title lookup.
     let path = job
@@ -26,13 +28,24 @@ pub(super) fn allow_wikidata_movie(job: &Job) -> bool {
         && job.episode.is_empty()
         && job.season.is_empty()
         && job.external_id.is_empty()
+        && job.locked.is_empty()
+        && job.identification.is_none()
         && !job.root.ends_with("/.private-video")
         && !path.contains("[tmdbid=")
         && !path.contains("[bangumiid=")
-        && ["groupId", "bangumiId", "wikidata", "_tmdbHint"]
+        && ["groupId", "bangumiId", "wikidata", "imdb", "_tmdbHint"]
             .iter()
             .all(|key| string(&job.fields[*key]).is_empty())
         && job.fields["_remember"].is_null()
+}
+
+async fn wikidata_movie(pool: &db::Db, job: &Job) -> Result<Option<Collected>> {
+    let mut source = Source::load(pool, "wikidata", &job.language, "movie".into()).await?;
+    set_batch(&mut source, job);
+    Ok(source
+        .wikidata_movie(&job.series, &job.year)
+        .await?
+        .map(|(id, fields)| ("wikidata".into(), id, fields)))
 }
 
 fn original_summary(fields: &Value) -> &Value {
@@ -71,7 +84,7 @@ pub(super) async fn collect(
     pool: &db::Db,
     job: &Job,
     covers: &mut Vec<String>,
-) -> Result<Option<(String, String, Value)>> {
+) -> Result<Option<Collected>> {
     let mut unresolved = Vec::new();
     let mut result = collect_native(pool, job, covers, &mut unresolved).await?;
     if let Some((provider, id, fields)) = &mut result
@@ -138,14 +151,14 @@ pub(super) async fn collect(
         Choice::Search(title) => (providers, title, String::new()),
     };
     for name in names {
-        if let Some((id, mut fields)) =
+        if let Some((provider, id, mut fields)) =
             collect_one(pool, job, name, &id, &title, &mut Vec::new()).await?
         {
-            if name == "bangumi" {
+            if provider == "bangumi" {
                 fields["bangumiId"] = json!(id);
             }
             fields["_aiMatch"] = json!(true);
-            return Ok(Some((name.to_owned(), id, fields)));
+            return Ok(Some((provider, id, fields)));
         }
     }
     Ok(None)
@@ -156,7 +169,7 @@ async fn collect_native<'a>(
     job: &'a Job,
     covers: &mut Vec<String>,
     unresolved: &mut Vec<(&'a str, Vec<Candidate>)>,
-) -> Result<Option<(String, String, Value)>> {
+) -> Result<Option<Collected>> {
     if job.kind == "movie"
         && (job.provider == "av"
             || (job.provider == "auto" && job.root.ends_with("/.private-video")))
@@ -190,9 +203,7 @@ async fn collect_native<'a>(
         && (job.provider == "auto" || job.provider == provider)
         && valid_id(provider, id)
     {
-        return collect_one(pool, job, provider, id, &job.series, &mut Vec::new())
-            .await
-            .map(|result| result.map(|(id, fields)| (provider.to_owned(), id, fields)));
+        return collect_one(pool, job, provider, id, &job.series, &mut Vec::new()).await;
     }
     if !job.automatic {
         let mut hits = Vec::new();
@@ -208,7 +219,7 @@ async fn collect_native<'a>(
         if matches!(job.provider.as_str(), "tmdb" | "bangumi" | "tvmaze") {
             unresolved.push((&job.provider, hits));
         }
-        return Ok(result.map(|(id, fields)| (job.provider.clone(), id, fields)));
+        return Ok(result);
     }
     let subject = if job.kind == "anime"
         && job.tmdb_hint().is_none()
@@ -245,13 +256,11 @@ async fn collect_native<'a>(
             Err(e) if e.code == ErrorCode::InvalidArgument => {
                 return Ok(Some(("auto".into(), String::new(), json!({}))));
             }
-            result => {
-                return result.map(|result| result.map(|(id, fields)| ("tmdb".into(), id, fields)));
-            }
+            result => return result,
         }
     }
     let tv = kind(&job.kind, &job.season, &string(&job.fields["mediaType"])) == "tv";
-    let mut result: Option<(String, String, Value)> = None;
+    let mut result: Option<Collected> = None;
     let mut failures = Vec::new();
     let mut providers = vec!["tmdb"];
     if job.kind == "anime" || !string(&job.fields["bangumiId"]).is_empty() {
@@ -297,7 +306,8 @@ async fn collect_native<'a>(
     responses.extend(join_all(providers.into_iter().map(request)).await);
     for (name, response, hits) in responses {
         match response {
-            Ok(Some((id, mut data))) => {
+            Ok(Some((provider, id, mut data))) => {
+                let name = provider.as_str();
                 if name == "bangumi" {
                     data["bangumiId"] = json!(id);
                 }
@@ -322,7 +332,7 @@ async fn collect_native<'a>(
                         covers.extend([previous, string(&data["poster"])]);
                     }
                 } else {
-                    result = Some((name.to_owned(), id, data));
+                    result = Some((provider, id, data));
                 }
             }
             Ok(None) => unresolved.push((name, hits)),
@@ -337,13 +347,7 @@ async fn collect_native<'a>(
                     && string(&job.fields["bangumiId"]).is_empty()
                 {
                     if allow_wikidata_movie(job) {
-                        let mut source =
-                            Source::load(pool, "wikidata", &job.language, "movie".into()).await?;
-                        set_batch(&mut source, job);
-                        return Ok(source
-                            .wikidata_movie(&job.series, &job.year)
-                            .await?
-                            .map(|(id, fields)| ("wikidata".into(), id, fields)));
+                        return wikidata_movie(pool, job).await;
                     }
                     return Ok(Some(("auto".into(), String::new(), json!({}))));
                 }
@@ -381,7 +385,7 @@ async fn collect_one(
     existing: &str,
     title: &str,
     hits: &mut Vec<Candidate>,
-) -> Result<Option<(String, Value)>> {
+) -> Result<Option<Collected>> {
     let label = match provider {
         "tmdb" => "TMDB",
         "bangumi" => "Bangumi",
@@ -403,12 +407,27 @@ async fn collect_one(
     .await
     .map_err(|e| context("读取配置", e))?;
     set_batch(&mut src, job);
-    let Some(id) = src
+    let id = match src
         .resolve(existing, title, &job.year, job.kind == "anime", hits)
         .await
-        .map_err(|e| context("搜索", e))?
-    else {
-        return Ok(None);
+    {
+        Ok(Some(id)) => id,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            // Never change a selected identity, reinterpret an ambiguous answer
+            // or turn an outage into a permanent "no match".
+            if provider == "tmdb"
+                && existing.is_empty()
+                && title == job.series
+                && Source::transient(&error)
+                && allow_wikidata_movie(job)
+                && let Ok(Ok(Some(movie))) =
+                    tokio::time::timeout(Duration::from_secs(10), wikidata_movie(pool, job)).await
+            {
+                return Ok(Some(movie));
+            }
+            return Err(context("搜索", error));
+        }
     };
     let mut fields = src
         .detail(
@@ -465,5 +484,5 @@ async fn collect_one(
     {
         mapping::supplement(pool, job, &id, &mut fields).await;
     }
-    Ok(Some((id, fields)))
+    Ok(Some((provider.to_owned(), id, fields)))
 }

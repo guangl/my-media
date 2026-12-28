@@ -2,10 +2,12 @@
 pub(crate) use failure::Failure;
 use reqwest::{Client, RequestBuilder, Url};
 use serde::de::DeserializeOwned;
+use standby::Standby;
 use std::{env, time::Duration};
 pub(crate) use wire::{Context, Reply, Request};
 
 mod failure;
+mod standby;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -13,6 +15,7 @@ mod wire;
 pub(crate) struct Endpoint {
     url: Url,
     token: String,
+    standby: Option<Standby>,
 }
 
 fn setting(name: &str) -> Option<String> {
@@ -50,6 +53,10 @@ impl Endpoint {
     }
 
     pub(crate) fn metadata() -> Option<Self> {
+        Self::metadata_for(false)
+    }
+
+    pub(crate) fn metadata_for(public_automation: bool) -> Option<Self> {
         let url = setting("MYMEDIA_METADATA_TRANSLATION_URL");
         let token = setting("MYMEDIA_METADATA_TRANSLATION_TOKEN");
         if url.is_none()
@@ -60,9 +67,11 @@ impl Endpoint {
             // No external service is a normal, supported configuration.
             return None;
         }
-        Self::metadata_override(url, token, Self::try_shared)
-            .inspect_err(|message| tracing::warn!(reason = *message, "元数据翻译未启用，保留原文"))
-            .ok()
+        Self::metadata_override(url, token, || {
+            Self::try_shared().map(|endpoint| endpoint.with_standby(public_automation))
+        })
+        .inspect_err(|message| tracing::warn!(reason = *message, "元数据翻译未启用，保留原文"))
+        .ok()
     }
 
     // Legacy metadata configuration supplies a complete URL. Never mix credentials
@@ -98,11 +107,21 @@ impl Endpoint {
                 "翻译服务令牌无效。请在两端设置相同的非空 ASCII 令牌，去除空白和控制字符后重启",
             );
         }
-        Ok(Self { url, token })
+        Ok(Self {
+            url,
+            token,
+            standby: None,
+        })
     }
 
-    pub(crate) fn cache_identity(&self) -> [&[u8]; 2] {
-        [self.url.as_str().as_bytes(), self.token.as_bytes()]
+    pub(crate) fn cache_identity(&self) -> [&[u8]; 4] {
+        let backup = self.standby.as_ref().map(|s| s.endpoint.as_ref());
+        [
+            self.url.as_str().as_bytes(),
+            self.token.as_bytes(),
+            backup.map_or(&[], |e| e.url.as_str().as_bytes()),
+            backup.map_or(&[], |e| e.token.as_bytes()),
+        ]
     }
 
     fn post(&self, client: &Client, request: &Request) -> RequestBuilder {
@@ -113,7 +132,7 @@ impl Endpoint {
             .json(request)
     }
 
-    pub(crate) async fn send<T: DeserializeOwned>(
+    async fn send_once<T: DeserializeOwned>(
         &self,
         client: &Client,
         request: &Request,

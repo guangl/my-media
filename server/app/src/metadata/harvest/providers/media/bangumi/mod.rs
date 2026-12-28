@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 use reqwest::{Client, Url, header};
 use serde_json::Value;
 
-use super::{EntityCache, MediaKind};
+use super::{EntityCache, MediaKind, parse_json};
 use crate::metadata::harvest::providers::{Failure, request_text};
 pub(crate) use subjects::is_cast;
 mod episodes;
@@ -105,7 +105,7 @@ impl Bangumi {
             request
         })
         .await?;
-        serde_json::from_str(&text).map_err(|_| Failure::format_changed())
+        parse_json(&text)
     }
 
     async fn subject(&self, client: &Client, id: u32) -> Result<Arc<Value>, Failure> {

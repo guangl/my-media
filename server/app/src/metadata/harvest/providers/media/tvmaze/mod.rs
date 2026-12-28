@@ -1,5 +1,5 @@
 // Adapted for MyMedia from guangl/collect-metadata 4552833 (Apache-2.0).
-use super::{Candidate, Failure, MediaProvider, get_json, year};
+use super::{Candidate, Failure, MediaProvider, get_json, with_fallback, year};
 use crate::metadata::harvest::collect::Source;
 use crate::metadata::harvest::providers::{field_map, text};
 use reqwest::{Client, Url};
@@ -43,28 +43,54 @@ pub(super) async fn search(client: &Client, query: &str) -> Result<Vec<Candidate
 }
 
 pub(super) async fn details(client: &Client, id: u64) -> Source {
-    let page = Url::parse(&format!("https://www.tvmaze.com/shows/{id}")).unwrap();
-    let mut endpoint = url(&format!("shows/{id}"));
+    let basic = url(&format!("shows/{id}"));
+    let mut endpoint = basic.clone();
     for section in ["seasons", "cast", "crew", "images", "akas"] {
         endpoint.query_pairs_mut().append_pair("embed[]", section);
     }
     let mut episodes_url = url(&format!("shows/{id}/episodes"));
     episodes_url.query_pairs_mut().append_pair("specials", "1");
-    let (details, episodes) =
-        tokio::join!(get_json(client, &endpoint), get_json(client, &episodes_url));
+    let (details, episodes) = tokio::join!(
+        async { with_fallback(get_json(client, &endpoint).await, get_json(client, &basic)).await },
+        get_json(client, &episodes_url)
+    );
+    combine_details(id, details, episodes)
+}
+
+fn combine_details(
+    id: u64,
+    details: Result<(Value, bool), Failure>,
+    episodes: Result<Value, Failure>,
+) -> Source {
+    let page = Url::parse(&format!("https://www.tvmaze.com/shows/{id}")).unwrap();
     match details {
-        Ok(mut data) if data["id"].as_u64() == Some(id) => {
+        Ok((mut data, reduced))
+            if data["id"].as_u64() == Some(id)
+                && data["name"]
+                    .as_str()
+                    .is_some_and(|title| !title.trim().is_empty()) =>
+        {
             let complete = match episodes {
-                Ok(episodes) if episodes.is_array() => {
+                Ok(episodes)
+                    if episodes.is_array()
+                        && (data["_embedded"].is_null() || data["_embedded"].is_object()) =>
+                {
                     data["_embedded"]["episodeswithspecials"] = episodes;
                     true
                 }
                 _ => false,
             };
             let mut source = Source::found(NAME, &page, fields(&data), data);
-            if !complete {
+            if reduced || !complete {
                 source.status = "partial";
-                source.note = Some("已取得剧集资料，分集列表暂不可用。".into());
+                source.note = Some(
+                    match (reduced, complete) {
+                        (true, false) => "已取得剧集基础资料，扩展资料和分集列表暂不可用。",
+                        (true, true) => "已取得剧集基础资料和分集列表，扩展资料暂不可用。",
+                        _ => "已取得剧集资料，分集列表暂不可用。",
+                    }
+                    .into(),
+                );
             }
             source
         }

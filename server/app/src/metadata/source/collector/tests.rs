@@ -7,6 +7,7 @@ use crate::metadata::source::Source;
 use crate::mymedia::v1::Candidate;
 use axum::{
     Json, Router,
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
 use serde_json::json;
@@ -309,4 +310,58 @@ fn fallback_rejects_partial_or_ambiguous_episode_lists() {
     data["eps_count"] = json!(2);
     data["eps"][1]["sort"] = json!(1);
     assert!(complete_subject(&data, "42").is_none());
+    data["eps"][1] = json!({"id":10,"sort":2,"type":0});
+    assert!(complete_subject(&data, "42").is_none());
+    data["eps"][1] = json!({"id":11,"sort":2,"type":0,"subject_id":43});
+    assert!(complete_subject(&data, "42").is_none());
+}
+
+#[tokio::test]
+async fn uses_a_complete_bangumi_subject_after_an_outage_only_for_regular_episodes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = Source {
+        name: "bangumi".into(),
+        base: format!("http://{}/v0", listener.local_addr().unwrap()),
+        lang: "zh-CN".into(),
+        kind: "tv".into(),
+        key: "fixture".into(),
+        batch: None,
+        cache: None,
+    };
+    let app = Router::new()
+        .route(
+            "/v0/episodes",
+            get(|headers: HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture");
+                StatusCode::BAD_GATEWAY
+            }),
+        )
+        .route(
+            "/subject/42",
+            get(|headers: HeaderMap| async move {
+                assert!(!headers.contains_key("authorization"));
+                Json(json!({"id":42,"type":2,"eps_count":2,"eps":[
+                    {"id":10,"sort":1,"type":0},{"id":11,"sort":2,"type":0,"subject_id":42}
+                ]}))
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut entries = Vec::new();
+    source
+        .visit_episodes("42", false, |n, ep| {
+            entries.push((n, ep["id"].as_u64().unwrap()));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(entries, [(1, 10), (2, 11)]);
+    assert!(
+        source
+            .visit_episodes("42", true, |_, _| panic!(
+                "specials are not interchangeable"
+            ))
+            .await
+            .is_err()
+    );
+    server.abort();
 }

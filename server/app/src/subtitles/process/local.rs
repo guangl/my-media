@@ -3,12 +3,12 @@ use super::{existing, timing};
 use crate::{
     db,
     media::{self, captions, language, sidecars, subtitle_text},
-    subtitles::Task,
+    subtitles::{Task, providers},
 };
 use media_format_core::Subtitle;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use subtitle_core::{Cue, Work};
+use subtitle_core::{Cue, Work, parse};
 
 pub(super) struct Track {
     pub(super) cues: Vec<Cue>,
@@ -108,9 +108,10 @@ pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Op
         .and_then(|n| n.to_str())
         .ok_or("文件名无效")?;
     let mut files = sidecars::discover(&t.path, &t.file_id).await;
+    let visible = files.len();
     files.extend(archived(&t.file_id).await);
     let mut candidates = Vec::new();
-    for file in files {
+    for (index, file) in files.into_iter().enumerate() {
         let Some(name) = file.file_name().and_then(|s| s.to_str()) else {
             continue;
         };
@@ -127,13 +128,14 @@ pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Op
             candidates.push((
                 rank(label, &t.language),
                 captions::hearing_impaired(label),
+                index < visible,
                 file,
             ));
         }
     }
-    candidates.sort_by_key(|(priority, hearing, _)| (*priority, *hearing));
+    candidates.sort_by_key(|(priority, hearing, ..)| (*priority, *hearing));
     let mut fallback = None;
-    for (priority, _, file) in candidates {
+    for (priority, _, visible, file) in candidates {
         if fallback.is_some() && priority > 0 {
             break;
         }
@@ -143,29 +145,55 @@ pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Op
         if !file.canonicalize().is_ok_and(|p| p == file) {
             continue;
         }
-        if let Ok(cues) = existing(&file, 0).await
-            && let Some(check) = inspector.inspect(t, &cues).await?
-        {
-            let matched = subtitle_text::matches(&cues, &t.language, priority == 0);
-            let track = Track {
-                cues,
-                check,
-                matched,
+        let mut source = None;
+        let cues = if Subtitle::path(&file) == Some(Subtitle::SubRip) {
+            // Do not let a permissive demuxer silently salvage a broken SRT
+            // and prevent a complete copy from another source being tried.
+            let Ok(bytes) = providers::local(&file).await else {
+                continue;
             };
-            if matched {
-                return Ok(Some(track));
+            let parsed = parse(&bytes);
+            if visible && priority == 0 {
+                source = Some(bytes);
             }
-            fallback.get_or_insert(track);
+            parsed
+        } else {
+            existing(&file, 0).await
+        };
+        if let Ok(cues) = cues {
+            let matched = subtitle_text::matches(&cues, &t.language, priority == 0);
+            if priority == 0 && !matched {
+                inspector.reject_candidate();
+            } else if let Some(check) = inspector.inspect(t, &cues).await? {
+                let track = Track {
+                    cues,
+                    check,
+                    matched,
+                };
+                if matched {
+                    return Ok(Some(track));
+                }
+                fallback.get_or_insert(track);
+            }
+        } else {
+            inspector.reject_candidate();
+        }
+        if let Some(bytes) = source {
+            inspector.reject_file(&file, &bytes);
         }
     }
 
-    let Some(probe) = media::probe::inspect(&t.path).await else {
+    let Some(info) = media::probe::inspect(&t.path)
+        .await
+        .filter(|probe| probe.status.success())
+        .and_then(|probe| serde_json::from_slice::<Value>(&probe.stdout).ok())
+    else {
         return Ok(fallback);
     };
-    let info: Value = serde_json::from_slice(&probe.stdout).map_err(|_| "轨道信息异常")?;
-    let mut streams: Vec<_> = info["streams"]
-        .as_array()
-        .ok_or("轨道信息异常")?
+    let Some(streams) = info["streams"].as_array() else {
+        return Ok(fallback);
+    };
+    let mut streams: Vec<_> = streams
         .iter()
         .filter(|s| s["codec_type"] == "subtitle")
         .enumerate()
@@ -201,6 +229,10 @@ pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Op
             && let Some(check) = timing::native(&cues, t.duration)
         {
             let matched = subtitle_text::matches(&cues, &t.language, priority == 0);
+            if priority == 0 && !matched {
+                inspector.reject_candidate();
+                continue;
+            }
             let track = Track {
                 cues,
                 check,

@@ -50,6 +50,8 @@ struct Job {
     fields: Value,
     locked: Vec<String>,
     provider: String,
+    #[serde(default)]
+    public_translation: bool,
     automatic: bool,
     external_id: String,
     force_refresh: bool,
@@ -145,6 +147,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
       FROM due,mymedia.library l WHERE c.id=due.id AND l.id=c.library_id
       RETURNING ((to_jsonb(c)-'media_info')||jsonb_build_object(
       'needs_video_details',coalesce(NOT (c.media_info ? 'fileBytes'),true),
+      'public_translation',l.provider<>'av' AND c.provider<>'av' AND c.root NOT LIKE '%/.private-video',
       'identification',(SELECT jsonb_build_object('bangumi',coalesce(e.bangumi,0),'bangumi_episode',coalesce(a.bangumi_episode,0),'targets',CASE WHEN a.bangumi_episode IS NULL THEN jsonb_build_array(a.verified_target) ELSE e.targets END,'air',a.air,'verified',a.verified_target)
         FROM mymedia.anime_identification a LEFT JOIN mymedia.anime_episode e USING(bangumi_episode)
         WHERE a.item_id=c.id AND a.fingerprint=c.fingerprint),'queued_ms',floor(greatest(0,extract(epoch from (now()-c.refresh_at))*1000))::bigint,'kind',l.kind,'automatic',l.provider='auto' AND (c.provider='auto' OR coalesce(c.fields->>'_automatic','')='true'),'language',l.language,'days',COALESCE((l.rules->>'refreshDays')::int,0)))::text AS data")

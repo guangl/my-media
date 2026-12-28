@@ -1,6 +1,12 @@
 //! Two-phase delivery. Record the output digest under the job lease before the
 //! no-clobber write, then commit the language index without taking a metadata lease.
-use super::{resolve, timing};
+use super::{
+    resolve,
+    timing::{
+        Inspector,
+        arrival::{self, Outcome},
+    },
+};
 use crate::{
     db, files,
     media::{captions, language, sidecars},
@@ -86,7 +92,14 @@ async fn reserve(pool: &db::Db, t: &Task, hash: &str) -> Work<()> {
     Ok(())
 }
 
-async fn record(pool: &db::Db, t: &Task, hash: &str, tag: &str, only_sidecar: bool) -> Work<bool> {
+async fn record(
+    pool: &db::Db,
+    t: &Task,
+    hash: &str,
+    tag: &str,
+    only_sidecar: bool,
+    rejected: Option<String>,
+) -> Work<bool> {
     let n = sql_query(include_str!("record.sql"))
         .bind::<Text, _>(&t.lease)
         .bind::<Text, _>(&t.path)
@@ -97,6 +110,7 @@ async fn record(pool: &db::Db, t: &Task, hash: &str, tag: &str, only_sidecar: bo
         .bind::<Nullable<Text>, _>(t.timing_source.as_deref())
         .bind::<Text, _>(&t.item_id)
         .bind::<Bool, _>(only_sidecar)
+        .bind::<Nullable<Text>, _>(rejected)
         .execute(&mut db::connection(pool).await.map_err(|_| DATABASE)?)
         .await
         .map_err(|_| DATABASE)?;
@@ -116,6 +130,7 @@ pub(super) async fn save(pool: &db::Db, t: &Task) -> Work<String> {
         target = legacy;
     }
     let recovered = target.symlink_metadata().is_ok();
+    let mut inspector = Inspector::default();
     let (hash, mut message) = if recovered {
         let hash = t.digest.as_deref().ok_or("已存在独立外挂，不会覆盖")?;
         if digest(&providers::local(&target).await?) != hash {
@@ -125,15 +140,20 @@ pub(super) async fn save(pool: &db::Db, t: &Task) -> Work<String> {
     } else {
         let (content, message) = if let Some(source) = t.timing_source.as_deref() {
             t.stage(pool, "核对随片字幕与原声音轨").await?;
-            let (correction, detail) = timing::arrival::inspect(t, source).await?;
+            let outcome = arrival::inspect(t, source, &mut inspector).await?;
             t.stage(pool, "复查随片字幕及文件版本").await?;
-            let Some(corrected) = correction else {
-                // Nothing to rewrite. Keep the exact imported subtitle and style.
-                return Ok(detail);
-            };
-            (corrected, detail)
+            match outcome {
+                Outcome::Keep(detail) => return Ok(detail.into()),
+                Outcome::Correct(content, detail) => (content, detail),
+                Outcome::Replace(receipt) => {
+                    t.stage(pool, "随片字幕未通过验收，查找其他来源").await?;
+                    let (content, detail) = resolve::produce(pool, t, &mut inspector).await?;
+                    receipt.verify(t).await?;
+                    (content, format!("已保留原件并验收替代字幕 · {detail}"))
+                }
+            }
         } else {
-            resolve::produce(pool, t).await?
+            resolve::produce(pool, t, &mut inspector).await?
         };
         let hash = digest(content.as_bytes());
         reserve(pool, t, &hash).await?;
@@ -144,7 +164,16 @@ pub(super) async fn save(pool: &db::Db, t: &Task) -> Work<String> {
     if !t.valid() || !visible.contains(&target) {
         return Err("外挂已保存，未能匹配本片，请人工复核");
     }
-    if !record(pool, t, &hash, tag, visible.len() == 1).await? {
+    if !record(
+        pool,
+        t,
+        &hash,
+        tag,
+        visible.len() == 1,
+        inspector.rejected_sources(),
+    )
+    .await?
+    {
         if !recovered {
             retire(&target, &hash).await;
         }

@@ -9,9 +9,8 @@ from threading import Thread
 from urllib.request import Request, urlopen
 
 import psycopg
-from psycopg.types.json import Jsonb
-
 from harness import server, url
+from psycopg.types.json import Jsonb
 
 
 def identity(video):
@@ -51,10 +50,21 @@ def seed(db, media):
             video.write_bytes(b"receipt fixture")
         receipt, stamp = identity(video)
         cases[tag] = kind, receipt, expected
-        probe = dict(video="hevc", width=1920, height=1080, duration=90, audio=["aac"],
-                     subtitleTarget=language)
-        labels = dict(title="Coast", summary="A journey to the sea. PrivateSentinel",
-                      original="海への旅", actors="山田さん", genres="Drama")
+        probe = {
+            "video": "hevc",
+            "width": 1920,
+            "height": 1080,
+            "duration": 90,
+            "audio": ["aac"],
+            "subtitleTarget": language,
+        }
+        labels = {
+            "title": "Coast",
+            "summary": "A journey to the sea. PrivateSentinel",
+            "original": "海への旅",
+            "actors": "山田さん",
+            "genres": "Drama",
+        }
         if kind != "movie":
             labels.update(summary="一场前往海边的旅程。", genres="剧情", language="en", country="US")
         if kind == "av":
@@ -113,6 +123,17 @@ def seed(db, media):
                SELECT id,fingerprint,%s,'failed',%s,'PrivateSentinel' FROM mymedia.catalog WHERE id=%s""",
             (language, stage, item),
         )
+    for tag, expected, detail in [
+        ("seeking", "subtitles", "暂无合格替代字幕"),
+        ("busy", "translation", "翻译服务暂不可用"),
+    ]:
+        item = add(tag, expected)
+        db.execute(
+            """INSERT INTO mymedia.subtitle_job(item_id,version,language,status,auto_fill,retry_at,detail)
+               SELECT id,fingerprint,'en-GB','queued',true,now()+interval '15 minutes',%s
+               FROM mymedia.catalog WHERE id=%s""",
+            (detail, item),
+        )
     for index, field in enumerate(["device", "inode", "size", "mtime"]):
         proof = cases["movie"][1].copy()
         proof[index] = 2**64 - 1 if index == 1 else proof[index] + 1
@@ -130,10 +151,10 @@ def service(cases):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             assert self.path == "/api/state" and self.headers["Authorization"] == "Bearer test-only"
             assert payload.pop("_readiness") is True and payload in ({}, {"compact": True})
-            body = dict(shows={}, jobs={}, _deliveries={})
+            body = {"shows": {}, "jobs": {}, "_deliveries": {}}
             for tag, (kind, proof, _) in cases.items():
-                body["shows"][tag] = dict(kind=kind, season=2)
-                job = dict(tag=tag, key=tag, state="完成")
+                body["shows"][tag] = {"kind": kind, "season": 2}
+                job = {"tag": tag, "key": tag, "state": "完成"}
                 if kind == "series":
                     job["n"] = 3
                 if not payload.get("compact") and kind != "av":
@@ -176,6 +197,8 @@ def check(api, cases, compact=False, locked=False):
         assert set(result) == {"stage", "ready", "reason"}
         assert result["stage"] == stage and result["ready"] == (stage == "ready"), (tag, result)
         assert result["reason"]
+        if tag == "seeking" and not locked:
+            assert "自动重试" in result["reason"]
 
 
 def main():
@@ -193,7 +216,7 @@ def main():
             MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="0", MYMEDIA_AUTO_CAPTION_REVIEW="0",
             MYMEDIA_AUTO_TRANSLATE_LIBRARIES="", MYMEDIA_REDIS_URL="",
         ) as api:
-            api("Configure", dict(apply=True, serverName="订阅状态测试", cacheGib=1))
+            api("Configure", {"apply": True, "serverName": "订阅状态测试", "cacheGib": 1})
             with db.transaction():
                 cases.update(seed(db, media))
             versions = "SELECT id,xmin::text FROM mymedia.catalog ORDER BY id"

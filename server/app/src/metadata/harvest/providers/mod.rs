@@ -15,6 +15,7 @@ pub(crate) mod media;
 #[derive(Clone)]
 pub(crate) enum Failure {
     NotFound,
+    Transient(String),
     Unavailable(String),
 }
 
@@ -26,7 +27,7 @@ impl Failure {
     pub(crate) fn description(&self) -> &str {
         match self {
             Self::NotFound => "来源没有找到此条目。",
-            Self::Unavailable(message) => message,
+            Self::Transient(message) | Self::Unavailable(message) => message,
         }
     }
 }
@@ -97,7 +98,7 @@ async fn download_text(
             "source_request_failed",
             json!({"provider": provider, "reason": diagnostics::http_reason(&error)}),
         );
-        Failure::Unavailable(
+        Failure::Transient(
             if error.is_timeout() {
                 "请求超时。"
             } else {
@@ -149,6 +150,11 @@ async fn download_text(
                     "来源限制请求频率（HTTP 429）。".into(),
                 ));
             }
+            _ if status.is_server_error()
+                && !response.headers().contains_key(header::RETRY_AFTER) =>
+            {
+                return Err(Failure::Transient(format!("来源返回 HTTP {status}。")));
+            }
             _ if status.is_redirection() => {
                 current = response
                     .headers()
@@ -188,7 +194,7 @@ impl Source {
     }
 
     fn failure(provider: &'static str, url: &Url, error: Failure) -> Self {
-        if matches!(error, Failure::Unavailable(_)) {
+        if !matches!(error, Failure::NotFound) {
             diagnostics::warn("source_detail_unavailable", json!({"provider": provider}));
         }
         Self {
@@ -196,7 +202,7 @@ impl Source {
             url: url.to_string(),
             status: match error {
                 Failure::NotFound => "not_found",
-                Failure::Unavailable(_) => "unavailable",
+                Failure::Transient(_) | Failure::Unavailable(_) => "unavailable",
             },
             note: Some(error.description().to_owned()),
             fields: Fields::new(),

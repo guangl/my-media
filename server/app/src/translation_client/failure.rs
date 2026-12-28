@@ -17,6 +17,10 @@ pub(crate) struct Failure {
 }
 
 impl Failure {
+    pub(crate) fn can_switch(&self) -> bool {
+        self.retryable || self.code == "connect"
+    }
+
     pub(super) fn local(code: &str, message: &'static str) -> Self {
         Self {
             status: None,

@@ -3,7 +3,7 @@ use crate::{db, media, resources};
 use media_format_core::Subtitle;
 use std::{path::Path, process::Stdio};
 use subtitle_core::{self as srt, Cue, Work};
-use tokio::{io::AsyncReadExt, process::Command};
+use tokio::{fs, io::AsyncReadExt, process::Command};
 
 #[cfg(test)]
 pub(super) use review::Dialogue;
@@ -73,6 +73,13 @@ async fn existing(path: &Path, index: usize) -> Work<Vec<Cue>> {
 
 async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
     let model = setting("MYMEDIA_WHISPER_MODEL").ok_or("没有文字字幕，请配置本地 Whisper 模型")?;
+    // Avoid decoding up to six hours of audio when the model mount is missing.
+    if !fs::metadata(&model)
+        .await
+        .is_ok_and(|info| info.is_file() && info.len() > 0)
+    {
+        return Err("本地转写模型不可用，请检查模型路径和挂载");
+    }
     let temp = tempfile::tempdir_in(db::data()).map_err(|_| "无法创建转写临时目录")?;
     let wav = temp.path().join("audio.wav");
     let _guard = resources::background_child(true).await;

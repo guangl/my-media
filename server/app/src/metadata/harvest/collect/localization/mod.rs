@@ -19,8 +19,11 @@ pub(in crate::metadata::harvest) struct LanguageSettings {
 }
 impl LanguageSettings {
     pub(in crate::metadata::harvest) fn new() -> Self {
+        Self::with_automatic_fallback(false)
+    }
+    pub(in crate::metadata::harvest) fn with_automatic_fallback(enabled: bool) -> Self {
         Self {
-            translator: Translator::from_environment(),
+            translator: Translator::from_environment(enabled),
         }
     }
     pub(in crate::metadata::harvest) fn can_translate(&self) -> bool {
@@ -201,9 +204,9 @@ struct Translator {
 }
 
 impl Translator {
-    fn from_environment() -> Option<Self> {
+    fn from_environment(public_automation: bool) -> Option<Self> {
         Some(Self {
-            endpoint: Endpoint::metadata()?,
+            endpoint: Endpoint::metadata_for(public_automation)?,
             permits: tokio::sync::Semaphore::new(1),
             retry_after: std::sync::Mutex::new(None),
         })
@@ -218,12 +221,14 @@ impl Translator {
         deadline: tokio::time::Instant,
     ) -> Option<Texts> {
         let body = serde_json::to_vec(batch).ok()?;
-        let [url, token] = self.endpoint.cache_identity();
+        let [url, token, backup, backup_token] = self.endpoint.cache_identity();
         let key = reuse::digest(&[
             b"translation",
             scope.as_bytes(),
             url,
             token,
+            backup,
+            backup_token,
             target.as_bytes(),
             &body,
         ]);
