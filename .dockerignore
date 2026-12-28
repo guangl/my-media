@@ -1,5 +1,9 @@
 **
 !deploy/whisper-reuse.patch
+!deploy/whisper/avx2.patch
+!deploy/whisper/whisper-attention.h
+!deploy/whisper/whisper-q5.h
+!tests/whisper.cpp
 !LICENSE
 !NOTICE
 !THIRD_PARTY.md

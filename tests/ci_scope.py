@@ -18,9 +18,12 @@ def scope(paths):
             continue
         if path.startswith("tests/") and path not in (
             "tests/release.py", "tests/monitoring.py", "tests/fixtures/schema_v1.sql", "tests/ci_scope.py",
+            "tests/whisper.cpp",
         ):
             continue
-        if path.startswith("deploy/") and not path.startswith(("deploy/Dockerfile", "deploy/whisper-reuse.patch", "deploy/compose", "deploy/monitoring/")):
+        if path.startswith("deploy/") and not path.startswith((
+            "deploy/Dockerfile", "deploy/whisper-reuse.patch", "deploy/whisper/", "deploy/compose", "deploy/monitoring/",
+        )):
             continue
         if path.startswith(".github/") and path != ".github/workflows/ci.yml":
             continue

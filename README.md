@@ -160,7 +160,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 媒体库、集表和缺集核对 | [库管理](server/app/src/library/manage.rs)、[分集来源](server/metadata/providers/src/source/guide.rs)、[核对与修正](server/app/src/library/catalog/inventory)、[字幕发现](server/app/src/media/captions.rs) |
 | 关联作品与缺集 | [Bangumi 关联](server/metadata/providers/src/source/relations.rs)、[跨库核对](server/app/src/library/catalog/inventory/report.sql)、[观看顺序](server/app/src/library/catalog/watch_order/order.sql)、[映射测试](tests/versions.py) |
 | 版本比对 | [指纹取样](server/app/src/ingestion/files/comparison.rs)、[轨道提取](server/app/src/ingestion/files/extraction.rs)、[保留建议](web/src/features/catalog/duplicateQuality.ts)、[建议测试](web/tests/features/catalog/duplicateQuality.test.ts)、[管理页](web/src/features/catalog/Duplicates.tsx)、[结构升级](server/migrations/legacy/upgrade.sql#L171) |
-| 本地语音识别 | [容器构建](deploy/Dockerfile)、[复用语言检测的首段编码](deploy/whisper-reuse.patch)、[转写与断点恢复](server/app/src/subtitles/process/transcription) |
+| 本地语音识别 | [容器构建](deploy/Dockerfile)、[复用语言检测的首段编码](deploy/whisper-reuse.patch)、[AVX2 量化矩阵乘法与注意力计算](deploy/whisper/)、[数值一致性测试](tests/whisper.cpp)、[转写与断点恢复](server/app/src/subtitles/process/transcription) |
 | 构建与发布 | [检查和交付](.github/workflows/ci.yml)、[更新记录](deploy/release.py)、[标签校验测试](tests/test_release_notes.py) |
 | Web 渲染与断流 | [Profiler 环境](web/tests/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |
 | 发布核验 | [版本与更新日志](deploy/release-metadata.py)、[标签测试](tests/release_metadata.py)、[容器验收](tests/release.py) |

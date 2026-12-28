@@ -19,6 +19,8 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(ci_scope.scope([]), "local")
         for path in ("contracts/system.bin", "server/app/src/a.rs", "server/subscriptions", ".gitmodules",
                      "tests/fixtures/schema_v1.sql", "deploy/monitoring/dashboard.json", "deploy/whisper-reuse.patch",
+                     "deploy/whisper/avx2.patch", "deploy/whisper/whisper-attention.h",
+                     "deploy/whisper/whisper-q5.h", "tests/whisper.cpp",
                      "tests/release.py", "tests/monitoring.py", "deploy/Dockerfile", "deploy/compose.yaml",
                      ".github/workflows/ci.yml", ".dockerignore", "new/file"):
             self.assertEqual(ci_scope.scope([path, *local]), "linux", path)

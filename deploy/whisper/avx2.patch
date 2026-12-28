@@ -1,0 +1,72 @@
+--- a/ggml/src/ggml-cpu/quants.h
++++ b/ggml/src/ggml-cpu/quants.h
+@@ -33,6 +33,9 @@
+
+ void quantize_row_iq4_nl (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
+ void quantize_row_iq4_xs (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
++
++void ggml_q5_1_tile(int n, int64_t rows, float * GGML_RESTRICT dst, size_t dst_stride,
++                    const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by);
+
+ // Dot product
+ void ggml_vec_dot_q4_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
+--- a/ggml/src/ggml-cpu/arch/x86/quants.c
++++ b/ggml/src/ggml-cpu/arch/x86/quants.c
+@@ -921,6 +921,8 @@
+     ggml_vec_dot_q5_0_q8_0_generic(n, s, bs, vx, bx, vy, by, nrc);
+ #endif
+ }
++
++#include "../../whisper-q5.h"
+
+ void ggml_vec_dot_q5_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+     const int qk = QK8_1;
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1180,7 +1180,20 @@
+     // 16 * 2, accounting for mmla kernels
+     float tmp[32];
+
+-    for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
++    // Only flat matrices have one column stride across the entire chunk.
++    // Let the original kernel handle every remaining column and all other shapes.
++    int64_t first = ir1_start;
++    if (type == GGML_TYPE_Q5_1 && num_rows_per_vec_dot == 1 && ne00 <= 3072 &&
++        ggml_is_matrix(src0) && ggml_is_matrix(src1)) {
++        for (; first + 4 <= ir1_end; first += 4) {
++            ggml_q5_1_tile(ne00, ir0_end - ir0_start,
++                    (float *)((char *)dst->data + first * nb1) + ir0_start, nb1 / sizeof(float),
++                    (const char *)src0->data + ir0_start * nb01, nb01,
++                    (const char *)wdata + first * src1_col_stride, src1_col_stride);
++        }
++    }
++
++    for (int64_t iir1 = first; iir1 < ir1_end; iir1 += blck_1) {
+         for (int64_t iir0 = ir0_start; iir0 < ir0_end; iir0 += blck_0) {
+             for (int64_t ir1 = iir1; ir1 < iir1 + blck_1 && ir1 < ir1_end; ir1 += num_rows_per_vec_dot) {
+                 const int64_t i13 = (ir1 / (ne12 * ne1));
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -8018,6 +8018,8 @@
+
+ // ggml_compute_forward_flash_attn_ext
+
++#include "whisper-attention.h"
++
+ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
+         const ggml_compute_params * params,
+         ggml_tensor * dst,
+@@ -8080,6 +8082,13 @@
+
+     if (logit_softcap != 0) {
+         scale /= logit_softcap;
++    }
++
++    if (DK == 64 && DV == 64 && neq3 == 1 && neq2 == nek2 && neq2 == nev2 && nek1 == nev1 &&
++        q->type == GGML_TYPE_F32 && k->type == GGML_TYPE_F16 && v->type == GGML_TYPE_F16 &&
++        !mask && !sinks && logit_softcap == 0.0f && ggml_is_contiguous(dst)) {
++        ggml_whisper_attention(q, k, v, dst, scale, ir0, ir1);
++        return;
+     }
+
+     const uint32_t n_head      = neq2;
