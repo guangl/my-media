@@ -67,6 +67,23 @@ function waiting(item: Item): Download {
   };
 }
 
+function releaseLabel(item: Item | undefined, job: Job) {
+  if (item?.kind === "av") return { title: "私密视频", release: undefined };
+  const title = item?.title || job.title;
+  const release = title !== job.title ? job.title : undefined;
+  if (item?.kind !== "series") return { title, release };
+
+  // A season pack uses episode 1 for delivery. Its public title carries
+  // the verified count directly after the exact subscription title.
+  if (job.n === 1 && release?.startsWith(title)) {
+    const pack = /^全 ([1-9]\d{0,2}) 集(?: · (.+))?$/.exec(release.slice(title.length));
+    if (pack && Number(pack[1]) > 1) {
+      return { title: title + " · 全 " + pack[1] + " 集", release: pack[2] };
+    }
+  }
+  return { title: job.n ? title + " · 第 " + job.n + " 集" : title, release };
+}
+
 export function downloadRows({ items, jobs }: Pick<Snapshot, "items" | "jobs">) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const active = new Set<string>();
@@ -75,13 +92,11 @@ export function downloadRows({ items, jobs }: Pick<Snapshot, "items" | "jobs">) 
     const item = job.key ? byId.get(job.key) : undefined;
     const phase = transfer(job);
     if (job.key && phase.group !== "已结束") active.add(job.key);
-    const episode = item?.kind === "series" && job.n ? " · 第 " + job.n + " 集" : "";
-    const title = item?.kind === "av" ? "私密视频" : item?.title || job.title;
-    const release = item?.kind !== "av" && title !== job.title ? job.title : undefined;
+    const { title, release } = releaseLabel(item, job);
     rows.push({
       id,
       job,
-      title: title + episode,
+      title,
       type: item?.typeName || "订阅",
       detail: job.error || job.readiness?.reason || release,
       ...phase,
@@ -108,9 +123,14 @@ export function transferProgress(job: Job) {
   const rate =
     speed >= 1048576
       ? (speed / 1048576).toFixed(2) + " MiB/s"
-      : Math.round(speed / 1024) + " KiB/s";
+      : speed >= 1024
+        ? Math.round(speed / 1024) + " KiB/s"
+        : Math.max(1, Math.round(speed)) + " B/s";
   return {
     value,
-    label: value.toFixed(1) + "%" + (speed > 0 && value < 100 ? " · " + rate : ""),
+    label:
+      (value > 0 && value < 0.1 ? "<0.1" : (Math.floor(value * 10) / 10).toFixed(1)) +
+      "%" +
+      (speed > 0 && value < 100 ? " · " + rate : ""),
   };
 }

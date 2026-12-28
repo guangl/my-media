@@ -54,6 +54,32 @@ it("多个分集分别显示，旧任务不能遮住新的缺集", () => {
 });
 
 it.each([
+  [1, 10, "旋风动漫 / Anime Garden", "downloading"],
+  [2, 9, "Knaben", "stalledDL"],
+] as const)("整季包显示第 %i 季全 %i 集，保留来源和交付集号", (season, total, source, state) => {
+  const title = "99.9 · 第 " + season + " 季";
+  const item: Item = { ...film, kind: "series", title };
+  const pack = { ...job, n: 1, state, title: title + "全 " + total + " 集 · " + source };
+  const [row] = downloadRows({ items: [item], jobs: { pack } });
+  expect(row.title).toBe(title + " · 全 " + total + " 集");
+  expect(row.detail).toBe(source);
+  expect(row.job?.n).toBe(1);
+});
+
+it("不把其他季的标题或片源描述中的全集字样当成整季任务", () => {
+  const item: Item = { ...film, kind: "series", title: "星空 · 第 1 季" };
+  for (const title of [
+    "星空 · 第 2 季全 9 集",
+    "星空 · 第 1 季 · 预告全 9 集",
+    "星空 · 第 1 季全 9 集选段",
+  ]) {
+    const [row] = downloadRows({ items: [item], jobs: { one: { ...job, n: 1, title } } });
+    expect(row.title).toBe("星空 · 第 1 季 · 第 1 集");
+    expect(row.detail).toBe(title);
+  }
+});
+
+it.each([
   ["stalledDL", "下载停滞", "stop"],
   ["stoppedDL", "已暂停", "startTask"],
   ["pausedDL", "已暂停", "startTask"],
@@ -71,6 +97,11 @@ it("完成传输与交付分开，未完成时显示速度并避免四舍五入�
   const full = { ...job, progress: 1, speed: 2048 };
   expect(transferProgress({ ...full, progress: 0.99999 })?.label).toBe("99.9% · 2 KiB/s");
   expect(transferProgress(full)?.label).toBe("100.0%");
+  expect(transferProgress({ ...job, progress: 0.00008, speed: 166 })?.label).toBe(
+    "<0.1% · 166 B/s",
+  );
+  expect(transferProgress({ ...job, speed: 1024 })?.label).toBe("30.0% · 1 KiB/s");
+  expect(transferProgress({ ...job, speed: 0 })?.label).toBe("30.0%");
   expect(downloadRows({ items: [film], jobs: { full } })[0].status).toBe("确认中");
   expect(transferProgress({ ...job, progress: NaN })).toBeUndefined();
 });
