@@ -39,7 +39,7 @@
 
 - **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版支持 Mac 和 iPhone，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
 - **独立建库**。开放电影、电视剧、番剧和纪录片四类媒体库。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
-- **入库与订阅**。片屿从目录接收视频。可选的独立订阅服务供 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用，支持番剧日历、电影和按季追剧。电影可按片名、导演或演员订阅，电视剧也可按演员订阅。连接方式、资源来源与旧订阅迁移见[影视订阅](docs/影视订阅.md)。整理顺序、语言和就绪判定见[从订阅到播放](docs/订阅到播放.md)。启用后，能访问片屿的用户都能管理订阅，请仅在可信网络使用。
+- **入库与订阅**。片屿从目录接收视频。主服务可直接编排订阅，兼容原有独立服务，供 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用，支持番剧日历、电影和按季追剧。电影可按片名、导演或演员订阅，电视剧也可按演员订阅。连接方式、资源来源与旧订阅迁移见[影视订阅](docs/影视订阅.md)。整理顺序、语言和就绪判定见[从订阅到播放](docs/订阅到播放.md)。启用后，能访问片屿的用户都能管理订阅，请仅在可信网络使用。
 - **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由服务端合并记录。
 
 ### 预留的媒体类型
@@ -146,7 +146,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/tasks/jobs)、[jobs/worker](server/app/src/tasks/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[文件名与光盘章节识别](server/organizer/core/src/identify.rs)、[监听](server/app/src/ingestion/scanner/monitor.rs)、[挂载保护测试](server/tests/app/ingestion/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/library/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
-| 独立订阅服务 | [Rust 服务入口](server/subscriptions/src/main.rs)、[调度](server/subscriptions/src/scheduler.rs)、[接口验收](server/subscriptions/tests/runtime.rs)、[日剧整季包与分集核验](server/subscriptions/src/season_packs)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
+| 订阅与下载 | [主服务编排](server/app/src/subscriptions/host/mod.rs)、[共享引擎](server/subscriptions/src/lib.rs)、[独立服务入口](server/subscriptions/src/main.rs)、[调度](server/subscriptions/src/scheduler.rs)、[接口验收](server/subscriptions/tests/runtime.rs)、[日剧整季包与分集核验](server/subscriptions/src/season_packs)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
 | 独立元数据服务 | [运行与 ConnectRPC 接口](docs/元数据服务.md)、[来源库](server/metadata/providers/src)、[服务入口](server/metadata/src/main.rs)、[可选 Compose 配置](deploy/compose.metadata.yaml)、[联测](tests/metadata_service.py) |
 | 订阅预取 | [番号核验](server/metadata/providers/src/av/r18.rs)及[回归测试](server/metadata/tests/unit/providers/av/tests.rs)、[任务编排](server/app/src/tasks/subscription_prefetch)、[共享作品信息和临时候选](server/app/src/library/prefetch) |
 | 片库元数据采集 | [候选匹配、语言回退与分集核验](server/metadata/providers/src/source/collector)、[来源请求](server/metadata/providers/src/source/mod.rs)、[自动采集请求合并](server/metadata/providers/src/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/metadata/providers/src/refresh/policy.rs)、[目录识别](server/metadata/providers/src/folder)、[发行方简介回退](server/metadata/providers/src/av/s1)、[完整分集年度刷新](server/migrations/legacy/upgrade.sql#L787)、[番剧分集映射](server/metadata/providers/src/refresh/mapping.rs)、[映射解析](server/metadata/providers/src/mapping)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/legacy/upgrade.sql#L359)、[入库回归](tests/m2.py) |
@@ -312,7 +312,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 3. 在网格和列表间切换，按片名、文件路径、来源 ID 或状态筛选。点击条目可搜索候选、填写来源 ID、调整季集编号或编辑资料。勾选多个文件后用“编辑所选”统一纠正。单条可重刮本集、本季或整部，手改字段自动锁定。
 4. 在“待核实缺失”中核对挂载和排除规则，恢复文件后重新扫描。确认缺失只隐藏记录，源视频始终保留。
 
-主服务按下表中的 `MYMEDIA_QBITTORRENT_*` 环境变量检查下载状态。独立订阅服务提交下载时使用自己的 `QB_URL`、`QB_USER` 和 `QB_PASSWORD`。启用 qBittorrent 后，下载器返回的 content_path 须与服务端看到的路径一致。下载器无法查询时暂缓新增或变更文件并按扫描任务策略重试。没有下载器时，建议下载到库外再原子移入，避免写入长暂停被当成已完成。
+主服务按下表中的 `MYMEDIA_QBITTORRENT_*` 环境变量检查下载状态。运行订阅调度的进程提交下载时使用 `QB_URL`、`QB_USER` 和 `QB_PASSWORD`。启用 qBittorrent 后，下载器返回的 content_path 须与服务端看到的路径一致。下载器无法查询时暂缓新增或变更文件并按扫描任务策略重试。没有下载器时，建议下载到库外再原子移入，避免写入长暂停被当成已完成。
 
 ## 扫描与故障恢复
 

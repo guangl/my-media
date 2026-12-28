@@ -1144,6 +1144,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "getopts"
+version = "0.2.24"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cfe4fbac503b8d1f88e6676011885f34b7174f46e59956bba534ba83abded4df"
+dependencies = [
+ "unicode-width",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2038,6 +2047,7 @@ dependencies = [
  "metadata-core",
  "metadata-providers",
  "mymedia-core",
+ "mymedia-subscriptions",
  "notify",
  "pinyin",
  "redis",
@@ -2071,6 +2081,35 @@ name = "mymedia-core"
 version = "1.0.0-rc.30"
 dependencies = [
  "tokio",
+]
+
+[[package]]
+name = "mymedia-subscriptions"
+version = "1.0.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "buffa",
+ "chrono",
+ "connectrpc",
+ "connectrpc-build",
+ "ferrous-opencc",
+ "media-organizer-core",
+ "regex",
+ "reqwest",
+ "roxmltree",
+ "rustix",
+ "scraper",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "subscription-core",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "unicode-normalization",
+ "uuid",
 ]
 
 [[package]]
@@ -2866,7 +2905,9 @@ dependencies = [
  "bytes",
  "cookie",
  "cookie_store",
+ "futures-channel",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -2875,6 +2916,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "log",
+ "mime_guess",
  "percent-encoding",
  "pin-project-lite",
  "quinn",
@@ -3093,6 +3135,7 @@ checksum = "6844b5f49a5579f12ba4f89d9f7eec6d71889e4aa0bc7181821040ce66f08fff"
 dependencies = [
  "cssparser",
  "ego-tree",
+ "getopts",
  "html5ever",
  "precomputed-hash",
  "selectors",
@@ -3226,6 +3269,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
 dependencies = [
  "stable_deref_trait",
+]
+
+[[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]
@@ -4012,6 +4066,12 @@ name = "unicode-properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "untrusted"

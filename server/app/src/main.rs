@@ -114,6 +114,11 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(system.tasks.clone().broadcast(database.clone()));
     workers.spawn(files::duplicates::worker(database.clone()));
     workers.spawn(background::worker(database.clone()));
+    let acquisition = subscriptions::host::start(
+        database.clone(),
+        workers.clone(),
+        subscription_prefetch::for_download,
+    )?;
     workers.spawn(subscription_prefetch::worker(database.clone()));
     workers.spawn(subscriptions::quality::worker(database.clone()));
     workers.spawn(subtitles::worker(database.clone()));
@@ -144,10 +149,18 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
                 _=tokio::signal::ctrl_c()=>{},
                 _=term.recv()=>{}
             }
+            if let Some(owner) = subscriptions::host::local() {
+                owner.shutdown();
+            }
             drop(stop_metadata);
             tasks.shutdown();
         })
         .await?;
+    if let Some(worker) = acquisition {
+        worker
+            .join()
+            .map_err(|_| std::io::Error::other("订阅调度线程异常"))?;
+    }
     // Let short in-flight refreshes release their database slots on restart.
     // Longer jobs are still fenced by their lease and can be reclaimed.
     if tokio::time::timeout(Duration::from_secs(2), metadata)

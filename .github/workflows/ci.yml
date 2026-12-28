@@ -178,7 +178,7 @@ jobs:
           key: >-
             test-server-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles(
               'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/tests/**',
-              'server/subscriptions/core/**', 'server/translation/core/**',
+              'server/subscriptions/**', 'server/translation/core/**',
               'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**',
               'server/inspector/Cargo.toml', 'server/organizer/Cargo.toml', 'server/subtitles/Cargo.toml',
               'server/metadata/Cargo.*', 'server/metadata/providers/**', 'server/metadata/core/**', 'server/metadata/src/rpc.bin', 'server/migrations/**',

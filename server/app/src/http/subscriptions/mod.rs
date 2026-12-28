@@ -9,7 +9,7 @@ use axum::{
     routing::post,
 };
 use serde_json::{Value, json};
-use std::{env, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 #[cfg(test)]
 #[path = "../../../../tests/app/http/subscriptions/tests.rs"]
@@ -91,16 +91,14 @@ async fn forward(
         .await
         .ok()
         .flatten();
+        let result = result.or_else(|| subscriptions::host::local()?.saved_details(&payload));
         return ([("cache-control", "no-store")], Json(result)).into_response();
     }
     if !allowed(&action) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let (Ok(endpoint), Ok(token)) = (
-        env::var("MYMEDIA_SUBSCRIPTIONS_URL"),
-        env::var("MYMEDIA_SUBSCRIPTIONS_TOKEN"),
-    ) else {
-        return failure("尚未连接订阅服务，请在片屿服务端配置地址和令牌");
+    let Some((endpoint, token)) = subscriptions::endpoint() else {
+        return failure("尚未启用订阅，请配置主服务订阅状态文件或远程订阅服务");
     };
     relay(&endpoint, &token, &action, payload, &database).await
 }

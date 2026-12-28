@@ -23,6 +23,10 @@ server/translation/*
 server/subscriptions/*
 !server/subscriptions/core/
 !server/subscriptions/core/**
+!server/subscriptions/src/
+!server/subscriptions/src/**
+!server/subscriptions/Cargo.toml
+!server/subscriptions/build.rs
 server/metadata/.git
 server/metadata/coverage/
 

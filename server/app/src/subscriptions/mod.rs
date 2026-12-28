@@ -23,6 +23,7 @@ use tokio::{
 };
 
 pub(crate) mod collections;
+pub(crate) mod host;
 pub(crate) mod quality;
 mod readiness;
 pub(crate) mod removal;
@@ -35,10 +36,18 @@ static READS: Semaphore = Semaphore::const_new(1);
 const READ_BUDGET: Duration = Duration::from_millis(250);
 const QUEUE_BUDGET: Duration = Duration::from_millis(50);
 
-pub(crate) async fn exchange(action: &str, payload: Value) -> Option<Value> {
+pub(crate) fn endpoint() -> Option<(String, String)> {
+    if host::local().is_some() {
+        return Some((String::new(), String::new()));
+    }
     let url = env::var("MYMEDIA_SUBSCRIPTIONS_URL").ok()?;
     let token = env::var("MYMEDIA_SUBSCRIPTIONS_TOKEN").ok()?;
-    if token.len() < 16 {
+    (!url.trim().is_empty()).then_some((url, token))
+}
+
+pub(crate) async fn exchange(action: &str, payload: Value) -> Option<Value> {
+    let (url, token) = endpoint()?;
+    if host::local().is_none() && token.len() < 16 {
         return None;
     }
     let result = execute(&url, &token, action, &payload, Duration::from_secs(10))
@@ -54,6 +63,26 @@ pub(crate) async fn execute(
     payload: &Value,
     timeout: Duration,
 ) -> Result<String, (StatusCode, String)> {
+    if let Some(service) = host::local() {
+        if !payload.is_object() {
+            return Err((StatusCode::BAD_REQUEST, "订阅参数必须为对象".into()));
+        }
+        let (action, body, service) = (action.to_owned(), payload.clone(), service.clone());
+        return tokio::time::timeout(
+            timeout,
+            spawn_blocking(move || service.command(&action, &body)),
+        )
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                "订阅操作超时，请核对任务状态".into(),
+            )
+        })?
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "订阅执行失败".into()))?
+        .map(|v| v.to_string())
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_owned()));
+    }
     let request = ExecuteRequest {
         action: action.to_owned(),
         parameters_json: payload.to_string(),

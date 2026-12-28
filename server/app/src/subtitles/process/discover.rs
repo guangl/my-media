@@ -175,8 +175,11 @@ pub(super) async fn find(
 ) -> Work<Option<(Track, String)>> {
     let auto = search::enabled(
         setting("MYMEDIA_AUTO_SUBTITLE_SOURCES").as_deref(),
-        setting("MYMEDIA_SUBSCRIPTIONS_URL").is_some()
-            && setting("MYMEDIA_SUBSCRIPTIONS_TOKEN").is_some(),
+        setting("MYMEDIA_SUBSCRIPTIONS_STATE").is_some()
+            || setting("QB_URL").is_some()
+            || setting("XUNLEI_PRIMARY").as_deref() == Some("1")
+            || setting("MYMEDIA_SUBSCRIPTIONS_URL").is_some()
+                && setting("MYMEDIA_SUBSCRIPTIONS_TOKEN").is_some(),
         t.auto_fill && !t.private_media() && library::subscription_root(Path::new(&t.root)),
     );
     let scope = policy.scope(local.is_some());

@@ -49,7 +49,9 @@ COPY server/app/Cargo.toml app/
 COPY server/crates/ crates/
 COPY server/subtitles/ subtitles/
 COPY server/inspector/ inspector/
+COPY server/subscriptions/Cargo.toml server/subscriptions/build.rs subscriptions/
 COPY server/subscriptions/core/ subscriptions/core/
+COPY server/subscriptions/src/ subscriptions/src/
 COPY server/translation/core/ translation/core/
 COPY server/organizer/ organizer/
 COPY server/metadata/Cargo.toml metadata/

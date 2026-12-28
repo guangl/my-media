@@ -25,7 +25,7 @@ def subscriptions(project, root):
     )
     [binary] = [row["executable"] for row in map(json.loads, build.splitlines())
                 if row.get("executable") and row["profile"]["test"]
-                and row["target"]["name"] == "mymedia-subscriptions"]
+                and row["target"]["name"] == "mymedia_subscriptions"]
     env = dict(
         PATH=os.environ["PATH"], STATE=str(root / "fixture.json"),
         LIBRARY=str(root / "library"), STAGE=str(root / "downloads"),

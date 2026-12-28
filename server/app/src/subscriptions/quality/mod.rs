@@ -120,13 +120,10 @@ impl Coordinator {
 }
 
 pub(crate) async fn worker(database: Arc<Database>) {
-    let (Ok(url), Ok(token)) = (
-        env::var("MYMEDIA_SUBSCRIPTIONS_URL"),
-        env::var("MYMEDIA_SUBSCRIPTIONS_TOKEN"),
-    ) else {
+    let Some((url, token)) = super::endpoint() else {
         return;
     };
-    if token.len() < 16 {
+    if super::host::local().is_none() && token.len() < 16 {
         return;
     }
     let runner = Coordinator {

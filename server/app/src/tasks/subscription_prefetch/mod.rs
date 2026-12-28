@@ -124,6 +124,17 @@ async fn libraries(pool: &Db) -> Vec<Library> {
     result
 }
 
+pub(crate) async fn for_download(pool: &Db, show: &Value) -> Option<Value> {
+    timeout(Duration::from_secs(10), async {
+        let w = work(show, &libraries(pool).await)?;
+        let fields = metadata::prepare(pool, &w, false).await?;
+        Some(view(&fields))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 fn view(fields: &Value) -> Value {
     preview::view(fields, Utc::now(), library::poster::is_poster)
 }

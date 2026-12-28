@@ -63,10 +63,11 @@ fn unavailable() -> connectrpc::ConnectError {
 }
 
 pub(crate) async fn preview(sources: &[Source<'_>]) -> Result<Vec<Subscription>> {
-    if env::var("MYMEDIA_SUBSCRIPTIONS_URL")
-        .unwrap_or_default()
-        .trim()
-        .is_empty()
+    if super::host::local().is_none()
+        && env::var("MYMEDIA_SUBSCRIPTIONS_URL")
+            .unwrap_or_default()
+            .trim()
+            .is_empty()
     {
         return Ok(Vec::new());
     }

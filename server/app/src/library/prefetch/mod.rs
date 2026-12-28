@@ -15,5 +15,13 @@ pub(crate) struct Work {
     pub(crate) root: String,
 }
 pub(crate) fn enabled() -> bool {
-    env::var("MYMEDIA_SUBSCRIPTION_PREFETCH").as_deref() == Ok("1")
+    match env::var("MYMEDIA_SUBSCRIPTION_PREFETCH").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => {
+            env::var("MYMEDIA_SUBSCRIPTIONS_STATE").is_ok_and(|s| !s.is_empty())
+                || env::var("QB_URL").is_ok_and(|s| !s.is_empty())
+                || env::var("XUNLEI_PRIMARY").as_deref() == Ok("1")
+        }
+    }
 }
