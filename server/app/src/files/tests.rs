@@ -162,6 +162,7 @@ fn film(root: &Path, name: &str) -> Item {
     let path = root.join(name);
     let fingerprint = format!("{}:0", version(&path.metadata().unwrap()));
     Item {
+        subscription: Default::default(),
         preserve_stem: false,
         scope_conflict: false,
         tracks: Default::default(),
@@ -182,6 +183,7 @@ fn film(root: &Path, name: &str) -> Item {
 
 fn preview(item: Item, action: Action) -> Plan {
     Plan {
+        subscriptions: vec![],
         roots: item.roots.clone(),
         action,
         files: plan(vec![item], action, 0).unwrap(),
@@ -275,6 +277,7 @@ fn undo_link_removes_only_the_new_name() {
         );
         assert!(check_plan(&old, &[]).is_err());
         let undo = Plan {
+            subscriptions: vec![],
             roots: link.roots,
             action: Action::Delete,
             files: vec![alias],
@@ -344,6 +347,7 @@ fn rejects_duplicate_inputs_invalid_names_and_noop_moves() {
         let name = result.path.strip_prefix(root).unwrap().to_str().unwrap();
         assert!(plan(vec![film(root, name)], Action::Move, 0).is_err());
         let undo = Plan {
+            subscriptions: vec![],
             roots: moved.roots,
             action: Action::Move,
             files: vec![result],
@@ -423,6 +427,7 @@ fn preserves_ebml_evidence_when_decoding_aborts() {
 #[test]
 fn templates_respect_metadata_boundaries_and_preserve_legacy_names() {
     let mut item = Item {
+        subscription: Default::default(),
         preserve_stem: false,
         scope_conflict: false,
         tracks: Default::default(),
@@ -661,6 +666,7 @@ fn intake_keeps_romanian_subtitles_with_the_movie_for_archiving() {
         assert_eq!(delete.files.len(), 1);
         assert_eq!(delete.files[0].path, root.join(video));
         let batch = Plan {
+            subscriptions: vec![],
             action: Action::Move,
             roots: movie().roots,
             files: intake(vec![movie()], 0).unwrap(),

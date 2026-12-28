@@ -69,7 +69,7 @@ pub(crate) fn tmdb_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     path_id(path, root, &TAG, "tmdb")
 }
 
-fn bangumi_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
+pub(crate) fn bangumi_hint<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     static TAG: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\[bangumiid=([0-9]+)\]").unwrap());
     path_id(path, root, &TAG, "bangumi")

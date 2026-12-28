@@ -18,7 +18,8 @@ WITH candidates AS NOT MATERIALIZED (
  SELECT * FROM candidates WHERE $3 IN ('work','episode')
  AND scope_key IN (SELECT scope_key FROM selected)
 ), targets AS (
- SELECT c.*,l.roots,l.naming,l.unavailable FROM expanded c
+ SELECT c.*,l.roots,l.naming,l.unavailable,
+ CASE WHEN c.provider='av' OR l.provider='av' THEN 'av' ELSE l.kind END AS library_kind FROM expanded c
  JOIN mymedia.library l ON l.id=c.library_id AND NOT l.retired
  WHERE (SELECT count(*) FROM selected)=jsonb_array_length($2::jsonb)
  ORDER BY c.id LIMIT 1001
@@ -30,6 +31,8 @@ SELECT json_build_object('scope_conflict', $4 AND (
  OR EXISTS(SELECT FROM candidates c JOIN selected s USING(detail_key) WHERE c.scope_key<>s.scope_key)
 ), 'id',id,'root',root,'roots',roots,'path',path,'fingerprint',fingerprint,
  'preserve_stem',provider='av',
+ 'subscription',json_build_object('kind',library_kind,'provider',provider,'external_id',external_id,
+     'bangumi',coalesce(fields->>'bangumiId',''),'tmdb',coalesce(fields->>'_tmdbHint','')),
  'title',CASE WHEN naming LIKE '{flat}%' AND episode<>'' AND series<>'' THEN series ELSE coalesce(nullif(fields->>'title',''),series) END,'year',year,'season',season,'episode',episode,
  'tracks',media_info->'tracks','naming',naming,'quality',coalesce(media_info->>'resolution',''),
  'valid',root=ANY(roots) AND NOT root=ANY(unavailable) AND NOT held AND missing_since IS NULL)::text AS data FROM targets ORDER BY path

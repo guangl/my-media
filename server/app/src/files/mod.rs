@@ -4,6 +4,7 @@ use crate::{
     db::TextRow,
     db::{self, Result, invalid, offline},
     services,
+    subscriptions::removal,
 };
 use diesel::{
     sql_query,
@@ -48,6 +49,8 @@ pub(crate) struct Intent {
     scope: String,
     items: Vec<Selection>,
     track: Option<usize>,
+    #[serde(default, rename = "deleteSubscriptions")]
+    delete_subscriptions: bool,
     #[serde(default)]
     root: usize,
 }
@@ -62,6 +65,7 @@ struct Item {
     #[serde(default)]
     preserve_stem: bool,
     scope_conflict: bool,
+    subscription: removal::Metadata,
     id: String,
     root: PathBuf,
     roots: Vec<String>,
@@ -94,6 +98,8 @@ struct File {
 }
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    subscriptions: Vec<removal::Subscription>,
     roots: Vec<String>,
     action: Action,
     files: Vec<File>,
@@ -104,6 +110,7 @@ fn stale() -> connectrpc::ConnectError {
 }
 async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     if !crate::db::uuid(id)
+        || (r.delete_subscriptions && r.action != Action::Delete)
         || r.items.is_empty()
         || r.items.len() > 100
         || !matches!(
@@ -177,6 +184,22 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     if (action == Action::Extract) != track.is_some() || (track.is_some() && r.scope != "version") {
         return Err(stale());
     }
+    let subscriptions = if r.delete_subscriptions {
+        let sources = items
+            .iter()
+            .map(|item| removal::Source {
+                metadata: &item.subscription,
+                path: &item.path,
+                root: &item.root,
+                season: &item.season,
+                episode: &item.episode,
+                fingerprint: &item.fingerprint,
+            })
+            .collect::<Vec<_>>();
+        removal::preview(&sources).await?
+    } else {
+        Vec::new()
+    };
     let files = tokio::task::spawn_blocking(move || match track {
         Some(index) => Ok(vec![extraction::plan(&items, &source, index)?]),
         None if intake => disk::intake(items, root),
@@ -185,6 +208,7 @@ async fn prepare(pool: &db::Db, id: &str, r: &Intent) -> Result<Plan> {
     .await
     .map_err(offline)??;
     Ok(Plan {
+        subscriptions,
         action,
         roots,
         files,
@@ -241,7 +265,7 @@ async fn save(
     })?;
     Ok(
         json!({"token":row.data,"files":plan.files,"action":plan.action,"bytes":plan.files.iter().map(|f|f.bytes).sum::<u64>(),
-   "reclaimable":reclaimable,"exclusive":exclusive}),
+   "reclaimable":reclaimable,"exclusive":exclusive,"subscriptions":removal::labels(&plan.subscriptions)}),
     )
 }
 pub(crate) async fn preview(pool: &db::Db, id: &str, r: Intent) -> Result<Value> {
@@ -472,10 +496,16 @@ async fn run(
     }
     let completed = plan.files.len();
     if plan.action == Action::Delete {
-        tokio::task::spawn_blocking(move || disk::verify_deleted(&plan))
+        let checked = plan.clone();
+        tokio::task::spawn_blocking(move || disk::verify_deleted(&checked))
             .await
             .map_err(offline)??;
-        return Ok(json!({"completed":completed, "verifiedDelete":token}));
+        let mut receipt = json!({"completed":completed, "verifiedDelete":token});
+        if undo.is_none() && !plan.subscriptions.is_empty() {
+            removal::execute(&plan.subscriptions).await?;
+            receipt["deletedSubscriptions"] = json!(plan.subscriptions.len());
+        }
+        return Ok(receipt);
     }
     Ok(json!({"completed":completed}))
 }

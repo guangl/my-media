@@ -34,7 +34,7 @@ export type Source = {
   workKey?: string;
 };
 type FileEntry = { item?: string | null; path: string; target?: string | null };
-type Manifest = { token: string; action: string; files: FileEntry[] };
+type Manifest = { token: string; action: string; files: FileEntry[]; subscriptions?: string[] };
 
 export function validSelection(rows: Source[]) {
   return (
@@ -105,8 +105,13 @@ export function matchesDeletion(
   plan: Manifest,
   sources: Map<string, Source> | undefined,
   undoTargets?: (string | undefined)[],
+  deleteSubscriptions = false,
 ) {
   if (
+    (plan.subscriptions !== undefined &&
+      (!Array.isArray(plan.subscriptions) ||
+        ((!deleteSubscriptions || undoTargets) && plan.subscriptions.length > 0) ||
+        plan.subscriptions.some((label) => typeof label !== "string" || !label.trim()))) ||
     plan.action !== "delete" ||
     !/^([0-9a-f]{8}-)([0-9a-f]{4}-){3}[0-9a-f]{12}$/iu.test(plan.token) ||
     !plan.files?.length
@@ -135,7 +140,11 @@ export function matchesDeletion(
 
 export function verifiedDeletion(
   plan: Manifest,
-  receipt: { completed?: number; verifiedDelete?: string } | null,
+  receipt: { completed?: number; verifiedDelete?: string; deletedSubscriptions?: number } | null,
 ) {
-  return receipt?.verifiedDelete === plan.token && receipt.completed === plan.files.length;
+  return (
+    receipt?.verifiedDelete === plan.token &&
+    receipt.completed === plan.files.length &&
+    (receipt.deletedSubscriptions ?? 0) === (plan.subscriptions?.length ?? 0)
+  );
 }

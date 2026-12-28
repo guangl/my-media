@@ -16,6 +16,10 @@ import Testing
   let library = item.libraryID
   let intent = try DeletePlan.intent([item], library: library, scope: "episode")
   #expect(intent.items.first?.revision == 123)
+  #expect(intent.deleteSubscriptions == true)
+  let keep = try DeletePlan.intent(
+    [item], library: library, scope: "version", deleteSubscriptions: false)
+  #expect(keep.deleteSubscriptions == nil)
   #expect(throws: URLError.self) {
     try DeletePlan.intent([item, item], library: library, scope: "version")
   }
@@ -40,6 +44,11 @@ import Testing
   #expect(!plan.verified(by: .init(completed: 1, verifiedDelete: UUID().uuidString)))
   #expect(!plan.verified(by: .init(completed: 0, verifiedDelete: plan.token)))
   #expect(plan.verified(by: .init(completed: 1, verifiedDelete: plan.token)))
+  var linked = plan
+  linked.subscriptions = ["番剧 · 测试 · 第 1 季"]
+  #expect(!linked.verified(by: .init(completed: 1, verifiedDelete: plan.token)))
+  #expect(
+    linked.verified(by: .init(completed: 1, verifiedDelete: plan.token, deletedSubscriptions: 1)))
 }
 
 @Test func deletionRequiresExactSourceIDsAndPaths() {
@@ -73,7 +82,9 @@ import Testing
 @Test @MainActor func batchPreviewRequiresLoadedSelections() {
   let flow = DeletionFlow()
   let row = Clip.with { $0.id = UUID().uuidString }
+  flow.deleteSubscriptions = false
   flow.begin(row)
+  #expect(flow.deleteSubscriptions)
   #expect(flow.canPreview([]))
   flow.scope = "batch"
   #expect(!flow.canPreview([]))

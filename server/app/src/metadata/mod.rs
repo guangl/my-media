@@ -7,7 +7,7 @@ use diesel_async::RunQueryDsl;
 use metadata_providers::api::Endpoint;
 pub(crate) use refresh::prepare;
 pub use refresh::worker;
-pub(crate) use refresh::{plausible_translation, tmdb_hint};
+pub(crate) use refresh::{bangumi_hint, plausible_translation, tmdb_hint};
 use regex::Regex;
 use serde_json::Value;
 use source::Source;

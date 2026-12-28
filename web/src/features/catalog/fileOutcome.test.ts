@@ -133,3 +133,20 @@ it("reads all pages and respects the detail group and manual version membership"
     deletionSources([first], "work", versions, async () => ({ items: [first], next: "repeat" })),
   ).rejects.toThrow("分页异常");
 });
+
+it("requires explicit permission and a matching count for subscription removal", () => {
+  const linked = { ...plan, subscriptions: ["电视剧 · 蓝海 · 第 2 季"] };
+  expect(matchesDeletion(linked, selected)).toBe(false);
+  expect(matchesDeletion(linked, selected, undefined, true)).toBe(true);
+  expect(
+    matchesDeletion(
+      linked,
+      undefined,
+      plan.files.map((f) => f.path),
+      true,
+    ),
+  ).toBe(false);
+  const receipt = { completed: 2, verifiedDelete: linked.token };
+  expect(verifiedDeletion(linked, receipt)).toBe(false);
+  expect(verifiedDeletion(linked, { ...receipt, deletedSubscriptions: 1 })).toBe(true);
+});

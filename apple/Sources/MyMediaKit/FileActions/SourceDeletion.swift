@@ -47,6 +47,7 @@ struct DeletePlan: Decodable {
     let action = "delete"
     let scope: String
     let items: [Selection]
+    let deleteSubscriptions: Bool?
   }
   struct Confirmation: Encodable {
     let token: String
@@ -55,15 +56,19 @@ struct DeletePlan: Decodable {
   struct Receipt: Decodable {
     let completed: Int
     let verifiedDelete: String?
+    var deletedSubscriptions: Int?
   }
   let token: String
   let files: [Entry]
   let action: String
   let reclaimable: Int64
   var exclusive: Bool?
+  var subscriptions: [String]?
   static let phrase = "确认永久删除"
 
-  static func intent(_ clips: [Clip], library: String, scope: String) throws -> Intent {
+  static func intent(
+    _ clips: [Clip], library: String, scope: String, deleteSubscriptions: Bool = true
+  ) throws -> Intent {
     guard UUID(uuidString: library) != nil, (1...100).contains(clips.count),
       Set(clips.map(\.id)).count == clips.count, ["episode", "version", "work"].contains(scope)
     else { throw URLError(.badURL) }
@@ -74,7 +79,7 @@ struct DeletePlan: Decodable {
           let revision = Int64(clip.revision), revision >= 0
         else { throw URLError(.badURL) }
         return Selection(id: clip.id, revision: revision)
-      })
+      }, deleteSubscriptions: deleteSubscriptions ? true : nil)
   }
 
   // Compare raw UTF-8 paths because Swift string equality folds Unicode normalization.
@@ -104,6 +109,7 @@ struct DeletePlan: Decodable {
 
   func verified(by receipt: Receipt) -> Bool {
     receipt.completed == files.count && receipt.verifiedDelete == token
+      && (receipt.deletedSubscriptions ?? 0) == (subscriptions?.count ?? 0)
   }
 
   func confirmation(_ input: String) throws -> Confirmation {
@@ -129,6 +135,9 @@ extension PlaybackClient {
     request.httpBody = try JSONEncoder().encode(body)
     let (data, response) = try await URLSession.shared.data(for: request)
     let status = (response as? HTTPURLResponse)?.statusCode
+    if status == 422, !execute, (body as? DeletePlan.Intent)?.deleteSubscriptions == true {
+      throw DeletionError(message: "服务器不支持联动删除，请更新服务器或取消勾选“同时删除关联订阅”。")
+    }
     if status == 400, let reason = String(data: data, encoding: .utf8), !reason.isEmpty {
       throw DeletionError(message: String(reason.prefix(512)))
     }
@@ -144,6 +153,7 @@ extension PlaybackClient {
   var busy = false
   var plan: DeletePlan?
   var scope = "version"
+  var deleteSubscriptions = true
   var selected = Set<String>()
   var phrase = ""
   var message = ""
@@ -156,6 +166,7 @@ extension PlaybackClient {
     phrase = ""
     selected = [clip.id]
     scope = "version"
+    deleteSubscriptions = true
     shown = true
   }
 
@@ -173,7 +184,8 @@ extension PlaybackClient {
     let batch = scope == "batch"
     let clips = batch ? episodes.filter { selected.contains($0.id) } : [clip]
     let intent = try DeletePlan.intent(
-      clips, library: clip.libraryID, scope: batch ? "version" : scope)
+      clips, library: clip.libraryID, scope: batch ? "version" : scope,
+      deleteSubscriptions: deleteSubscriptions)
     let expected: [Clip]
     switch intent.scope {
     case "work":
@@ -208,7 +220,9 @@ extension PlaybackClient {
       throw DeletionError(message: "当前源文件已变化，请刷新媒体库后重新核对。")
     }
     let result: DeletePlan = try await client.fileAction(intent, library: clip.libraryID)
-    guard result.matches(expected) else {
+    guard result.matches(expected),
+      intent.deleteSubscriptions == true || (result.subscriptions ?? []).isEmpty
+    else {
       throw DeletionError(message: "删除清单与所选范围不一致，已停止。请核对分组或按路径逐个选择版本。")
     }
     return result
@@ -226,7 +240,7 @@ extension PlaybackClient {
         let receipt: DeletePlan.Receipt = try await client.fileAction(
           body, library: clip.libraryID, execute: true)
         guard preview.verified(by: receipt) else {
-          throw DeletionError(message: "未收到与本次清单匹配的原路径复查结果。请检查服务器版本和磁盘文件。")
+          throw DeletionError(message: "未收到与清单匹配的删除回执，请核对磁盘文件和订阅。")
         }
         ViewingChanges.shared.sourcesDeleted(client.address)
         RecentEpisodes.shared.invalidate(client.address, library: clip.libraryID)
@@ -272,6 +286,17 @@ struct SourceDeletion: View {
     NavigationStack {
       Form {
         if let plan = model.plan {
+          if let subscriptions = plan.subscriptions, model.deleteSubscriptions {
+            if subscriptions.isEmpty {
+              Text("未匹配到关联订阅。").foregroundStyle(.secondary)
+            } else {
+              Section("将同时删除 \(subscriptions.count) 个订阅") {
+                ForEach(subscriptions.indices, id: \.self) { index in
+                  Text(verbatim: subscriptions[index])
+                }
+              }
+            }
+          }
           Section("将永久删除 \(plan.files.count) 个文件，预计释放 \(size(plan.reclaimable))") {
             Text(plan.exclusive == true ? "已扣除报告的共享数据块。" : "未核实共享数据块，实际释放空间可能更少。").font(.caption)
             ForEach(plan.files.indices, id: \.self) { index in
@@ -285,6 +310,10 @@ struct SourceDeletion: View {
           Text("已扣除硬链接。快照、压缩或稀疏文件可能影响实际释放空间。")
             .font(.caption).foregroundStyle(.secondary)
           TextField("输入“确认永久删除”", text: $model.phrase).mediaField()
+          Button("返回修改范围") {
+            model.plan = nil
+            model.phrase = ""
+          }
           Button("永久删除", role: .destructive) { perform() }
             .buttonStyle(MediaButtonStyle(.primary))
             .disabled(model.phrase != DeletePlan.phrase)
@@ -340,6 +369,11 @@ struct SourceDeletion: View {
             }
           }.toggleStyle(MediaCheckboxStyle())
         }
+      }
+      Toggle("同时删除关联订阅", isOn: $model.deleteSubscriptions)
+      if model.deleteSubscriptions && clip.supportsEpisodes {
+        Text("即使只删除一个版本，也会取消对应整季的订阅。")
+          .font(.caption).foregroundStyle(.secondary)
       }
       Button("预览删除清单") { perform() }.buttonStyle(MediaButtonStyle())
         .disabled(!model.canPreview(batchRows))

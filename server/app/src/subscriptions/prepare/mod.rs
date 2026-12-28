@@ -5,18 +5,17 @@ use crate::{
     library, metadata,
     prefetch::{Work, cache, enabled},
     providers::valid_id,
+    subscriptions::exchange,
     subtitles,
 };
 use chrono::{NaiveDate, TimeDelta, Utc};
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
 use futures_util::{StreamExt, stream};
-use reqwest::{Client, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    env,
     path::Path,
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
@@ -315,36 +314,6 @@ pub(crate) fn annotate(state: &mut Value) {
 }
 async fn snapshot(compact: bool) -> Option<Value> {
     exchange("state", json!({"compact":compact, "_credits":!compact})).await
-}
-
-async fn exchange(action: &str, payload: Value) -> Option<Value> {
-    let url = env::var("MYMEDIA_SUBSCRIPTIONS_URL").ok()?;
-    let token = env::var("MYMEDIA_SUBSCRIPTIONS_TOKEN").ok()?;
-    if token.len() < 16 {
-        return None;
-    }
-    let client = Client::builder()
-        .redirect(Policy::none())
-        .timeout(Duration::from_secs(10))
-        .build()
-        .ok()?;
-    let mut reply = client
-        .post(format!("{}/api/{action}", url.trim_end_matches('/')))
-        .bearer_auth(token)
-        .json(&payload)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?;
-    let mut bytes = vec![];
-    while let Some(chunk) = reply.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
-            return None;
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).ok()
 }
 
 fn report(key: &str, field: &str, value: Value) {

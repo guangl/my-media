@@ -11,7 +11,7 @@ import {
 import { DeepChecks } from "./DeepChecks";
 import { Notice } from "../ui/Notice";
 import { useRef, useState } from "react";
-import { Button, Drawer, Group, Select, TextInput } from "@mantine/core";
+import { Button, Checkbox, Drawer, Group, Select, TextInput } from "@mantine/core";
 import type { Library } from "../../gen/mymedia/v1/system_pb";
 
 const labels = {
@@ -44,6 +44,7 @@ type Preview = {
   bytes: number;
   reclaimable: number;
   exclusive?: boolean;
+  subscriptions?: string[];
   files: (Entry & { links: number; bytes: number })[];
 };
 function paths(f: Entry) {
@@ -69,6 +70,7 @@ export function FileActions({
   const inFlight = useRef(false);
   const [busy, lock] = useState(false);
   const [action, choose] = useState("copy");
+  const [deleteSubscriptions, setDeleteSubscriptions] = useState(true);
   const [scope, limit] = useState("version");
   const [root, dest] = useState("0");
   const [history, list] = useState<Job[]>([]);
@@ -193,6 +195,7 @@ export function FileActions({
                 result,
                 sources,
                 undo?.files.map((f) => f.target),
+                deleting && deleteSubscriptions,
               )
             ) {
               throw new Error("删除清单与所选范围不一致，已停止。请刷新媒体库并核对完整路径。");
@@ -245,6 +248,7 @@ export function FileActions({
           onOpenChange?.(true);
           choose(stream !== undefined ? "extract" : cleanup ? "delete" : "copy");
           limit("version");
+          setDeleteSubscriptions(true);
           dest("0");
           void run("");
         }}
@@ -300,6 +304,20 @@ export function FileActions({
                   快照、稀疏文件或压缩可能影响实际释放量。
                 </p>
               )}
+              {remove &&
+                previewKey !== undefined &&
+                deleteSubscriptions &&
+                plan.subscriptions &&
+                (plan.subscriptions.length ? (
+                  <Notice kind="warning">
+                    将同时删除 {plan.subscriptions.length} 个订阅
+                    {plan.subscriptions.map((label, index) => (
+                      <div key={index}>{label}</div>
+                    ))}
+                  </Notice>
+                ) : (
+                  <p>未匹配到关联订阅。</p>
+                ))}
               {plan.files.map((f) => (
                 <article key={f.path}>
                   <p style={{ overflowWrap: "anywhere" }}>
@@ -372,6 +390,20 @@ export function FileActions({
                       { value: "work", label: "整部作品" },
                     ]}
                   />
+                  {action === "delete" && (
+                    <Checkbox
+                      label="同时删除关联订阅"
+                      description={
+                        lib.kind === "series"
+                          ? "即使只删除一个版本，也会取消对应整季的订阅。"
+                          : undefined
+                      }
+                      mt="sm"
+                      checked={deleteSubscriptions}
+                      disabled={busy}
+                      onChange={(event) => setDeleteSubscriptions(event.currentTarget.checked)}
+                    />
+                  )}
                   {stream !== undefined && (
                     <p>
                       从 {selection[0].path} 提取第 {stream + 1} 条音频或字幕轨道，关联到{" "}
@@ -393,6 +425,8 @@ export function FileActions({
                     onClick={() =>
                       void run("", {
                         action,
+                        deleteSubscriptions:
+                          (action === "delete" && deleteSubscriptions) || undefined,
                         track: stream,
                         scope,
                         root: Number(root),
