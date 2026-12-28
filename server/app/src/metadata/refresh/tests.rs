@@ -1,17 +1,123 @@
 use super::mapping::{clear_previous_episode, enrich, lookup, parse, sidecar};
 use super::{
     Job, bangumi_hint,
-    collection::{allow_movie_plot, allow_wikidata_movie},
+    collection::{
+        allow_episode_plot, allow_movie_plot, allow_wikidata_movie, allow_wikidata_series,
+    },
     policy::{combine, episode_interval, merge, refresh_days},
+    save_title_evidence,
     thumbnail::original_url,
     tmdb_hint,
     translation::{
         apply_translations, library_enabled, missing_fields, summary_sources, translation_inputs,
     },
+    verified_titles,
 };
 use chrono::NaiveDate;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+
+fn check_title_evidence(job: &mut Job, source: &Value, expected: [bool; 2]) {
+    let verified = verified_titles(job, source);
+    save_title_evidence(&mut job.fields, verified);
+    for (key, valid) in ["_verifiedTitle", "_verifiedOriginal"]
+        .into_iter()
+        .zip(expected)
+    {
+        if valid {
+            assert_eq!(job.fields[key], true, "{key}");
+        } else {
+            assert!(job.fields.get(key).is_none(), "{key}");
+        }
+    }
+}
+
+#[test]
+fn title_evidence_requires_the_active_provider_value_and_no_lock() {
+    let mut job: Job = serde_json::from_value(series_job()).unwrap();
+    job.provider = "tvmaze".into();
+    job.locked = vec!["original".into()];
+    job.fields = json!({
+        "title":"我的私有片名","original":"Original",
+        "_verifiedTitle":true,"_verifiedOriginal":true
+    });
+    let mut source = json!({"title":"Official Title","original":"Original","_pendingBangumi":true});
+    merge(&mut job.fields, &source, &job.locked, false, &job.language);
+    assert_eq!(job.fields["title"], "我的私有片名");
+    check_title_evidence(&mut job, &source, [false, false]);
+    job.locked.clear();
+    check_title_evidence(&mut job, &source, [false, true]);
+    job.fields["title"] = source["title"].clone();
+    check_title_evidence(&mut job, &source, [true, true]);
+    job.locked.push("title".into());
+    check_title_evidence(&mut job, &source, [false, true]);
+    job.locked.clear();
+    check_title_evidence(
+        &mut job,
+        &json!({"title":42,"original":" "}),
+        [false, false],
+    );
+    check_title_evidence(&mut job, &source, [true, true]);
+    source["_mappingConflict"] = json!(true);
+    check_title_evidence(&mut job, &source, [false, false]);
+}
+
+#[test]
+fn translated_title_needs_matching_provenance_even_when_episode_translation_is_pending() {
+    let mut job: Job = serde_json::from_value(series_job()).unwrap();
+    job.provider = "tvmaze".into();
+    let source =
+        json!({"title":"Official Title","original":"Original","episodeSummary":"Episode plot."});
+    merge(&mut job.fields, &source, &[], false, &job.language);
+    let inputs = translation_inputs(&job.fields, &source, &[], &job.language);
+    let translated = BTreeMap::from([("title".into(), "公开译名".into())]);
+    assert!(apply_translations(
+        &mut job.fields,
+        &job.language,
+        &inputs,
+        &translated
+    ));
+    assert_eq!(job.fields["title"], "公开译名");
+    check_title_evidence(&mut job, &source, [true, true]);
+    let verified = job.fields.clone();
+    for (key, changed) in [
+        ("title", json!("手改译名")),
+        ("_machine", json!({})),
+        ("_machineSource", json!({"title":"Previous title"})),
+        ("_machineTarget", json!({"title":"zh-TW"})),
+    ] {
+        job.fields = verified.clone();
+        job.fields[key] = changed;
+        check_title_evidence(&mut job, &source, [false, true]);
+    }
+    job.fields = verified;
+    job.fields["original"] = json!("虚构原名");
+    job.fields["_machine"]["original"] = json!("虚构原名");
+    job.fields["_machineSource"]["original"] = source["original"].clone();
+    job.fields["_machineTarget"]["original"] = json!("zh-CN");
+    check_title_evidence(&mut job, &source, [true, false]);
+    check_title_evidence(&mut job, &json!({}), [false, false]);
+}
+
+#[test]
+fn private_or_non_provider_refresh_never_keeps_public_title_evidence() {
+    let source = json!({"title":"Show","original":"Original"});
+    let mut base = series_job();
+    base["provider"] = json!("tvmaze");
+    base["fields"] = json!({"title":"Show","original":"Original","_verifiedTitle":true,"_verifiedOriginal":true});
+    for (key, value) in [
+        ("provider", json!("av")),
+        ("provider", json!("local")),
+        ("public_translation", json!(false)),
+        ("root", json!("/media/.private-video")),
+        ("path", json!("/media/.PRIVATE-VIDEO/episode.mkv")),
+    ] {
+        let mut variant = base.clone();
+        variant[key] = value;
+        let mut job = serde_json::from_value(variant).unwrap();
+        check_title_evidence(&mut job, &source, [false, false]);
+    }
+}
 
 #[test]
 fn complete_episodes_override_daily_rechecks_without_bangumi_id() {
@@ -496,6 +602,79 @@ fn refuses_wrong_script_and_markup_in_translated_descriptions() {
             &correct
         ));
         assert_eq!(fields["summary"], expected);
+    }
+}
+
+fn series_job() -> Value {
+    json!({
+        "id":"item","claim":"claim","library_id":"series","queued_ms":0,"revision":1,
+        "path":"/media/爱情公寓 (2009) S01E01.mkv","root":"/media","fingerprint":"test",
+        "kind":"series","language":"zh-CN","series":"爱情公寓","year":"2009",
+        "season":"1","episode":"1","fields":{},"locked":[],"provider":"auto",
+        "public_translation":true,"automatic":true,"external_id":"","force_refresh":false,"days":0,"thumbnail":""
+    })
+}
+
+#[test]
+fn private_locked_or_user_supplied_episode_plots_never_trigger_a_public_lookup() {
+    let base = series_job();
+    let fields = json!({"_tvmazeEpisode":true, "language":"Chinese"});
+    let allowed =
+        |value, source: &Value| allow_episode_plot(&serde_json::from_value(value).unwrap(), source);
+    assert!(allowed(base.clone(), &fields));
+    for (key, value) in [
+        ("kind", json!("anime")),
+        ("automatic", json!(false)),
+        ("public_translation", json!(false)),
+        ("root", json!("/media/.private-video")),
+        ("path", json!("/media/.PRIVATE-VIDEO/episode.mkv")),
+        ("locked", json!(["episodeSummary"])),
+        ("locked", json!(["episodeTitle"])),
+        ("fields", json!({"episodeSummary":"人工简介"})),
+        ("fields", json!({"groupId":"different-order"})),
+    ] {
+        let mut variant = base.clone();
+        variant[key] = value;
+        assert!(!allowed(variant, &fields), "{key}");
+    }
+    assert!(!allowed(base.clone(), &json!({"_tvmazeEpisode":false})));
+    assert!(!allowed(
+        base,
+        &json!({"_tvmazeEpisode":true,"episodeSummary":"已有来源"})
+    ));
+}
+
+#[test]
+fn only_an_unbound_public_regular_series_can_resolve_chinese_aliases() {
+    let base = series_job();
+    let allowed = |value| allow_wikidata_series(&serde_json::from_value(value).unwrap());
+    assert!(allowed(base.clone()));
+    let mut manual = base.clone();
+    manual["provider"] = json!("tvmaze");
+    manual["automatic"] = json!(false);
+    assert!(allowed(manual));
+    for (key, value) in [
+        ("kind", json!("anime")),
+        ("kind", json!("movie")),
+        ("public_translation", json!(false)),
+        ("root", json!("/media/.private-video")),
+        ("provider", json!("tmdb")),
+        ("path", json!("/media/.PRIVATE-VIDEO/episode.mkv")),
+        ("season", json!("0")),
+        ("episode", json!("")),
+        ("external_id", json!("55")),
+        ("path", json!("/media/名称 [tmdbid=invalid] S01E01.mkv")),
+        ("fields", json!({"mediaType":"movie"})),
+        ("fields", json!({"imdb":"tt1234567"})),
+        (
+            "fields",
+            json!({"_remember":{"provider":"tvmaze","id":"55"}}),
+        ),
+        ("locked", json!(["title"])),
+    ] {
+        let mut variant = base.clone();
+        variant[key] = value;
+        assert!(!allowed(variant), "{key}");
     }
 }
 

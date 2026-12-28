@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::Duration;
 
-fn usable(title: &str) -> bool {
+pub(super) fn usable(title: &str) -> bool {
     let compact: String = title.chars().filter(|c| !c.is_whitespace()).collect();
     let lower = compact.to_ascii_lowercase();
     let number = lower

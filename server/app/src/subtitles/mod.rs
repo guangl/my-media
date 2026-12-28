@@ -18,7 +18,7 @@ use std::{
     env,
     path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -26,9 +26,12 @@ use std::{
 use subtitle_core::Work;
 use tokio::time::{sleep, timeout};
 
+mod archive;
 mod opensubtitles;
 mod process;
 mod providers;
+mod rate;
+mod shooter;
 mod subtitlecat;
 
 #[cfg(test)]
@@ -132,6 +135,11 @@ const YIELD: &str = "等待媒体目录在线且有空闲资源";
 struct Task {
     #[serde(default)]
     item_id: String,
+    #[serde(default)]
+    kind: String,
+    // Set only after a title-based candidate wins language and timing checks.
+    #[serde(skip)]
+    archive_guard: OnceLock<String>,
     file_id: String,
     language: String,
     #[serde(default)]
@@ -149,6 +157,7 @@ struct Task {
     version: String,
     lease: String,
     digest: Option<String>,
+    reserved_identity: Option<String>,
     duration: f64,
     // Keep an in-flight automatic translation alive on a playback yield.
     // Cancellation and lease loss still stop the job unconditionally.
@@ -158,6 +167,19 @@ struct Task {
     yield_translation: AtomicBool,
 }
 impl Task {
+    fn archive_guard(&self) -> Option<&str> {
+        self.archive_guard.get().map(String::as_str)
+    }
+
+    fn private_media(&self) -> bool {
+        self.private
+            || [&self.path, &self.root].iter().any(|path| {
+                Path::new(path)
+                    .iter()
+                    .any(|part| part.eq_ignore_ascii_case(".private-video"))
+            })
+    }
+
     async fn heartbeat(&self, pool: &db::Db) -> Result<Option<bool>> {
         let check = || background::heartbeat(pool, "subtitle", &self.lease, 0.);
         match check().await {
@@ -268,6 +290,7 @@ impl Task {
             .bind::<Bool, _>(valid)
             .bind::<Text, _>(&self.item_id)
             .bind::<Nullable<Text>, _>(self.timing_source.as_deref())
+            .bind::<Nullable<Text>, _>(self.archive_guard())
             .load::<TextRow>(&mut conn)
             .await
             .map_err(|_| "更新进度失败")?
@@ -293,7 +316,7 @@ async fn tick(pool: &db::Db) -> Result<()> {
     // A target can arrive while waiting. This is a successful automatic
     // check, not a user cancellation that would block future language changes.
     let stop = if task.path.is_empty() {
-        if task.covered {
+        if task.auto_fill && task.covered {
             Some(("done", "已有目标字幕"))
         } else if !task.auto_fill && !task.review {
             // A user-requested write must surface a conflict as a failure.
@@ -364,7 +387,7 @@ async fn tick(pool: &db::Db) -> Result<()> {
         let queued = sql_query(
             "UPDATE mymedia.subtitle_job j SET review=false,review_version=2,
             status='queued',lease=NULL,stage='',detail=$3,attempt=0,progress=0,updated=now(),
-            failures=0,retry_at=NULL,digest=NULL,timing_source=NULL
+            failures=0,retry_at=NULL,digest=NULL,archive_identity=NULL,reserved_rejections=NULL,timing_source=NULL
             FROM mymedia.review_file f JOIN mymedia.library l ON l.id=f.library_id
             WHERE j.lease=$1::uuid AND j.status='running' AND j.language=l.language
               AND j.review AND j.auto_fill AND j.item_id=f.id AND j.version=f.fingerprint

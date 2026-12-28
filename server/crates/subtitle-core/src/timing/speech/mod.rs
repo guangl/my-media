@@ -8,6 +8,8 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
+pub mod chinese;
+
 pub const SECONDS: u32 = 29;
 const TOLERANCE: i64 = 500;
 

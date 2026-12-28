@@ -441,6 +441,50 @@ fn retires_only_the_verified_import_after_retiming() {
 }
 
 #[tokio::test]
+async fn chinese_credits_do_not_suppress_filling_an_otherwise_english_sidecar() {
+    let root = tempdir().unwrap();
+    let folder = root.path().canonicalize().unwrap();
+    let video = File {
+        path: folder.join("Film.mp4").to_str().unwrap().to_owned(),
+        version: String::new(),
+        bytes: 1,
+    };
+    for suffix in ["zh.srt", "srt"] {
+        let sidecar = folder.join(format!("Film.{suffix}"));
+        for translated in [false, true] {
+            let mut text = String::new();
+            for i in 0..18 {
+                let line = if i < 2 {
+                    "本片中文字幕由翻译小组制作完成"
+                } else if translated {
+                    "我们准备在火车站门口见面。"
+                } else {
+                    "We are getting ready to meet in front of the train station."
+                };
+                text.push_str(&format!(
+                    "{}\n00:00:{i:02},000 --> 00:00:{i:02},800\n{line}\n\n",
+                    i + 1
+                ));
+            }
+            fs::write(&sidecar, &text).unwrap();
+            let mut inventory = index(
+                std::slice::from_ref(&video),
+                vec![sidecar.clone()],
+                &mut vec![],
+                "zh-TW",
+                true,
+            );
+            let proof = imports::confirm(&mut inventory, &video.path, false, 20., "zh-TW", true)
+                .await
+                .unwrap();
+            assert_eq!(inventory[&video.path].target, translated);
+            assert_eq!(proof.is_some(), translated);
+            assert_eq!(fs::read_to_string(&sidecar).unwrap(), text);
+        }
+    }
+}
+
+#[tokio::test]
 async fn unlabelled_subrip_requires_a_unique_video_and_reliable_dialogue() {
     let root = tempdir().unwrap();
     let dir = root.path().canonicalize().unwrap();

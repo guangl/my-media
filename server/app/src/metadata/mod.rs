@@ -104,11 +104,26 @@ pub async fn search(pool: &db::Db, r: CandidatesRequest) -> Result<CandidatesRes
     {
         return Err(invalid("请输入名称及可选的四位年份"));
     }
-    let row=sql_query("SELECT json_build_array(language,kind)::text AS data FROM mymedia.library WHERE id=$1::uuid").bind::<Text,_>(r.library_id).get_result::<TextRow>(&mut db::connection(pool).await?).await.map_err(offline)?;
-    let [lang, category]: [String; 2] = serde_json::from_str(&row.data).map_err(offline)?;
+    let row = sql_query(
+        "SELECT json_build_array(language,kind,provider)::text AS data
+         FROM mymedia.library WHERE id=$1::uuid",
+    )
+    .bind::<Text, _>(r.library_id)
+    .get_result::<TextRow>(&mut db::connection(pool).await?)
+    .await
+    .map_err(offline)?;
+    let [lang, category, provider]: [String; 3] =
+        serde_json::from_str(&row.data).map_err(offline)?;
     let src = Source::load(pool, &r.provider, &lang, kind(&category, "", &r.media_type)).await?;
     Ok(CandidatesResponse {
-        matches: src.lookup(pool, r.title.trim(), &r.year).await?,
+        matches: src
+            .lookup(
+                pool,
+                r.title.trim(),
+                &r.year,
+                category == "series" && provider != "av",
+            )
+            .await?,
         ..Default::default()
     })
 }

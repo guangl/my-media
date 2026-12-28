@@ -81,7 +81,7 @@ fn checked_subrip(bytes: &[u8], duration: f64, locale: &str, labelled: bool) -> 
         return None;
     }
     if labelled {
-        return subtitle_text::matches(&cues, locale, true).then_some(true);
+        return subtitle_text::dialogue(&cues, locale, true).then_some(true);
     }
     let source = subtitle_text::detected(&cues)?;
     Some(language::matches(source, locale))

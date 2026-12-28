@@ -1,18 +1,19 @@
-//! Public English Wikipedia fallbacks. Article links come only from verified providers.
+//! Public Wikipedia fallbacks. Article links come only from verified providers.
 use super::Source;
 use crate::db;
 use reqwest::{RequestBuilder, header::USER_AGENT};
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod chinese;
 mod episode;
 mod movie;
 #[cfg(test)]
 mod tests;
 
-fn attribution(revision: u64, anchor: &str) -> Value {
+fn attribution(revision: u64, anchor: &str, language: &str) -> Value {
     json!({
-        "url":format!("https://en.wikipedia.org/w/index.php?oldid={revision}#{anchor}"),
+        "url":format!("https://{language}.wikipedia.org/w/index.php?oldid={revision}#{anchor}"),
         "attribution":"Wikipedia contributors",
         "license":"CC BY-SA 4.0",
         "licenseUrl":"https://creativecommons.org/licenses/by-sa/4.0/",
@@ -21,6 +22,17 @@ fn attribution(revision: u64, anchor: &str) -> Value {
 }
 
 impl Source {
+    pub(in crate::metadata) fn chinese_wikipedia(pool: &db::Db) -> Self {
+        Self::configured(
+            pool,
+            "wikipedia",
+            "zh",
+            "tv".into(),
+            "https://zh.wikipedia.org",
+            String::new(),
+        )
+    }
+
     pub(in crate::metadata) fn wikipedia(pool: &db::Db) -> Self {
         Self::configured(
             pool,

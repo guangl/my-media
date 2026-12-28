@@ -14,6 +14,7 @@ WITH checked AS (
     WHEN (l.provider='av' OR c.provider='av' OR f.root LIKE '%/.private-video')<>$10
          OR (j.auto_fill AND NOT $11) THEN 'paused'
     WHEN j.auto_fill AND j.language<>l.language THEN 'queued'
+    WHEN $15::text IS NOT NULL AND $15<>mymedia.subtitle_identity(l,c) THEN 'queued'
     WHEN j.timing_source IS NOT NULL THEN
         CASE WHEN mymedia.subtitle_timing(j.timing_source,j.auto_fill,j.review,
                     l.provider='av' OR c.provider='av' OR f.root LIKE '%/.private-video',f.media_info,l.language)

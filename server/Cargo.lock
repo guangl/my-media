@@ -1999,6 +1999,7 @@ dependencies = [
  "imagesize",
  "isolang",
  "libc",
+ "md-5",
  "media-fingerprint-core",
  "media-format-core",
  "media-organizer-core",

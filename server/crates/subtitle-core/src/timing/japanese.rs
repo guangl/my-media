@@ -187,6 +187,17 @@ fn compare_clip(cues: &[Cue], clip: &Clip) -> Evidence {
 /// Only confirm the original timing. A cut-dependent delay cannot be
 /// corrected by a global shift, so it requires another release.
 pub fn compare(cues: &[Cue], duration: f64, clips: &[Clip]) -> Alignment {
+    compare_regions(cues, duration, clips, |_| true)
+}
+
+// Chinese also uses distinctive four-character phrases. A release found by
+// title needs corroboration throughout the film, including the final third.
+pub(super) fn compare_regions(
+    cues: &[Cue],
+    duration: f64,
+    clips: &[Clip],
+    coverage: impl FnOnce(&[u32]) -> bool,
+) -> Alignment {
     if !within(cues, duration, 0)
         || clips.len() > REGIONS
         || clips
@@ -220,6 +231,7 @@ pub fn compare(cues: &[Cue], duration: f64, clips: &[Clip]) -> Alignment {
     if starts.len() >= 3
         && confirmed.len() >= 7
         && f64::from(starts[starts.len() - 1] - starts[0]) >= duration / 3.
+        && coverage(&starts)
     {
         Alignment::Consistent(0)
     } else {

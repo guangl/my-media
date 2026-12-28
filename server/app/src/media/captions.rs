@@ -227,10 +227,30 @@ impl Inventory {
 }
 
 pub(crate) fn partial(label: &str) -> bool {
+    // Chinese track labels often join the language and qualifier with no
+    // separator. Match a whole qualifier, so 非强制 and 含强制字幕 stay usable.
+    static CHINESE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?x)^
+            (?:[简簡繁](?:[体體](?:中文)?|中(?:文)?)|中文|中英[双雙][语語])?
+            (?:字幕)?
+            (?:
+                (?:[仅僅只][有含]?)?(?:[强強]制(?:翻[译譯]|[对對]白)?|招牌|[标標]牌|字幕牌)
+              | [仅僅只][有含]?(?:[画畫]面文字|[标標][识識]|外[语語]|歌[词詞]|特效)
+              | (?:[导導]演)?解[说說]|[导導]演[评評][论論]|[导導][评評]
+            )
+            (?:字幕)?(?:[轨軌]|版)?$",
+        )
+        .unwrap()
+    });
     label.split(|c: char| !c.is_alphanumeric()).any(|word| {
-        ["forced", "commentary", "signs", "解说", "解說", "特效"]
-            .iter()
-            .any(|marker| word.eq_ignore_ascii_case(marker))
+        if word.is_ascii() {
+            ["forced", "commentary", "signs"]
+                .iter()
+                .any(|marker| word.eq_ignore_ascii_case(marker))
+        } else {
+            word == "特效" || CHINESE.is_match(word)
+        }
     })
 }
 

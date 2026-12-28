@@ -37,7 +37,7 @@ WHERE (automatic AND covered) OR
 ORDER BY id ON CONFLICT(item_id) DO UPDATE SET
   status=excluded.status,review=excluded.review,auto_fill=excluded.auto_fill,language=excluded.language,
   retry_at=NULL,failures=0,version=excluded.version,updated=now(),lease=NULL,stage='',detail=excluded.detail,
-  digest=NULL,timing_source=excluded.timing_source,attempt=0,progress=0
+  digest=NULL,archive_identity=NULL,reserved_rejections=NULL,timing_source=excluded.timing_source,attempt=0,progress=0
 WHERE (NOT $7 AND j.version<>excluded.version)
    OR (j.auto_fill AND excluded.auto_fill AND j.status NOT IN ('paused','cancelled','running')
        AND (j.language<>excluded.language

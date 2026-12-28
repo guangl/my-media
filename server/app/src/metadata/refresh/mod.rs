@@ -136,6 +136,54 @@ async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
     Ok(())
 }
 
+const TITLES: [(&str, &str); 2] = [
+    ("title", "_verifiedTitle"),
+    ("original", "_verifiedOriginal"),
+];
+
+// A merge can retain an unlocked edit. Only the current provider response can
+// establish a public name. Original titles never enter the translation pipeline.
+fn verified_titles(job: &Job, source: &Value) -> [bool; 2] {
+    if !job.public_translation
+        || !matches!(
+            job.provider.as_str(),
+            "tmdb" | "tvmaze" | "wikidata" | "bangumi" | "imdb"
+        )
+        || [&job.root, &job.path].iter().any(|path| {
+            path.split('/')
+                .any(|part| part.eq_ignore_ascii_case(".private-video"))
+        })
+        || source["_mappingConflict"] == true
+    {
+        return [false; 2];
+    }
+    let fields = &job.fields;
+    TITLES.map(|(key, _)| {
+        let (Some(raw), Some(current)) = (source[key].as_str(), fields[key].as_str()) else {
+            return false;
+        };
+        !job.locked.iter().any(|lock| lock == key)
+            && !raw.trim().is_empty()
+            && (current == raw
+                || (key == "title"
+                    && fields["_machine"][key] == current
+                    && fields["_machineSource"][key] == raw
+                    && fields["_machineTarget"][key] == job.language
+                    && plausible_translation(&job.language, current)
+                    && !ordinal(current)))
+    })
+}
+
+fn save_title_evidence(fields: &mut Value, evidence: [bool; 2]) {
+    for ((_, marker), verified) in TITLES.into_iter().zip(evidence) {
+        if verified {
+            fields[marker] = Value::Bool(true);
+        } else if let Some(map) = fields.as_object_mut() {
+            map.remove(marker);
+        }
+    }
+}
+
 async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     let guard = gate.lock().await;
     let row=sql_query("WITH gate AS MATERIALIZED (SELECT mymedia.in_window('metadata') AND mymedia.work_claim('metadata',$1) locked), due AS (
@@ -182,6 +230,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     let mut translation_permit = None;
     let mut translation_pending = false;
     let mut collected = false;
+    let mut title_evidence = [false; 2];
     let (id, note, days) = if j.provider == "local" {
         (String::new(), "等待指定来源", 0)
     } else {
@@ -224,6 +273,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
                 complete(pool, &mut j, &new).await;
                 (translation_permit, translation_pending) =
                     translate(pool, &mut j, &id, &new).await;
+                // A missing episode plot or pending translation of other
+                // fields does not invalidate a separately verified title.
+                title_evidence = verified_titles(&j, &new);
                 translation::summary_sources(&mut j.fields, &new, &j.locked);
                 if j.kind == "anime"
                     && j.language.starts_with("zh")
@@ -297,6 +349,8 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
             }
         }
     };
+    // Never carry proof across a failed refresh or an inconclusive match.
+    save_title_evidence(&mut j.fields, title_evidence);
     // Keep private artwork local and never take a shared root's poster.
     if private
         && string(&j.fields["poster"]).is_empty()

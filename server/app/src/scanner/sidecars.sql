@@ -20,6 +20,16 @@ WITH active AS MATERIALIZED (
                     ||jsonb_build_object('subtitleTarget',o.target)
     FROM observed o WHERE c.id=o.id
       AND (o.previous IS DISTINCT FROM o.sidecar OR o.prior_target IS DISTINCT FROM o.target)
+      -- A scan may see a new managed file between persist and record, even
+      -- after a crash. Only the reservation owner can accept its identity.
+      AND NOT EXISTS (
+        SELECT FROM mymedia.subtitle_job j
+        WHERE o.target<>'' AND o.prior_target IS DISTINCT FROM o.target
+          AND j.item_id=c.id AND j.version=c.fingerprint AND j.language=o.target
+          AND j.archive_identity IS NOT NULL AND j.digest IS NOT NULL
+          AND j.status<>'done' AND j.timing_source IS NULL
+          AND c.media_info->'generatedSubtitle'->>'digest' IS DISTINCT FROM j.digest
+      )
     -- Initializing the marker on legacy rows must not queue a library-wide translation.
     RETURNING o.path,o.prior_target IS NOT NULL OR o.previous IS DISTINCT FROM o.sidecar AS recheck
 ), changed AS (

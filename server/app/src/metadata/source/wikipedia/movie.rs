@@ -42,7 +42,7 @@ pub(super) fn plot(data: &Value, id: &str, title: &str) -> Option<(String, Value
     }
     Some((
         excerpt,
-        attribution(revision, heading.trim_matches('=').trim()),
+        attribution(revision, heading.trim_matches('=').trim(), "en"),
     ))
 }
 

@@ -1,10 +1,94 @@
-use super::captions::{chinese, embedded, index, localized};
+use super::captions::{chinese, embedded, index, localized, partial};
 use super::files::File;
 use super::sidecars::{available, discover};
-use super::{file_version, language, same};
+use super::{file_version, language, same, subtitle_text};
 use serde_json::json;
 use std::fs;
+use subtitle_core::Cue;
 use tempfile::tempdir;
+
+fn dialogue(lines: &[&str]) -> Vec<Cue> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, text)| Cue {
+            start: (i as i64) * 2000,
+            end: (i as i64) * 2000 + 1000,
+            text: (*text).to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn language_checks_do_not_mistake_chinese_credits_for_translated_dialogue() {
+    const ENGLISH: &str = "Our train will arrive at the station just before sunset.";
+    let mut track = dialogue(&[ENGLISH; 36]);
+    for cue in &mut track[..3] {
+        cue.text = "本片字幕由制作小组翻译并校对".into();
+    }
+    for labelled in [true, false] {
+        assert!(!subtitle_text::dialogue(&track, "zh-TW", labelled));
+    }
+    assert_eq!(subtitle_text::detected(&track), Some("en"));
+    assert!(subtitle_text::dialogue(&track, "en", true));
+
+    // Fill more than the former 16 KiB prefix. The ending still counts.
+    let intro = "这是很长的片头字幕".repeat(100);
+    for cue in &mut track[..24] {
+        cue.text = intro.clone();
+    }
+    assert_ne!(subtitle_text::detected(&track), Some("zh"));
+    assert!(!subtitle_text::dialogue(&track, "zh-CN", true));
+}
+
+#[test]
+fn bilingual_tracks_need_script_throughout_even_when_the_first_and_last_parts_match() {
+    let mut track = dialogue(&["See you soon."; 18]);
+    for cue in track.iter_mut().step_by(3) {
+        cue.text = "<i>我们明天见。</i> See you tomorrow.".into();
+    }
+    assert!(subtitle_text::dialogue(&track, "zh", true));
+    assert!(subtitle_text::dialogue(&track, "zh-Hant", false));
+    assert!(subtitle_text::dialogue(&track, "en-GB", true));
+    assert_eq!(subtitle_text::detected(&track), Some("zh"));
+    track[6].text = "See you tomorrow.".into();
+    assert!(!subtitle_text::dialogue(&track, "zh", true));
+    assert_ne!(subtitle_text::detected(&track), Some("zh"));
+}
+
+#[test]
+fn short_labels_and_unlabelled_japanese_do_not_turn_kanji_titles_into_chinese_tracks() {
+    assert!(subtitle_text::dialogue(&dialogue(&["你好！"]), "zh", true));
+    assert!(subtitle_text::dialogue(&dialogue(&["Hello!"]), "en", true));
+    assert!(!subtitle_text::dialogue(&[], "zh", true));
+    let title = dialogue(&["東京駅周辺観光案内"]);
+    assert!(!subtitle_text::dialogue(&title, "zh", false));
+    assert!(!subtitle_text::dialogue(&title, "ja", true));
+    assert_eq!(subtitle_text::detected(&title), None);
+    let japanese = dialogue(&["明日は学校まで一緒に歩いて行きませんか。"; 8]);
+    assert_eq!(subtitle_text::detected(&japanese), Some("ja"));
+    assert!(subtitle_text::dialogue(&japanese, "ja", false));
+    assert!(!subtitle_text::dialogue(&japanese, "zh", false));
+    assert!(!subtitle_text::dialogue(&japanese, "zh", true));
+}
+
+#[test]
+fn markup_or_effects_cannot_identify_a_track_but_real_dialogue_after_them_can() {
+    let empty = dialogue(&[
+        "[掌声]",
+        "（音乐响起）",
+        "【无人说话】",
+        "<i>123</i>",
+        "♪ … ♪",
+    ]);
+    assert_eq!(subtitle_text::detected(&empty), None);
+    assert!(!subtitle_text::dialogue(&empty, "zh", true));
+    let effects = dialogue(&[r#"{\fn字体}<font face="中文">[响声] It is time to go.</font>"#; 12]);
+    assert!(!subtitle_text::dialogue(&effects, "zh", true));
+    assert!(subtitle_text::dialogue(&effects, "en", true));
+    let spoken = dialogue(&["（叹气）我们还是现在就去车站吧。"; 6]);
+    assert!(subtitle_text::dialogue(&spoken, "zh", false));
+}
 
 #[test]
 fn classifies_full_italian_tracks_and_preserves_bilingual_priority() {
@@ -222,4 +306,68 @@ fn excludes_partial_tracks_without_discarding_sdh_or_changing_chinese_counts() {
     assert!(embedded(&probed["tracks"], "fr-FR"));
     let title = json!([{"kind":"subtitle","language":"und","title":"中文字幕"}]);
     assert!(embedded(&title, "zh-CN"));
+}
+
+#[test]
+fn chinese_partial_labels_exclude_only_the_marked_track() {
+    let video = File {
+        path: "Film.mp4".into(),
+        version: String::new(),
+        bytes: 1,
+    };
+    for label in [
+        "简体中文强制字幕",
+        "强制对白",
+        "简体中文强制对白",
+        "繁體中文強制對白字幕軌",
+        "繁體中文強制字幕軌",
+        "简中仅强制",
+        "中文（仅招牌）",
+        "僅字幕牌",
+        "只含标牌",
+        "中文僅畫面文字",
+        "仅外语字幕",
+        "導演解說",
+        "简体中文导演评论字幕",
+        "仅特效字幕",
+    ] {
+        let track = json!({"kind":"subtitle","language":"zho","title":label});
+        assert!(!embedded(&json!([track]), "zh-TW"), "{label}");
+        let mut imports = Vec::new();
+        let files = index(
+            std::slice::from_ref(&video),
+            vec![format!("Film.zh.{label}.srt").into()],
+            &mut imports,
+            "zh-CN",
+            true,
+        );
+        let inventory = &files[&video.path];
+        assert_eq!(inventory.sidecar, Some("yes"));
+        assert!(!inventory.target && inventory.pending.is_empty(), "{label}");
+        assert!(imports.is_empty(), "{label}");
+    }
+    for label in [
+        "中英双语",
+        "简体中文完整版",
+        "繁體中文非強制字幕",
+        "简体中文含强制字幕",
+        "繁體中文非強制對白",
+        "简体中文含强制对白",
+        "中英双语特效字幕",
+        "中英雙語字幕",
+        "中英雙語完整版",
+        "中文字幕（聽障）",
+    ] {
+        assert!(!partial(label), "{label}");
+        let tracks = json!([
+            {"kind":"subtitle","language":"zho","title":"仅招牌"},
+            {"kind":"subtitle","language":"und","title":label}
+        ]);
+        assert!(embedded(&tracks, "zh-CN"), "{label}");
+    }
+    for label in ["中英双语特效字幕组", "无中英双语字幕", "中英雙語完整版預告"]
+    {
+        assert_eq!(chinese(&format!("{label}.srt")), "unknown", "{label}");
+        assert!(!language::matches(label, "zh-TW"), "{label}");
+    }
 }

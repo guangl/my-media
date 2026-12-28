@@ -1,11 +1,15 @@
 use super::{output, tool};
 use crate::{db, media, resources, subtitles::Task};
+use std::collections::HashSet;
 use subtitle_core::Work;
 
 // Require changing dialogue, not just Han characters shared with Japanese.
-// Only keep normalized lines in memory for the duration of this review.
+// Keep four-character fragments in memory only for this review.
 #[derive(Default)]
-pub(in crate::subtitles) struct Dialogue(Vec<String>);
+pub(in crate::subtitles) struct Dialogue {
+    fragments: HashSet<[char; 4]>,
+    times: Vec<f64>,
+}
 
 impl Dialogue {
     pub(in crate::subtitles) fn observe(&mut self, text: &str) -> bool {
@@ -34,19 +38,47 @@ impl Dialogue {
             // Ignore repeated overlays even if OCR changes a prefix or suffix.
             let chars: Vec<_> = han.chars().collect();
             if chars.iter().all(|c| *c == chars[0])
-                || self.0.iter().any(|old| {
-                    chars
-                        .windows(4)
-                        .any(|w| old.contains(&w.iter().collect::<String>()))
-                })
+                || chars
+                    .array_windows::<4>()
+                    .any(|w| self.fragments.contains(w))
             {
                 continue;
             }
-            self.0.push(han);
+            self.fragments.extend(chars.array_windows::<4>().copied());
             return true;
         }
         false
     }
+
+    pub(super) fn confirm(&mut self, text: &str, time: f64, duration: f64) -> bool {
+        // Remember all lines in a caption block, even in an already confirmed
+        // section. A repeated multi-line overlay must not vote once per line.
+        let mut fresh = false;
+        for line in text.lines().take(12) {
+            fresh |= self.observe(line);
+        }
+        let third = |at: f64| (at * 3. / duration) as usize;
+        if fresh
+            && (media::captions::review_frames(duration) == 6
+                || !self.times.iter().any(|at| third(*at) == third(time)))
+        {
+            self.times.push(time);
+        }
+        self.times.len() == 3
+    }
+}
+
+pub(super) fn sample_time(duration: f64, frame: usize) -> f64 {
+    let slot = (frame - 1) % 6;
+    // The original six timestamps and offsets are unchanged. Long videos
+    // visit each third first so clear dialogue can still finish in three frames.
+    let position = if media::captions::review_frames(duration) > 6 {
+        [1, 3, 5, 2, 4, 6][slot]
+    } else {
+        slot + 1
+    };
+    let offset = [0., 0.5, -0.25, 0.25, -0.125, 0.375][(frame - 1) / 6];
+    duration * (position as f64 + offset) / 7.
 }
 
 pub(super) async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
@@ -54,7 +86,6 @@ pub(super) async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
     let image = temp.path().join("frame.png");
     let mut hits = Vec::new();
     let mut dialogue = Dialogue::default();
-    let mut confirmed = Vec::new();
     let limit = media::captions::review_frames(t.duration);
     for i in 1..=limit {
         t.update_stage(pool, &format!("画面核查 {i}/{limit}"), i)
@@ -64,8 +95,7 @@ pub(super) async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         }
         // After the initial passes, check a wider region at new timestamps
         // for raised or bilingual subtitles. Never infer absence from silence.
-        let offset = [0., 0.5, -0.25, 0.25, -0.125, 0.375][(i - 1) / 6];
-        let time = t.duration * (((i - 1) % 6 + 1) as f64 + offset) / 7.;
+        let time = sample_time(t.duration, i);
         let _guard = resources::background_child(true).await;
         let mut capture = tool("ffmpeg");
         // Stack luminance and a red-ink mask for coloured text on light backgrounds.
@@ -127,29 +157,29 @@ pub(super) async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
                 .map_err(|_| "两种布局均识别失败，请检查 Tesseract 和简繁中文模型")?,
         };
         let text = String::from_utf8_lossy(&bytes);
-        if dialogue.observe(&text) {
-            confirmed.push(format!("{time:.1} 秒"));
-        }
+        let confirmed = dialogue.confirm(&text, time, t.duration);
         if text
             .chars()
             .filter(|ch| ('\u{3400}'..='\u{9fff}').contains(ch))
             .count()
             >= 3
         {
-            hits.push(format!("{time:.1} 秒"));
+            hits.push(time);
         }
         tokio::fs::remove_file(&image)
             .await
             .map_err(|_| "抽帧异常，请重试")?;
-        if confirmed.len() == 3 {
+        if confirmed {
             if !t.valid() {
                 return Err("核查期间文件已变化");
             }
+            let finding = if limit > 6 {
+                "前、中、后三段均识别到不同的中文对白"
+            } else {
+                "识别到 3 处不同的中文对白"
+            };
             return Ok((
-                format!(
-                    "抽样 {i} 帧，识别到 3 处不同的中文对白 · {}",
-                    confirmed.join("、")
-                ),
+                format!("抽样 {i} 帧，{finding} · {}", times(&mut dialogue.times)),
                 true,
             ));
         }
@@ -157,10 +187,24 @@ pub(super) async fn review(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
     let detail = if hits.is_empty() {
         format!("抽样 {limit} 帧，未检出中文硬字幕")
     } else {
+        let reason = if limit > 6 {
+            "未能在前、中、后三段都确认不同的中文对白"
+        } else {
+            "未识别到足够的中文对白"
+        };
         format!(
-            "抽样 {limit} 帧，存在疑似汉字，未识别到足够的中文对白 · {}",
-            hits.join("、")
+            "抽样 {limit} 帧，存在疑似汉字，{reason} · {}",
+            times(&mut hits)
         )
     };
     Ok((detail, false))
+}
+
+fn times(values: &mut [f64]) -> String {
+    values.sort_unstable_by(f64::total_cmp);
+    values
+        .iter()
+        .map(|time| format!("{time:.1} 秒"))
+        .collect::<Vec<_>>()
+        .join("、")
 }

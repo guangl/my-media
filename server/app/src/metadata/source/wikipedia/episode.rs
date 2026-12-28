@@ -1,5 +1,6 @@
 //! Match a single, dated episode in a standard Wikipedia episode table.
 use super::attribution;
+use crate::media::captions;
 use crate::metadata::source::{Source, collector::normalized_title};
 use crate::metadata::string;
 use chrono::NaiveDate;
@@ -14,7 +15,7 @@ fn unique<'a>(node: ElementRef<'a>, query: &str) -> Option<ElementRef<'a>> {
     hits.next().is_none().then_some(hit)
 }
 
-fn text(node: ElementRef<'_>) -> String {
+pub(super) fn text(node: ElementRef<'_>) -> String {
     node.text()
         .collect::<String>()
         .split_whitespace()
@@ -64,18 +65,32 @@ pub(super) fn match_page(
     if tables.next().is_some() {
         return None;
     }
+    table_summary(table, fields, season, episode, revision, "en")
+}
+
+pub(super) fn table_summary(
+    table: ElementRef<'_>,
+    fields: &Value,
+    season: u32,
+    episode: u32,
+    revision: u64,
+    language: &str,
+) -> Option<(String, Value)> {
     // Multi-season lists number the row header across the series. Only the
     // adjacent, explicitly labelled "in season" column identifies the chapter.
     let in_season = table
         .select(&Selector::parse("th[scope=col]").ok()?)
         .nth(1)
         .is_some_and(|h| {
+            if language == "zh" {
+                return matches!(text(h).as_str(), "集數（季）" | "集数（季）");
+            }
             matches!(
                 normalized_title(&text(h)).as_str(),
                 "no. inseason" | "no. in season" | "no. inseries" | "no. in series"
             )
         });
-    if season > 1 && !in_season {
+    if (language == "zh" || season > 1) && !in_season {
         return None;
     }
     let rows = Selector::parse("tr.module-episode-list-row").ok()?;
@@ -91,16 +106,24 @@ pub(super) fn match_page(
     let anchor = header.attr("id")?;
     let name = text(unique(row, "td.summary")?);
     let name = name.trim_matches(['"', '“', '”']);
-    let name = if season == 1 && episode == 1 {
+    let name = if language == "en" && season == 1 && episode == 1 {
         name.strip_suffix(" (Pilot)").unwrap_or(name)
     } else {
         name
+    };
+    let normalize = |title: &str| {
+        let title = normalized_title(title);
+        if language == "zh" {
+            captions::simplified(&title, false)
+        } else {
+            title
+        }
     };
     if matching.next().is_some()
         || anchor != format!("ep{overall}")
         || (season == 1 && overall != episode)
         || (season > 1 && overall <= episode)
-        || normalized_title(name) != normalized_title(fields["episodeTitle"].as_str()?)
+        || normalize(name) != normalize(fields["episodeTitle"].as_str()?)
         || text(unique(row, ".dtstart")?) != fields["episodeAirDate"]
     {
         return None;
@@ -111,11 +134,11 @@ pub(super) fn match_page(
         || !(20..=2400).contains(&summary.chars().count())
         || summary.contains(['<', '>', '\0'])
         || summary.contains("://")
-        || normalized_title(&summary) == normalized_title(&string(&fields["summary"]))
+        || normalize(&summary) == normalize(&string(&fields["summary"]))
     {
         return None;
     }
-    Some((summary, attribution(revision, anchor)))
+    Some((summary, attribution(revision, anchor, language)))
 }
 
 impl Source {

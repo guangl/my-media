@@ -21,7 +21,7 @@ pub(super) fn names(v: &Value) -> String {
 impl Source {
     // Extended work responses can fail independently of the base endpoint.
     // Retry once with the same service, credentials, language and established ID.
-    async fn work_response(&self, path: &str, id: &str) -> Result<Arc<Value>> {
+    pub(super) async fn work_response(&self, path: &str, id: &str) -> Result<Arc<Value>> {
         // Some legacy primary responses omit their ID. An explicit conflicting
         // one must never be persisted, even if the next refresh would reject it.
         let consistent = |data: &Value| {
@@ -334,11 +334,13 @@ impl Source {
                 collector::tmdb_episode(&ep, &mut fields, &self.lang);
             } else if self.name == "tvmaze" {
                 fields["episodeSummary"] = json!(plain_summary(&string(&fields["episodeSummary"])));
-                if fields["episodeSummary"] == ""
-                    && string(&v["id"]) == id
+                if string(&v["id"]) == id
                     && ep["season"] == s
                     && ep["number"] == e
                     && ep["type"] == "regular"
+                    && ep["_links"]["show"]
+                        .get("href")
+                        .is_none_or(|url| url == &format!("https://api.tvmaze.com/shows/{id}"))
                 {
                     fields["_tvmazeEpisode"] = json!(true);
                 }

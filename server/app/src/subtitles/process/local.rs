@@ -1,5 +1,5 @@
 //! Resolve original sidecars by media-file ID, never by a global title search.
-use super::{existing, timing};
+use super::{existing, resolve::Translation, timing};
 use crate::{
     db,
     media::{self, captions, language, sidecars, subtitle_text},
@@ -99,7 +99,11 @@ pub(super) fn label<'a>(name: &'a str, stem: &str, managed: bool) -> &'a str {
 
 // Prefer a local target-language track, otherwise keep one verified translation
 // source. A tag from a video title must never decide the subtitle language.
-pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Option<Track>> {
+pub(super) async fn find(
+    t: &Task,
+    inspector: &mut timing::Inspector,
+    translation: &mut Translation,
+) -> Work<Option<Track>> {
     let path = Path::new(&t.path);
     let managed = captions::managed_root(false)
         .and_then(|root| captions::managed_dir(&root, &t.file_id, false));
@@ -161,10 +165,12 @@ pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Op
             existing(&file, 0).await
         };
         if let Ok(cues) = cues {
-            let matched = subtitle_text::matches(&cues, &t.language, priority == 0);
+            let matched = subtitle_text::dialogue(&cues, &t.language, priority == 0);
             if priority == 0 && !matched {
                 inspector.reject_candidate();
-            } else if let Some(check) = inspector.inspect(t, &cues).await? {
+            } else if translation.accepts(matched)
+                && let Some(check) = inspector.inspect(t, &cues).await?
+            {
                 let track = Track {
                     cues,
                     check,
@@ -228,9 +234,12 @@ pub(super) async fn find(t: &Task, inspector: &mut timing::Inspector) -> Work<Op
         if let Ok(cues) = existing(path, index).await
             && let Some(check) = timing::native(&cues, t.duration)
         {
-            let matched = subtitle_text::matches(&cues, &t.language, priority == 0);
+            let matched = subtitle_text::dialogue(&cues, &t.language, priority == 0);
             if priority == 0 && !matched {
                 inspector.reject_candidate();
+                continue;
+            }
+            if !translation.accepts(matched) {
                 continue;
             }
             let track = Track {

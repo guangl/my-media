@@ -22,6 +22,7 @@ globset = "0.4.22"
 imagesize = { version = "0.15.0", default-features = false, features = ["jpeg", "png", "webp"] }
 isolang = { version = "2.4.0", default-features = false }
 libc = "0.2.192"
+md-5 = "0.11.0"
 media-fingerprint-core = { path = "../crates/media-fingerprint-core" }
 media-format-core = { path = "../crates/media-format-core" }
 media-organizer-core = { path = "../crates/media-organizer-core" }

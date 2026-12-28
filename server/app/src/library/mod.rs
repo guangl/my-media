@@ -153,7 +153,7 @@ pub(crate) fn private_auto_captions(root: &str) -> bool {
         && private_subscription_root(Path::new(root))
 }
 
-fn subscription_root(root: &Path) -> bool {
+pub(crate) fn subscription_root(root: &Path) -> bool {
     !root.iter().any(|part| part == ".private-video") && marked_root(root)
 }
 

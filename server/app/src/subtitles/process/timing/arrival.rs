@@ -84,7 +84,7 @@ pub(in crate::subtitles::process) async fn inspect(
     let (path, bytes) = source(t, hash).await?;
     let receipt = Original { path, hash };
     let cues = parse(&bytes).unwrap_or_default();
-    let check = if subtitle_text::matches(&cues, &t.language, true) {
+    let check = if subtitle_text::dialogue(&cues, &t.language, true) {
         inspector.inspect(t, &cues).await?
     } else {
         inspector.reject_candidate();

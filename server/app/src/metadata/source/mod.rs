@@ -25,6 +25,8 @@ mod shared;
 mod wikidata;
 mod wikipedia;
 
+const WIKIDATA: &str = "https://www.wikidata.org";
+
 static HTTP: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .user_agent("MyMedia/0.1 (home media library)")
@@ -193,7 +195,7 @@ impl Source {
             "tmdb" => "https://api.themoviedb.org/3",
             "bangumi" => "https://api.bgm.tv/v0",
             "tvmaze" => "https://api.tvmaze.com",
-            "wikidata" => "https://www.wikidata.org",
+            "wikidata" => WIKIDATA,
             _ => return Err(invalid("请选择在线来源")),
         };
         let key = sql_query(
@@ -288,22 +290,38 @@ impl Source {
         pool: &db::Db,
         title: &str,
         year: &str,
+        series: bool,
     ) -> Result<Vec<Candidate>> {
-        let Some(mut cache) = Cache::open(
+        let mut cache = Cache::open(
             pool,
             &[
-                &self.name, &self.base, &self.key, &self.lang, &self.kind, title, year,
+                &self.name,
+                &self.base,
+                &self.key,
+                &self.lang,
+                &self.kind,
+                title,
+                year,
+                if series { "series" } else { "" },
             ],
         )
-        .await
-        else {
-            return self.candidates(title, year, false).await;
-        };
-        if let Some(rows) = cache.read().await {
+        .await;
+        if let Some(cache) = cache.as_mut()
+            && let Some(rows) = cache.read().await
+        {
             return Ok(rows);
         }
-        let rows = self.candidates(title, year, false).await?;
-        cache.fill(&rows).await;
+        let mut rows = self.candidates(title, year, false).await?;
+        if series
+            && self.name == "tvmaze"
+            && rows.is_empty()
+            && let Some(work) = self.localized_series(pool, title, year).await?
+        {
+            rows.push(work.candidate);
+        }
+        if let Some(cache) = cache {
+            cache.fill(&rows).await;
+        }
         Ok(rows)
     }
 

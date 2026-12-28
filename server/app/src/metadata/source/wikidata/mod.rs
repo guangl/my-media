@@ -1,5 +1,7 @@
 use super::{Source, collector::normalized_title, fail};
 use crate::db::Result;
+use crate::media::{captions, language};
+use crate::metadata::chinese_text;
 use crate::metadata::harvest::providers::media::{
     MediaKind,
     wikidata::{claim_values, matches_kind, publication_date, search_query},
@@ -7,16 +9,34 @@ use crate::metadata::harvest::providers::media::{
 use crate::providers::valid_id;
 use reqwest::RequestBuilder;
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::Duration;
+
+mod series;
+
+struct Results {
+    ids: Vec<String>,
+    details: Arc<Value>,
+    locales: Option<Vec<String>>,
+}
 
 fn languages(locale: &str) -> Vec<String> {
     let tag = locale.replace('_', "-").to_ascii_lowercase();
     let base = tag.split('-').next().unwrap_or_default();
-    let mut order = vec![tag.clone()];
-    if base == "zh" {
-        let traditional =
-            matches!(tag.as_str(), "zh-tw" | "zh-hk" | "zh-mo") || tag.starts_with("zh-hant");
-        order.push(if traditional { "zh-hant" } else { "zh-hans" }.into());
+    let mut order = Vec::new();
+    if tag != base {
+        order.push(tag.clone());
+    }
+    if base == "zh" && !matches!(tag.as_str(), "zh-hant" | "zh-hans") {
+        order.push(
+            if language::traditional(locale) {
+                "zh-hant"
+            } else {
+                "zh-hans"
+            }
+            .into(),
+        );
     }
     for code in [base, "en", "mul", "zh", "ja"] {
         if !order.iter().any(|entry| entry == code) {
@@ -24,6 +44,16 @@ fn languages(locale: &str) -> Vec<String> {
         }
     }
     order
+}
+
+// Generic zh does not identify the script. Convert only the selected display
+// text, never the original-title claim or the labels used for identification.
+fn display<'a>((tag, text): (&str, &'a str), locale: &str) -> Cow<'a, str> {
+    if tag == "zh" && language::chinese(locale) && chinese_text(text) {
+        Cow::Owned(captions::localized(text, false, locale))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn needs_plot(description: Option<&str>, year: &str) -> bool {
@@ -51,26 +81,24 @@ pub(super) fn fields(item: &Value, id: &str, locale: &str) -> Result<Value> {
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
+                .map(|text| (lang.as_str(), text))
         })
     };
     let original = claim_values(item, "P1476")
         .find_map(|v| v["text"].as_str().filter(|s| !s.trim().is_empty()));
-    let title = label("labels").or(original).ok_or_else(fail)?;
+    let title = label("labels")
+        .or_else(|| original.map(|text| ("", text)))
+        .ok_or_else(fail)?;
     let description = label("descriptions");
     let date = publication_date(item);
     let mut fields = json!({
-        "title": title, "original": original, "summary": description,
+        "title": display(title, locale), "original": original,
+        "summary": description.map(|value| display(value,locale)),
         "date": date, "wikidata": id,
         "imdb": claim_values(item, "P345").find_map(Value::as_str)
     });
-    // Generic zh labels may be simplified even in a traditional library.
-    // Only an exact region or script label can bypass conversion.
-    if order.iter().any(|tag| tag == "zh-hant")
-        && order
-            .iter()
-            .take(2)
-            .any(|tag| item["labels"][tag]["value"] == title)
-    {
+    // A converted generic label is not an official regional translation.
+    if language::traditional(locale) && title.0.starts_with("zh-") {
         fields["_titleLocale"] = json!(locale);
     }
     let article = &item["sitelinks"]["enwiki"];
@@ -78,7 +106,7 @@ pub(super) fn fields(item: &Value, id: &str, locale: &str) -> Result<Value> {
         && article["site"] == "enwiki"
         && matches_kind(item, MediaKind::Movie)
         && let Some(year) = date.and_then(|d| d.get(..4))
-        && needs_plot(description, year)
+        && needs_plot(description.map(|(_, text)| text), year)
     {
         fields["_enwiki"] = article["title"].clone();
     }
@@ -117,27 +145,27 @@ impl Source {
         ])
     }
 
-    // Keep automatic matching independent of the untyped manual entity search.
-    // A partial page or a missing entity cannot prove that a match is unique.
-    pub(in crate::metadata) async fn wikidata_movie(
-        &self,
-        title: &str,
-        year: &str,
-    ) -> Result<Option<(String, Value)>> {
+    fn series_entities(&self, ids: &str) -> RequestBuilder {
+        self.get("/w/api.php").query(&[
+            ("format", "json"),
+            ("action", "wbgetentities"),
+            ("ids", ids),
+            ("props", "labels|aliases|claims"),
+            ("languages", "zh|zh-hans|zh-hant|zh-cn|zh-hk|zh-tw|en"),
+        ])
+    }
+
+    // A partial page or missing entity cannot prove that a match is unique.
+    async fn typed_results(&self, kind: MediaKind, title: &str) -> Result<Option<Results>> {
         if self.name != "wikidata"
-            || self.kind != "movie"
             || title.trim().is_empty()
             || title.chars().count() > 160
             || title.contains(['/', '\\'])
             || title.chars().any(char::is_control)
-            || year.len() != 4
-            || !year
-                .parse::<u16>()
-                .is_ok_and(|n| (1870..=2199).contains(&n))
         {
             return Ok(None);
         }
-        let query = search_query(MediaKind::Movie, title);
+        let query = search_query(kind, title);
         let hits = self
             .shared(self.get("/w/api.php").query(&[
                 ("format", "json"),
@@ -150,7 +178,13 @@ impl Source {
             ]))
             .await?;
         let rows = hits["query"]["search"].as_array().ok_or_else(fail)?;
-        if rows.is_empty() || rows.len() > 8 || hits.get("continue").is_some() {
+        if rows.is_empty()
+            || rows.len() > 8
+            || hits.get("continue").is_some()
+            || hits["query"]["searchinfo"]["totalhits"]
+                .as_u64()
+                .is_some_and(|n| n != rows.len() as u64)
+        {
             return Ok(None);
         }
         let ids = rows
@@ -159,14 +193,17 @@ impl Source {
                 row["title"]
                     .as_str()
                     .filter(|id| valid_id("wikidata", id))
+                    .map(str::to_owned)
                     .ok_or_else(fail)
             })
             .collect::<Result<Vec<_>>>()?;
         let complete = |data: &Value| ids.iter().all(|id| identified(data, id));
-        let (details, locales) = match self
-            .shared_checked(self.wikidata_entities(&ids.join("|")), &complete)
-            .await
-        {
+        let query = if kind == MediaKind::Series {
+            self.series_entities(&ids.join("|"))
+        } else {
+            self.wikidata_entities(&ids.join("|"))
+        };
+        let (details, locales) = match self.shared_checked(query, &complete).await {
             // Do not fan out a failed batch or infer uniqueness from a subset.
             Err(error) if ids.len() == 1 && Self::transient(&error) => {
                 let path = format!("/wiki/Special:EntityData/{}.json", ids[0]);
@@ -182,16 +219,39 @@ impl Source {
             }
             result => (result?, None),
         };
+        Ok(Some(Results {
+            ids,
+            details,
+            locales,
+        }))
+    }
+
+    pub(in crate::metadata) async fn wikidata_movie(
+        &self,
+        title: &str,
+        year: &str,
+    ) -> Result<Option<(String, Value)>> {
+        if self.kind != "movie"
+            || year.len() != 4
+            || !year
+                .parse::<u16>()
+                .is_ok_and(|n| (1870..=2199).contains(&n))
+        {
+            return Ok(None);
+        }
+        let Some(results) = self.typed_results(MediaKind::Movie, title).await? else {
+            return Ok(None);
+        };
         let mut selected = None;
-        for id in ids {
-            let item = &details["entities"][id];
-            if exact_movie(item, title, year, locales.as_deref()) {
+        for id in results.ids {
+            let item = &results.details["entities"][&id];
+            if exact_movie(item, title, year, results.locales.as_deref()) {
                 if selected.is_some() {
                     return Ok(None);
                 }
-                let mut data = fields(item, id, &self.lang)?;
+                let mut data = fields(item, &id, &self.lang)?;
                 data["mediaType"] = json!("movie");
-                selected = Some((id.to_owned(), data));
+                selected = Some((id, data));
             }
         }
         Ok(selected)

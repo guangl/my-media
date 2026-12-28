@@ -490,7 +490,7 @@ fn match_titles(entity: &Value) -> Vec<String> {
         .collect()
 }
 
-fn date(value: &Value) -> Option<&str> {
+pub(in crate::metadata) fn date(value: &Value) -> Option<&str> {
     let time = value["time"].as_str()?.strip_prefix('+')?;
     match value["precision"].as_u64()? {
         11.. => time.get(..10),

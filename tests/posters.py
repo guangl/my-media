@@ -117,6 +117,7 @@ def new_episode(media, first):
         '_machine',jsonb_build_object('episodeSummary','可按需加载的分集简介'),
         '_machineSource',jsonb_build_object('episodeSummary','Original episode text','title','Show'),
         '_machineTarget',jsonb_build_object('episodeSummary','zh-CN'),
+        '_verifiedTitle',true,'_verifiedOriginal',true,
         'episodeAirDate',to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD')),revision=revision+1
         WHERE id=%s""",
         (item,),
@@ -162,7 +163,9 @@ def new_episode(media, first):
     assert "_episodeSummarySource" in keys(index)
     details = keys(api("Catalog", {"itemIds": [item], "displayOnly": True}))
     assert {"episodeSummary", "_episodeSummarySource"} <= details
-    assert not {"_machine", "_machineSource", "_machineTarget"} & details
+    internal = {"_machine", "_machineSource", "_machineTarget", "_verifiedTitle", "_verifiedOriginal"}
+    assert not internal & (details | keys(index) | keys(display))
+    assert all(not internal & keys(page) for page in pages)
     assert home["unwatched"] == [item], home
     assert home["following"] == home["nextUp"] == home["today"] == [item], home
     # An explicit date, even a malformed one, must take precedence over the guide.
@@ -217,13 +220,16 @@ def new_episode(media, first):
     db.execute(
         """UPDATE mymedia.catalog SET fields=fields||jsonb_build_object(
             'summary','原作品简介','_summarySource',jsonb_build_object('url','https://en.wikipedia.org/w/index.php?oldid=123#Plot'),
+            '_verifiedTitle',true,'_verifiedOriginal',true,
             '_machine',fields->'_machine'||jsonb_build_object('summary','原作品简介'),
             '_machineSource',fields->'_machineSource'||jsonb_build_object('summary','Original plot'),
             '_machineTarget',fields->'_machineTarget'||jsonb_build_object('summary','zh-CN')),
             revision=revision+1 WHERE id=%s""", (item,),
     )
     detail = api("Catalog", {"itemIds": [item]})["items"][0]
-    assert {"_summarySource", "_episodeSummarySource"} <= {field["key"] for field in detail["fields"]}
+    detail_keys = {field["key"] for field in detail["fields"]}
+    assert {"_summarySource", "_episodeSummarySource"} <= detail_keys
+    assert not internal & detail_keys
     api("ChangeItems", {"libraryId": library, "ids": [item], "revisions": [detail["revision"]],
                         "action": "edit", "fields": [{"key": "episodeSummary", "value": "人工分集简介"},
                                                      {"key": "summary", "value": "人工作品简介"}]})

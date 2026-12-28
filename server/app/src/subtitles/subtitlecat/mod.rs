@@ -34,6 +34,12 @@ pub(super) struct Edition {
     target: Option<Url>,
 }
 
+impl Edition {
+    pub(super) fn has_target(&self) -> bool {
+        self.target.is_some()
+    }
+}
+
 pub(super) struct Search {
     client: Client,
     budget: Duration,

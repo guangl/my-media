@@ -8,6 +8,7 @@ use tokio::{fs, io::AsyncReadExt, process::Command};
 #[cfg(test)]
 pub(super) use review::Dialogue;
 
+mod discover;
 mod local;
 mod publish;
 mod resolve;
@@ -65,7 +66,7 @@ async fn output(mut cmd: Command, limit: u64) -> Work<Vec<u8>> {
     Ok(bytes)
 }
 
-async fn existing(path: &Path, index: usize) -> Work<Vec<Cue>> {
+pub(super) async fn existing(path: &Path, index: usize) -> Work<Vec<Cue>> {
     let mut cmd = ffmpeg(path);
     cmd.args(["-map", &format!("0:s:{index}"), "-f", "srt", "pipe:1"]);
     srt::parse(&output(cmd, 4 * 1024 * 1024).await?)

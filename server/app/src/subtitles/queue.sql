@@ -11,5 +11,5 @@ WITH selected AS (
 INSERT INTO mymedia.subtitle_job AS j(item_id,version,status,review,language)
 SELECT id,fingerprint,'queued',$4,language FROM eligible ORDER BY id
 ON CONFLICT(item_id) DO UPDATE SET status='queued',auto_fill=false,version=excluded.version,review=excluded.review,
- language=excluded.language,updated=now(),lease=NULL,stage='',detail='',digest=NULL,timing_source=NULL
+ language=excluded.language,updated=now(),lease=NULL,stage='',detail='',digest=NULL,archive_identity=NULL,reserved_rejections=NULL,timing_source=NULL
 WHERE j.status NOT IN ('queued','running','paused') OR j.version<>excluded.version

@@ -33,9 +33,11 @@ WITH gate AS MATERIALIZED (SELECT mymedia.in_window('subtitle') AND mymedia.work
  updated=now(),stage='核对版本',detail='' FROM pick WHERE pick.item_id=j.item_id RETURNING j.*
 )
 SELECT json_build_object('item_id',j.item_id,'review',j.review,'auto_fill',j.auto_fill,'lease',j.lease,'version',j.version,'digest',j.digest,
+ 'reserved_identity',CASE WHEN j.digest IS NOT NULL THEN j.archive_identity END,
  'language',j.language,'generated',f.media_info->'generatedSubtitle','timing_source',j.timing_source,
  'private',l.provider='av' OR c.provider='av' OR c.root LIKE '%/.private-video',
- 'covered',j.auto_fill AND NOT c.removed AND c.fingerprint=j.version
+ 'kind',l.kind,
+ 'covered',NOT c.removed AND c.fingerprint=j.version
            AND coalesce(c.media_info->>'subtitleTarget'=l.language,false),
  'file_id',coalesce((SELECT mf.id::text FROM mymedia.edition e JOIN mymedia.media_file mf ON mf.edition_id=e.id WHERE e.media_id=j.item_id AND mf.path=c.path),''),
  'root',coalesce(f.root,''),'path',coalesce(f.path,''),

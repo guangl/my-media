@@ -1,7 +1,10 @@
 //! Optional on-device word timestamps for otherwise inconclusive energy checks.
+pub(super) use self::chinese::Chinese;
 use super::{super::tool, audio};
 use crate::{
-    db, resources,
+    db,
+    media::captions,
+    resources,
     subtitles::{Task, providers, setting},
 };
 use serde::Deserialize;
@@ -14,6 +17,15 @@ use subtitle_core::{
     },
 };
 use tokio::{fs, io::AsyncReadExt, process::Command, time::timeout};
+
+mod chinese;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Words,
+    Japanese,
+    Chinese,
+}
 
 #[derive(Default)]
 pub(super) struct Evidence {
@@ -59,7 +71,7 @@ async fn dialogue(t: &Task, starts: [u32; 2], model: &str) -> Option<Vec<Clip>> 
         if !t.valid() || (t.auto_fill && !t.auto_enabled()) {
             return None;
         }
-        clips.push(recognize(t, start, model, architecture, "auto").await?);
+        clips.push(recognize(t, start, model, architecture, Mode::Words).await?);
     }
     Some(clips)
 }
@@ -122,7 +134,8 @@ impl Japanese {
                     return None;
                 }
                 self.attempted.push(start);
-                if let Some(clip) = recognize(t, start, &model, architecture, "ja").await {
+                if let Some(clip) = recognize(t, start, &model, architecture, Mode::Japanese).await
+                {
                     self.clips.push(clip);
                 }
             }
@@ -182,7 +195,7 @@ async fn recognize(
     start: u32,
     model: &str,
     architecture: &str,
-    language: &str,
+    mode: Mode,
 ) -> Option<Clip> {
     if !t.valid() {
         return None;
@@ -204,7 +217,7 @@ async fn recognize(
                 "-t",
                 "2",
                 "-l",
-                language,
+                if mode == Mode::Japanese { "ja" } else { "auto" },
                 "-ojf",
                 "-dtw",
                 architecture,
@@ -218,17 +231,23 @@ async fn recognize(
     )
     .await?;
     let json = providers::local(&base.with_extension("json")).await.ok()?;
-    let words = if language == "ja" {
-        japanese_words(&json)?
-    } else {
-        words(&json)?
+    let words = match mode {
+        Mode::Words => words(&json)?,
+        Mode::Japanese => japanese_words(&json)?,
+        Mode::Chinese => chinese_words(&json)?,
     };
     Some(Clip { start, words })
 }
 
 #[derive(Deserialize)]
 struct Transcript {
+    result: Option<Detection>,
     transcription: Vec<Segment>,
+}
+
+#[derive(Deserialize)]
+struct Detection {
+    language: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -245,20 +264,29 @@ struct Token {
 }
 
 pub(super) fn words(bytes: &[u8]) -> Option<Vec<Word>> {
-    token_words(bytes, false)
+    token_words(bytes, Mode::Words)
 }
 
 pub(super) fn japanese_words(bytes: &[u8]) -> Option<Vec<Word>> {
     // The tokenizer can split a multibyte character between two token
     // records. Discard undecodable fragments, never infer their onset.
-    token_words(String::from_utf8_lossy(bytes).as_bytes(), true)
+    token_words(String::from_utf8_lossy(bytes).as_bytes(), Mode::Japanese)
 }
 
-fn token_words(bytes: &[u8], japanese: bool) -> Option<Vec<Word>> {
+pub(super) fn chinese_words(bytes: &[u8]) -> Option<Vec<Word>> {
+    token_words(String::from_utf8_lossy(bytes).as_bytes(), Mode::Chinese)
+}
+
+fn token_words(bytes: &[u8], mode: Mode) -> Option<Vec<Word>> {
     if bytes.len() > 512 * 1024 {
         return None;
     }
     let report: Transcript = serde_json::from_slice(bytes).ok()?;
+    // The CLI's params.language is our request ("auto"). Only result.language
+    // identifies the speech actually heard in this particular sample.
+    if mode == Mode::Chinese && !matches!(report.result?.language.as_deref(), Some("zh" | "yue")) {
+        return None;
+    }
     let mut result: Vec<Word> = Vec::new();
     for segment in report.transcription {
         let mut continuing = false;
@@ -271,11 +299,11 @@ fn token_words(bytes: &[u8], japanese: bool) -> Option<Vec<Word>> {
             {
                 return None;
             }
-            if japanese {
+            if mode != Mode::Words {
                 continuing = false;
             }
             for letter in token.text.chars() {
-                if japanese && letter == char::REPLACEMENT_CHARACTER {
+                if mode != Mode::Words && letter == char::REPLACEMENT_CHARACTER {
                     if result.len() >= 512 {
                         return None;
                     }
@@ -301,6 +329,17 @@ fn token_words(bytes: &[u8], japanese: bool) -> Option<Vec<Word>> {
                 }
                 result.last_mut()?.text.extend(letter.to_lowercase());
                 continuing = true;
+            }
+        }
+    }
+    if mode == Mode::Chinese {
+        for word in &mut result {
+            if word.text.chars().all(|c| ('一'..='龯').contains(&c)) {
+                word.text = captions::simplified(&word.text, false);
+            } else {
+                // Keep a gap between unrelated phrases on either side.
+                word.text.clear();
+                word.confidence = 0.;
             }
         }
     }

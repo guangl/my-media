@@ -1,8 +1,13 @@
-use super::{episode::match_page, movie::plot};
+use super::{chinese::season_summary, episode::match_page, movie::plot};
 use crate::metadata::source::Source;
 use axum::{Json, Router, extract::Query, http::HeaderMap, routing::get};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use std::time::Instant;
 use tokio::net::TcpListener;
 
 const ARTICLE: &str = r#"
@@ -25,6 +30,146 @@ fn page(html: &str) -> Value {
 }
 
 const PLOT: &str = "A young traveller crosses the mountain to find her missing companion.";
+
+const ZH_ARTICLE: &str = r#"
+<table class="wikiepisodetable"><tr><th scope="col">總集數</th>
+<th scope="col">集數<br><small>（季）</small></th></tr>
+<tr class="vevent module-episode-list-row"><th scope="row" id="ep1">1</th><td>1</td>
+<td class="summary">圖書館來客</td><td><span class="dtstart">2009-08-05</span></td></tr>
+<tr class="expand-child"><td class="description"><div class="shortSummaryText">圖書館閉館前來了一位老人，他帶來的舊照片揭開了鐘樓的秘密。</div></td></tr></table>"#;
+
+fn zh_page(html: &str) -> Value {
+    json!({"title":"示例 (第一季)","revid":7654,"text":html,"properties":{"wikibase_item":"Q2"}})
+}
+
+fn zh_fields() -> Value {
+    json!({"_tvmazeEpisode":true,"date":"2009-08-05","imdb":"tt1234567",
+        "episodeTitle":"图书馆来客","episodeAirDate":"2009-08-05","summary":"整部剧的简介"})
+}
+
+#[test]
+fn chinese_season_rejects_mismatched_dates_titles_and_non_episode_descriptions() {
+    let read =
+        |doc: &Value, fields: &Value| season_summary(doc, "Q2", "示例 (第一季)", fields, 1, 1);
+    let page = zh_page(ZH_ARTICLE);
+    let (summary, credit) = read(&page, &zh_fields()).unwrap();
+    assert_eq!(
+        credit["url"],
+        "https://zh.wikipedia.org/w/index.php?oldid=7654#ep1"
+    );
+    assert!(season_summary(&page, "Q3", "示例 (第一季)", &zh_fields(), 1, 1).is_none());
+    assert!(season_summary(&page, "Q2", "示例 (第二季)", &zh_fields(), 1, 1).is_none());
+    let mut fields = zh_fields();
+    fields["summary"] = json!(summary);
+    assert!(read(&page, &fields).is_none());
+    for html in [
+        ZH_ARTICLE.replace("2009-08-05", "2009-08-06"),
+        ZH_ARTICLE.replace("圖書館來客", "別的集名"),
+        ZH_ARTICLE.replace("（季）", "（全劇）"),
+        ZH_ARTICLE.replace("ep1", "ep2"),
+        ZH_ARTICLE.replace("<td>1</td>", "<td>2</td>"),
+        ZH_ARTICLE.replace("expand-child", "related"),
+        ZH_ARTICLE.replace("shortSummaryText", "introduction"),
+        ZH_ARTICLE.replace(
+            "</table>",
+            &format!("<tr><td class='shortSummaryText'>{summary}</td></tr></table>"),
+        ),
+        ZH_ARTICLE.repeat(2),
+    ] {
+        assert!(read(&zh_page(&html), &zh_fields()).is_none());
+    }
+}
+
+fn linked_entity(id: &str) -> Value {
+    let claim = |value: Value| json!({"mainsnak":{"datavalue":{"value":value}}});
+    let mut link = claim(json!({"id":if id=="Q1" {"Q2"} else {"Q1"}}));
+    link["qualifiers"] = json!({"P1545":[{"datavalue":{"value":"1"}}]});
+    match id {
+        "Q1" => json!({"id":"Q1","claims":{
+            "P31":[claim(json!({"id":"Q5398426"}))],"P345":[claim(json!("tt1234567"))],
+            "P580":[claim(json!({"time":"+2009-08-05T00:00:00Z","precision":11}))],
+            "P8600":[claim(json!("543"))],"P527":[link]
+        }}),
+        "Q2" => json!({"id":"Q2","sitelinks":{"zhwiki":{"site":"zhwiki","title":"示例 (第一季)"}},
+            "claims":{"P31":[claim(json!({"id":"Q3464665"}))],"P179":[link]}}),
+        _ => panic!("unexpected Wikidata ID"),
+    }
+}
+
+#[tokio::test]
+async fn chinese_episode_uses_public_ids_only_and_shares_all_requests_for_the_season() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source = |name: &str, lang: &str| Source {
+        name: name.to_owned(),
+        base: format!("http://{}", listener.local_addr().unwrap()),
+        lang: lang.to_owned(),
+        kind: "tv".into(),
+        key: String::new(),
+        cache: None,
+        batch: Some(("test-season".into(), Instant::now())),
+    };
+    let (wiki, article) = (source("wikidata", "zh-CN"), source("wikipedia", "zh"));
+    let count = Arc::new(AtomicUsize::new(0));
+    let calls = count.clone();
+    let handler = move |headers: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
+        assert!(!headers.contains_key("authorization"));
+        calls.fetch_add(1, Ordering::Relaxed);
+        match q["action"].as_str() {
+            "query" => {
+                assert_eq!(q["srsearch"], "haswbstatement:P8600=543");
+                Json(json!({"query":{"search":[{"title":"Q1"}]}}))
+            }
+            "wbgetentities" => {
+                let id = q["ids"].as_str();
+                Json(json!({"entities":{(id): linked_entity(id)}}))
+            }
+            "parse" => {
+                assert_eq!(q["prop"], "text|revid|properties");
+                assert_eq!(q["page"], "示例 (第一季)");
+                Json(json!({"parse":zh_page(ZH_ARTICLE)}))
+            }
+            _ => panic!("unexpected endpoint"),
+        }
+    };
+    let app = Router::new().route("/w/api.php", get(handler));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut given = zh_fields();
+    given["wikidata"] = json!("Q1");
+    for mut fields in [given, zh_fields(), zh_fields()] {
+        article
+            .supplement_chinese_episode(&wiki, "543", &mut fields, "1", "1")
+            .await
+            .unwrap();
+        assert!(
+            fields["episodeSummary"]
+                .as_str()
+                .unwrap()
+                .starts_with("图书馆闭馆前")
+        );
+        assert_eq!(fields["_episodeSummarySource"]["converted"], true);
+        assert_eq!(fields["_episodeSummarySource"]["license"], "CC BY-SA 4.0");
+    }
+    for (key, value) in [
+        ("episodeSummary", json!("人工简介")),
+        ("imdb", json!("tt1111111")),
+        ("date", json!("2008-08-05")),
+        ("_tvmazeEpisode", json!(false)),
+        ("episodeTitle", json!("另一集")),
+    ] {
+        let mut changed = zh_fields();
+        changed[key] = value;
+        let previous = changed.clone();
+        assert!(
+            article
+                .supplement_chinese_episode(&wiki, "543", &mut changed, "1", "1")
+                .await
+                .is_none()
+        );
+        assert_eq!(changed, previous);
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 4);
+    server.abort();
+}
 
 fn film_page() -> Value {
     json!({"query":{"pages":[{"ns":0,"lastrevid":135,"title":"Sintel",

@@ -37,6 +37,7 @@ pub(super) struct Inspector {
     samples: Vec<Sample>,
     speech: whisper::Evidence,
     japanese: whisper::Japanese,
+    chinese: whisper::Chinese,
     version: String,
     rejected: bool,
     refused: HashSet<blake3::Hash>,
@@ -114,6 +115,24 @@ impl Inspector {
     }
 
     pub(super) async fn inspect(&mut self, t: &Task, cues: &[Cue]) -> Work<Option<Check>> {
+        self.compare_candidate(t, cues, None).await
+    }
+
+    pub(super) async fn by_title(
+        &mut self,
+        t: &Task,
+        cues: &[Cue],
+        label: &str,
+    ) -> Work<Option<Check>> {
+        self.compare_candidate(t, cues, Some(label)).await
+    }
+
+    async fn compare_candidate(
+        &mut self,
+        t: &Task,
+        cues: &[Cue],
+        title_language: Option<&str>,
+    ) -> Work<Option<Check>> {
         if !t.valid() || (!self.version.is_empty() && self.version != t.version) {
             return Err("核对字幕时影片已变化");
         }
@@ -139,11 +158,16 @@ impl Inspector {
         } else {
             Alignment::Inconclusive
         };
+        let chinese = title_language.is_some_and(media::language::chinese);
         let spoken = if alignment == Alignment::Inconclusive
             && enough
             && self.samples.iter().any(Sample::audible)
         {
-            self.speech.compare(t, cues, self.conflict).await
+            if chinese {
+                self.chinese.verify(t, cues).await
+            } else {
+                self.speech.compare(t, cues, self.conflict).await
+            }
         } else {
             None
         };
@@ -151,6 +175,12 @@ impl Inspector {
             return Err("核对字幕时影片已变化");
         }
         let evidence = spoken.unwrap_or(alignment);
+        if title_language.is_some() && evidence == Alignment::Inconclusive {
+            // A weak title match cannot prove a version. This is not proof
+            // of an offset conflict for the same text from a stronger source.
+            self.reject_candidate();
+            return Ok(None);
+        }
         self.conflict |= evidence == Alignment::Conflict;
         // Once different cuts have been observed, bounds alone cannot prove
         // that a replacement belongs to the video.
@@ -162,7 +192,9 @@ impl Inspector {
         if spoken.is_some()
             && let Some(check) = &mut result
         {
-            check.detail = if check.offset == 0 {
+            check.detail = if chinese {
+                "已核对多段中文原声对白，时间一致"
+            } else if check.offset == 0 {
                 "已核对两段原声对白，未发现明显偏移"
             } else {
                 "已按两段原声对白校时"

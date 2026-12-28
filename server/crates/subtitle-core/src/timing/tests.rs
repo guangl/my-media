@@ -1,6 +1,6 @@
 use super::{
     Alignment, Sample, compare, japanese,
-    speech::{Clip, SECONDS, Script, Word},
+    speech::{Clip, SECONDS, Script, Word, chinese},
     within,
 };
 use crate::{Cue, align, parse, render, render_text};
@@ -11,6 +11,122 @@ fn cue(start: i64, end: i64) -> Cue {
         end,
         text: "Hello".into(),
     }
+}
+
+const CHINESE_DURATION: f64 = 232.;
+
+fn chinese_dialogue() -> (Vec<Cue>, Vec<Clip>) {
+    let sentences = [
+        "明天上午准备去公园旁边散步",
+        "今天的天气确实比昨天好多了",
+        "沿着桥下的小路一直走到河边",
+        "听说那里的桃花已经全部开了",
+        "如果有时间可以到我家来坐坐",
+        "刚才我在学校的图书馆里看书",
+        "有许多关于动物世界的短篇故事",
+        "水果已经洗好放在厨房的桌子上",
+        "上个星期我们参观了城市博物馆",
+        "工作人员仔细介绍了各个展厅",
+        "孩子们喜欢蓝色的小汽车模型",
+        "下一站计划去动物园看大熊猫",
+        "今天下午有可能还会下一场雨",
+        "出门的时候记得带一把长雨伞",
+        "晚饭以后我打算到附近超市买菜",
+        "准备早餐需要的东西都写在纸上了",
+    ];
+    let mut cues = Vec::new();
+    let mut clips = Vec::new();
+    for (region, start) in [0, 58, 116, 203].into_iter().enumerate() {
+        let mut words = Vec::new();
+        for (i, point) in [5000, 11000, 17000, 23000].into_iter().enumerate() {
+            let text = sentences[region * 4 + i];
+            let onset = i64::from(start) * 1000 + point;
+            cues.push(Cue {
+                start: onset,
+                end: onset + 2400,
+                text: text.into(),
+            });
+            for (j, ch) in text.chars().enumerate() {
+                words.push(Word {
+                    text: ch.to_string(),
+                    onset: point + j as i64 * 140,
+                    confidence: 0.91,
+                });
+            }
+        }
+        clips.push(Clip { start, words });
+    }
+    (cues, clips)
+}
+
+#[test]
+fn chinese_dialogue_needs_confirmed_lines_in_each_third_not_only_an_early_excerpt() {
+    let (cues, mut clips) = chinese_dialogue();
+    let duration = CHINESE_DURATION;
+    assert_eq!(chinese::windows(&cues, duration), [0, 58, 116, 203]);
+    assert_eq!(
+        chinese::compare(&cues, duration, &clips),
+        Alignment::Consistent(0)
+    );
+    assert!(chinese::windows(&cues[..12], duration).is_empty());
+    assert_eq!(
+        chinese::compare(&cues, duration, &clips[..3]),
+        Alignment::Inconclusive
+    );
+    let last = &mut clips[3];
+    for word in &mut last.words {
+        if word.onset >= 11000 {
+            word.confidence = 0.05;
+        }
+    }
+    assert_eq!(
+        chinese::compare(&cues, duration, &clips),
+        Alignment::Inconclusive
+    );
+}
+
+#[test]
+fn chinese_alignment_rejects_early_and_late_offsets_instead_of_shifting_the_track() {
+    for shift in [-4400, 4400] {
+        let (cues, mut clips) = chinese_dialogue();
+        for word in &mut clips[3].words {
+            word.onset += shift;
+        }
+        assert_eq!(
+            chinese::compare(&cues, CHINESE_DURATION, &clips),
+            Alignment::Conflict
+        );
+        for clip in &mut clips[..3] {
+            for word in &mut clip.words {
+                word.onset += shift;
+            }
+        }
+        assert_eq!(
+            chinese::compare(&cues, CHINESE_DURATION, &clips),
+            Alignment::Conflict
+        );
+    }
+}
+
+#[test]
+fn chinese_plans_include_both_ends_of_long_films_with_a_fixed_budget() {
+    let (template, _) = chinese_dialogue();
+    let mut cues = Vec::new();
+    for start in (0..20).map(|i| i * 29000) {
+        for cue in &template[..4] {
+            cues.push(Cue {
+                start: start + cue.start,
+                end: start + cue.end,
+                text: cue.text.clone(),
+            });
+        }
+    }
+    let starts = chinese::windows(&cues, 580.);
+    assert_eq!(starts.len(), chinese::ATTEMPTS);
+    assert_eq!(starts.first(), Some(&0));
+    assert!(starts.last().is_some_and(|&t| t >= 522));
+    assert!(starts.windows(2).all(|pair| pair[1] - pair[0] >= SECONDS));
+    assert!(chinese::windows(&cues[..8], 86.).is_empty());
 }
 
 #[test]

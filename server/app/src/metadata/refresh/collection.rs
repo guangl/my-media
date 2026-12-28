@@ -1,5 +1,5 @@
 use super::super::harvest::automatic::{self, Choice};
-use super::super::{Source, kind, string};
+use super::super::{Source, chinese_text, kind, string};
 use crate::db;
 use crate::db::Result;
 use crate::mymedia::v1::Candidate;
@@ -13,13 +13,33 @@ use super::{Job, bangumi_hint, mapping, policy::combine, set_batch, translation:
 
 type Collected = (String, String, Value);
 
-pub(super) fn allow_wikidata_movie(job: &Job) -> bool {
+fn private_video(job: &Job) -> bool {
+    [&job.root, &job.path].iter().any(|path| {
+        path.split('/')
+            .any(|part| part.eq_ignore_ascii_case(".private-video"))
+    })
+}
+
+fn unbound_public(job: &Job) -> bool {
     // A malformed or conflicting explicit tag must not become a title lookup.
     let path = job
         .path
         .strip_prefix(&job.root)
         .unwrap_or(&job.path)
         .to_ascii_lowercase();
+    job.external_id.is_empty()
+        && job.locked.is_empty()
+        && job.identification.is_none()
+        && !private_video(job)
+        && !path.contains("[tmdbid=")
+        && !path.contains("[bangumiid=")
+        && ["groupId", "bangumiId", "wikidata", "imdb", "_tmdbHint"]
+            .iter()
+            .all(|key| string(&job.fields[*key]).is_empty())
+        && job.fields["_remember"].is_null()
+}
+
+pub(super) fn allow_wikidata_movie(job: &Job) -> bool {
     job.automatic
         && job.provider == "auto"
         && matches!(job.kind.as_str(), "movie" | "documentary")
@@ -27,16 +47,17 @@ pub(super) fn allow_wikidata_movie(job: &Job) -> bool {
         && !job.year.is_empty()
         && job.episode.is_empty()
         && job.season.is_empty()
-        && job.external_id.is_empty()
-        && job.locked.is_empty()
-        && job.identification.is_none()
-        && !job.root.ends_with("/.private-video")
-        && !path.contains("[tmdbid=")
-        && !path.contains("[bangumiid=")
-        && ["groupId", "bangumiId", "wikidata", "imdb", "_tmdbHint"]
-            .iter()
-            .all(|key| string(&job.fields[*key]).is_empty())
-        && job.fields["_remember"].is_null()
+        && unbound_public(job)
+}
+
+pub(super) fn allow_wikidata_series(job: &Job) -> bool {
+    job.kind == "series"
+        && job.public_translation
+        && matches!(job.provider.as_str(), "auto" | "tvmaze")
+        && job.fields["mediaType"] != "movie"
+        && job.season.parse::<u32>().is_ok_and(|n| n > 0)
+        && job.episode.parse::<u32>().is_ok_and(|n| n > 0)
+        && unbound_public(job)
 }
 
 async fn wikidata_movie(pool: &db::Db, job: &Job) -> Result<Option<Collected>> {
@@ -80,6 +101,49 @@ pub(super) fn allow_movie_plot(job: &Job, id: &str, fields: &Value) -> bool {
                     || original_summary(&job.fields) == &fields["summary"]))
 }
 
+fn chinese_series(fields: &Value) -> bool {
+    matches!(
+        fields["language"].as_str(),
+        Some("Chinese" | "Mandarin" | "Cantonese")
+    )
+}
+
+pub(super) fn allow_episode_plot(job: &Job, fields: &Value) -> bool {
+    job.automatic
+        && job.public_translation
+        && job.kind == "series"
+        && !private_video(job)
+        && fields["_tvmazeEpisode"] == true
+        && string(&fields["episodeSummary"]).is_empty()
+        && string(&job.fields["groupId"]).is_empty()
+        && (!chinese_series(fields) || job.locked.is_empty())
+        && !job.locked.iter().any(|key| key == "episodeSummary")
+        && (string(&job.fields["episodeSummary"]).is_empty()
+            || job.fields["_episodeSummarySource"].is_object())
+}
+
+async fn episode_plot(pool: &db::Db, job: &Job, id: &str, fields: &mut Value) {
+    if chinese_series(fields) && fields["episodeTitle"].as_str().is_some_and(chinese_text) {
+        let mut wiki = Source::series_wikidata(pool, &job.language);
+        let mut source = Source::chinese_wikipedia(pool);
+        set_batch(&mut wiki, job);
+        set_batch(&mut source, job);
+        let _ = tokio::time::timeout(
+            Duration::from_secs(8),
+            source.supplement_chinese_episode(&wiki, id, fields, &job.season, &job.episode),
+        )
+        .await;
+    } else {
+        let mut source = Source::wikipedia(pool);
+        set_batch(&mut source, job);
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            source.supplement_episode_summary(fields, &job.season, &job.episode),
+        )
+        .await;
+    }
+}
+
 pub(super) async fn collect(
     pool: &db::Db,
     job: &Job,
@@ -106,25 +170,11 @@ pub(super) async fn collect(
             fields["summary"] = original_summary(&job.fields).clone();
             fields["_summarySource"] = job.fields["_summarySource"].clone();
         }
-    } else if let Some((provider, _, fields)) = &mut result
+    } else if let Some((provider, id, fields)) = &mut result
         && provider == "tvmaze"
-        && job.automatic
-        && job.kind == "series"
-        && !job.root.ends_with("/.private-video")
-        && fields["_tvmazeEpisode"] == true
-        && string(&fields["episodeSummary"]).is_empty()
-        && string(&job.fields["groupId"]).is_empty()
-        && !job.locked.iter().any(|key| key == "episodeSummary")
-        && (string(&job.fields["episodeSummary"]).is_empty()
-            || job.fields["_episodeSummarySource"].is_object())
+        && allow_episode_plot(job, fields)
     {
-        let mut source = Source::wikipedia(pool);
-        set_batch(&mut source, job);
-        let _ = tokio::time::timeout(
-            Duration::from_secs(5),
-            source.supplement_episode_summary(fields, &job.season, &job.episode),
-        )
-        .await;
+        episode_plot(pool, job, id, fields).await;
     }
     if result.is_some()
         || unresolved.is_empty()
@@ -407,11 +457,30 @@ async fn collect_one(
     .await
     .map_err(|e| context("读取配置", e))?;
     set_batch(&mut src, job);
+    let mut localized = None;
     let id = match src
         .resolve(existing, title, &job.year, job.kind == "anime", hits)
         .await
     {
         Ok(Some(id)) => id,
+        Ok(None)
+            if provider == "tvmaze"
+                && existing.is_empty()
+                && hits.is_empty()
+                && title == job.series
+                && allow_wikidata_series(job) =>
+        {
+            let Some(work) = src
+                .localized_series(pool, title, &job.year)
+                .await
+                .map_err(|e| context("核对中文剧名", e))?
+            else {
+                return Ok(None);
+            };
+            let id = work.candidate.external_id.clone();
+            localized = Some(work);
+            id
+        }
         Ok(None) => return Ok(None),
         Err(error) => {
             // Never change a selected identity, reinterpret an ambiguous answer
@@ -438,6 +507,10 @@ async fn collect_one(
         )
         .await
         .map_err(|e| context("读取详情", e))?;
+    if let Some(work) = localized {
+        work.apply(&mut fields, &job.language)
+            .map_err(|e| context("核对剧集身份", e))?;
+    }
     let mapped = string(&job.fields["bangumiId"]);
     let relations = if !job.automatic && src.name != "bangumi" && valid_id("bangumi", &mapped) {
         match Source::load(pool, "bangumi", &job.language, "tv".into()).await {

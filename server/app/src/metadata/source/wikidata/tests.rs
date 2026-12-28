@@ -75,6 +75,66 @@ fn selects_each_localized_field_independently_and_preserves_originals() {
 }
 
 #[test]
+fn generic_chinese_display_text_uses_the_library_script_without_rewriting_identity() {
+    let original = "鐵扇公主";
+    let mut item = film("Q2143858");
+    item["labels"] = json!({"zh":{"value":original}});
+    item["descriptions"] = json!({"zh":{"value":"一部關於鐵扇公主的動畫電影。"}});
+    item["claims"]["P1476"][0]["mainsnak"]["datavalue"]["value"] =
+        json!({"language":"zh","text":original});
+    item["claims"]["P577"][0]["mainsnak"]["datavalue"]["value"]["time"] =
+        json!("+1941-11-19T00:00:00Z");
+    item["claims"].as_object_mut().unwrap().remove("P345");
+    item["sitelinks"] = json!({});
+    for locale in ["zh-CN", "zh-Hans", "zh"] {
+        let data = fields(&item, "Q2143858", locale).unwrap();
+        assert_eq!(data["title"], "铁扇公主");
+        assert_eq!(data["summary"], "一部关于铁扇公主的动画电影。");
+        assert_eq!(data["original"], original);
+        assert_eq!(data["wikidata"], "Q2143858");
+        assert_eq!(data["date"], "1941-11-19");
+        assert!(data.get("_titleLocale").is_none());
+    }
+    assert!(exact_movie(&item, original, "1941", None));
+    assert!(!exact_movie(&item, "铁扇公主", "1941", None));
+    let unchanged = fields(&item, "Q2143858", "en-US").unwrap();
+    assert_eq!(unchanged["title"], original);
+    assert_eq!(unchanged["summary"], item["descriptions"]["zh"]["value"]);
+    item["labels"] = json!({});
+    assert_eq!(
+        fields(&item, "Q2143858", "zh-CN").unwrap()["title"],
+        original
+    );
+}
+
+#[test]
+fn region_and_script_labels_win_independently_and_generic_labels_keep_their_origin() {
+    let mut item = film("Q925587");
+    item["labels"] = json!({"zh":{"value":"辛特尔"}});
+    item["descriptions"] = json!({"zh":{"value":"动画电影。"}});
+    for locale in ["zh-TW", "zh-HK", "zh-Hant", "zh_Hant_TW"] {
+        let data = fields(&item, "Q925587", locale).unwrap();
+        assert_eq!(data["title"], "辛特爾");
+        assert_eq!(data["summary"], "動畫電影。");
+        assert_eq!(data["original"], "Sintel");
+        assert!(data.get("_titleLocale").is_none());
+    }
+    item["labels"]["zh-hans"] = json!({"value":"简体片名"});
+    item["labels"]["zh-cn"] = json!({"value":"地区片名"});
+    item["descriptions"]["zh-hant"] = json!({"value":"繁體簡介"});
+    let read = |locale| fields(&item, "Q925587", locale).unwrap();
+    assert_eq!(read("zh-CN")["title"], "地区片名");
+    assert_eq!(read("zh")["title"], "简体片名");
+    assert_eq!(read("zh-TW")["summary"], "繁體簡介");
+    assert_eq!(read("zh-TW")["title"], "辛特爾");
+    item["labels"] = json!({"ja":{"value":"鐵扇公主"}});
+    item["descriptions"] = json!({"zh":{"value":"鐵扇の物語"}});
+    let foreign = fields(&item, "Q925587", "zh-CN").unwrap();
+    assert_eq!(foreign["title"], "鐵扇公主");
+    assert_eq!(foreign["summary"], "鐵扇の物語");
+}
+
+#[test]
 fn keeps_real_descriptions_and_requires_a_film_with_an_english_sitelink() {
     let mut item = film("Q925587");
     item["descriptions"] = json!({});
