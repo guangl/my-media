@@ -18,12 +18,16 @@ struct SubscriptionRequest: Encodable, Sendable {
   var role: String?
   var ref: String?
   var name: String?
+  var creditFilter: String?
+  var includeFC2: Bool?
+  var releaseDate: String?
+  var bgm: Int?
 
   enum CodingKeys: String, CodingKey {
     case kind, season, key, show, keys, enabled, tag, link, disconnect, minutes, compact
     case query = "q"
     case operation = "op"
-    case role, ref, name
+    case role, ref, name, creditFilter, includeFC2, releaseDate, bgm
   }
 }
 
@@ -78,6 +82,16 @@ struct SubscriptionService: Sendable {
     return try JSONDecoder().decode([SubscriptionShow].self, from: bytes)
   }
 
+  func details(for show: SubscriptionShow) async throws -> SubscriptionDetails? {
+    let request = SubscriptionRequest(
+      kind: show.kind, season: show.season, ref: show.ref, releaseDate: show.releaseDate,
+      bgm: show.bgm > 0 ? show.bgm : nil)
+    let bytes = try await send("details", request)
+    try Task.checkCancellation()
+    let result = try JSONDecoder().decode(SubscriptionDetails?.self, from: bytes)
+    return result?.hasContent == true ? result : nil
+  }
+
   func makeRequest(_ action: String, _ body: SubscriptionRequest) throws -> URLRequest {
     guard let url = URL(string: address)?.appending(path: "api/subscriptions/" + action) else {
       throw URLError(.badURL)
@@ -98,7 +112,7 @@ struct SubscriptionService: Sendable {
   {
     let request = try makeRequest(action, body)
     let result: (Data, URLResponse)
-    if ["state", "discover", "preview"].contains(action) {
+    if ["state", "discover", "preview", "details"].contains(action) {
       result = try await transport.reads.data(for: request)
     } else {
       result = try await transport.send(request)

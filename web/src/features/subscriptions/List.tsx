@@ -6,6 +6,7 @@ import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
 import { filterItems, displayTitle, subscriptionFraction } from "./model";
 import { Cover } from "./Cover";
+import { subscriptionCover } from "./coverSource";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
 
@@ -31,7 +32,7 @@ export const RowContent = memo(function RowContent({
     : (item.downloadFraction ?? subscriptionFraction(item.progress));
   return (
     <>
-      <Cover image={item.image} kind={item.kind} />
+      <Cover image={subscriptionCover(item)} kind={item.kind} />
       {selecting && (
         <span className="subCheck" aria-hidden>
           <Check size={15} />

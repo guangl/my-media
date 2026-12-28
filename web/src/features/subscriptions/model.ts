@@ -15,6 +15,9 @@ export function isVideoKind(kind: Kind): kind is VideoKind {
 }
 
 export type Show = {
+  credit?: Details;
+  releaseDate?: string;
+  upcoming?: boolean;
   image?: string;
   poster?: string;
   updated?: number;
@@ -44,6 +47,9 @@ type Job = {
   speed?: number;
 };
 export type Details = {
+  performerCount?: number;
+  solo?: boolean;
+  upcoming?: boolean;
   title?: string;
   original?: string;
   date?: string;
@@ -54,7 +60,7 @@ export type Details = {
   poster?: string;
 };
 export type Item = {
-  preparation?: { metadata: string; subtitles: string; episode?: number; details?: Details };
+  preparation?: { metadata: string; subtitles?: string; episode?: number; details?: Details };
   id: string;
   title: string;
   image: string;
@@ -80,6 +86,8 @@ export function filterItems(items: Item[], text: string, type: string, status: s
 export type Role = "director" | "actor" | "actress";
 export type Person = { name: string; ref: string; hint: string };
 export type PersonRule = Pick<Person, "ref" | "name"> & {
+  creditFilter?: "solo" | "all";
+  includeFC2?: boolean;
   key: string;
   kind: VideoKind;
   role: Role;

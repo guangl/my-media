@@ -47,6 +47,8 @@ def check_people_subscriptions(page, snapshot):
             assert field.get_attribute("autocomplete") == "off"
         # Select the second namesake by its credit, never by the display name alone.
         button("查看作品", candidates.filter(has_text=title)).click()
+        if role == "女优":
+            button("全部（含多人和合集）").click()
         subscribe = button("订阅 " + title)
         if role == "演员" and media == "电影":
             expect(button("取消订阅 " + title)).to_be_visible()

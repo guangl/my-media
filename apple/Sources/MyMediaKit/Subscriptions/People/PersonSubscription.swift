@@ -45,9 +45,11 @@ struct PersonRule: Decodable, Identifiable, Sendable {
   let checkedAt: Double
   let added: Int
   let error: String
+  var creditFilter: String?
+  var includeFC2: Bool?
 
   enum CodingKeys: String, CodingKey {
-    case key, kind, role, ref, name, enabled, added, error
+    case key, kind, role, ref, name, enabled, added, error, creditFilter, includeFC2
     case checkedAt = "at"
   }
 
@@ -56,6 +58,12 @@ struct PersonRule: Decodable, Identifiable, Sendable {
     guard let media = SubscriptionKind(rawValue: kind), let credit = PersonRole(rawValue: role)
     else { return nil }
     return PersonScope(kind: media, role: credit)
+  }
+}
+
+extension SubscriptionShow {
+  var isFC2Credit: Bool {
+    kind == "av" && (ref?.hasPrefix("av:FC2-") == true || title.hasPrefix("FC2-"))
   }
 }
 
@@ -87,14 +95,15 @@ struct PersonScope: Hashable, Sendable {
     return .init(kind: kind.rawValue, query: text, operation: "search", role: role.rawValue)
   }
 
-  func works(_ person: SubscriptionPerson) -> SubscriptionRequest {
-    .init(kind: kind.rawValue, operation: "works", role: role.rawValue, ref: person.ref)
+  func works(_ person: SubscriptionPerson, includeFC2: Bool = false) -> SubscriptionRequest {
+    .init(kind: kind.rawValue, operation: "works", role: role.rawValue, ref: person.ref,
+      includeFC2: kind == .avCode && includeFC2 ? true : nil)
   }
 
-  func follow(_ person: SubscriptionPerson) -> SubscriptionRequest {
+  func follow(_ person: SubscriptionPerson, includeFC2: Bool = false) -> SubscriptionRequest {
     .init(
       kind: kind.rawValue, operation: "follow", role: role.rawValue, ref: person.ref,
-      name: person.name)
+      name: person.name, includeFC2: kind == .avCode && includeFC2 ? true : nil)
   }
 
   func candidates(_ shows: [SubscriptionShow]) -> [SubscriptionCandidate] {

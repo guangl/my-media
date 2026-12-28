@@ -168,6 +168,25 @@ private func mediaSnapshot() throws -> SubscriptionSnapshot {
 }
 
 #if os(macOS)
+  @Test @MainActor func subscriptionJacketsCropTheFrontWithoutMovingOrdinaryPosters() throws {
+    let spread = HStack(spacing: 0) {
+      Color.red.frame(width: 420)
+      Color.blue.frame(width: 380)
+    }.frame(height: 538)
+    let artwork = Image(decorative: try #require(ImageRenderer(content: spread).cgImage), scale: 1)
+    for (width, height) in [(76, 108), (54, 76), (104, 156)] {
+      for jacket in [false, true] {
+        let poster = SubscriptionPosterFill(image: artwork, jacket: jacket)
+          .frame(width: CGFloat(width), height: CGFloat(height))
+        let pixels = NSBitmapImageRep(cgImage: try #require(ImageRenderer(content: poster).cgImage))
+        let left = try #require(pixels.colorAt(x: 4, y: height / 2)?.usingColorSpace(.sRGB))
+        #expect((left.blueComponent > left.redComponent) == jacket)
+        let right = try #require(pixels.colorAt(x: width - 4, y: height / 2)?.usingColorSpace(.sRGB))
+        #expect(right.blueComponent > right.redComponent)
+      }
+    }
+  }
+
   @Test @MainActor func subscriptionMediaFieldsAndResultsFitNarrowAndWideLayouts() async throws {
     let snapshot = try mediaSnapshot()
     let movie = try #require(snapshot.shows["film"])
@@ -182,7 +201,8 @@ private func mediaSnapshot() throws -> SubscriptionSnapshot {
         Divider()
         MediaSubscriptionResult(
           kind: kind, show: show, existing: show.enabled == nil ? nil : show,
-          working: false, action: {})
+          working: false, service: SubscriptionService(address: "https://server.invalid"),
+          canPrepare: true, action: {})
       }.padding(14).background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
     }
     for width: CGFloat in [280, 320, 680] {
@@ -274,3 +294,21 @@ private func mediaSnapshot() throws -> SubscriptionSnapshot {
     #expect(fixture.requests("toggle").first?["compact"] == nil)
   }
 #endif
+
+@Test func subscriptionMoviePostersUseConnectedServer() throws {
+  let path = "/images/posters/" + String(repeating: "a", count: 64) + "-1440-q90-v1.webp"
+  let address = "https://server.invalid/media/"
+  for kind in ["movie", "av"] {
+    for source in [#""image":"\#(path)""#, #""preparation":{"details":{"poster":"\#(path)"}}"#] {
+      let json = """
+        {"id":"1","title":"Demo","kind":"\(kind)","typeName":"Demo","status":"已完成",
+        "progress":"已入库","updated":0,\(source)}
+        """
+      let item = try JSONDecoder().decode(SubscriptionSnapshot.Item.self, from: Data(json.utf8))
+      #expect(item.localPoster(at: address)?.absoluteString == address + path.dropFirst())
+      let invalid = json.replacingOccurrences(of: path, with: "/images/posters/../secret")
+      let bad = try JSONDecoder().decode(SubscriptionSnapshot.Item.self, from: Data(invalid.utf8))
+      #expect(bad.localPoster(at: address) == nil)
+    }
+  }
+}

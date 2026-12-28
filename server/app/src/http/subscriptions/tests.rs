@@ -16,6 +16,7 @@ fn limits_subscriptions_requests_to_client_actions() {
     assert!(allowed("anibt"));
     assert!(allowed("people"));
     assert!(!allowed("people/search"));
+    assert!(!allowed("credit"));
     assert!(allowed("torrent"));
     assert!(!allowed("cutover"));
     assert!(!allowed("../state"));
@@ -75,11 +76,13 @@ async fn reserves_the_receipt_handshake_and_never_exposes_upstream_proofs() {
     let app = Router::new()
         .route("/api/state", post(|Json(payload): Json<Value>| async move {
             assert!(payload.get("_deliveries").is_none());
+            assert!(payload.get("_credits").is_none());
             assert_eq!(payload["nested"], json!([{}]));
             assert_eq!(payload.get("_readiness"), payload["configured"].as_bool().unwrap().then_some(&Value::Bool(true)));
             let mut snapshot = json!({
                 "jobs":{"job":{"tag":"job","key":"work","state":"完成","readiness":{"ready":true}}},
                 "shows":{"work":{"kind":"av"}},
+                "_credits":[{"ref":"private"}],
                 "compact":payload["compact"]
             });
             if payload["legacy"] != true {
@@ -111,7 +114,7 @@ async fn reserves_the_receipt_handshake_and_never_exposes_upstream_proofs() {
     ] {
         let database = if configured { &offline } else { &empty };
         let payload = json!({"compact":compact,"error":error,"legacy":legacy,"configured":configured,
-                             "_readiness":!configured, "_deliveries":{"fake":1},"nested":[{"_readiness":true}]});
+                             "_credits":true, "_readiness":!configured, "_deliveries":{"fake":1},"nested":[{"_readiness":true}]});
         let reply = relay(&base, "test", "state", payload, database).await;
         assert_eq!(
             reply.status(),
@@ -126,6 +129,7 @@ async fn reserves_the_receipt_handshake_and_never_exposes_upstream_proofs() {
         assert_eq!(output["compact"], compact);
         assert!(!String::from_utf8_lossy(&bytes).contains("4321"));
         assert!(output.get("_deliveries").is_none());
+        assert!(output.get("_credits").is_none());
         let job = &output["jobs"]["job"];
         assert_eq!(job["state"], "完成");
         if configured && !legacy && !error {

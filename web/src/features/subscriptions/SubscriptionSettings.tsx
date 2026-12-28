@@ -148,7 +148,7 @@ function SettingsForm({ data, run, busy }: Props) {
       {data.kinds.includes("av") && data.avSource && (
         <SettingRow
           title="AV 资源来源"
-          description="多来源模式先查 JavDB、JavBus，未匹配时依次向 Torrents.csv 和 APIBay 发送完整番号。姓名不会发送至 BT 索引。"
+          description="多来源模式先查 JavDB、JavBus，未匹配时依次查询 Torrents.csv、APIBay、Knaben 和 Tokyo Toshokan。BT 索引只接收完整番号，不接收人物姓名。"
         >
           <Select
             aria-label="AV 资源来源"

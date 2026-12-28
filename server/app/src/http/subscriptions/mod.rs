@@ -96,7 +96,7 @@ fn scrub(value: &mut Value) -> bool {
     let mut changed = false;
     match value {
         Value::Object(map) => {
-            for key in ["_readiness", "_deliveries"] {
+            for key in ["_readiness", "_deliveries", "_credits"] {
                 changed |= map.remove(key).is_some();
             }
             for child in map.values_mut() {
@@ -124,6 +124,15 @@ async fn relay(
         return failure("无法创建订阅连接");
     };
     scrub(&mut payload);
+    if action == "save"
+        && payload["show"]["kind"] == "av"
+        && prefetch::enabled()
+        && let Some(pool) = database.configured()
+        && let Some(details) = subscriptions::prepare::details(pool, &payload["show"]).await
+        && details["upcoming"].is_boolean()
+    {
+        payload["show"]["releaseDate"] = details["date"].clone();
+    }
     let pool = database
         .configured()
         .filter(|_| action == "state" && payload.is_object());
@@ -190,7 +199,10 @@ async fn relay(
     // receipts. Keep ordinary responses byte-for-byte when no key can match.
     if changed
         || std::str::from_utf8(&bytes).is_ok_and(|raw| {
-            raw.contains("_deliveries") || raw.contains("_readiness") || raw.contains("\\u")
+            raw.contains("_credits")
+                || raw.contains("_deliveries")
+                || raw.contains("_readiness")
+                || raw.contains("\\u")
         })
     {
         let Ok(encoded) = serde_json::to_vec(&body) else {

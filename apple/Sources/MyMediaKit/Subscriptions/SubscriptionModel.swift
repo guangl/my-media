@@ -16,6 +16,8 @@ struct SubscriptionShow: Codable, Sendable {
   var season: Int?
   var year: Int?
   var source: String?
+  var releaseDate: String?
+  var upcoming: Bool?
 
   var displayTitle: String {
     title.replacingOccurrences(
@@ -49,8 +51,15 @@ struct SubscriptionSnapshot: Decodable, Sendable {
     let progress: String
     let hint: String?
     let updated: Double
+    struct Preparation: Decodable, Sendable {
+      let episode: Int?
+      let subtitles: String?
+      let details: SubscriptionDetails?
+    }
+    let preparation: Preparation?
   }
   let kinds: [String]
+  let canPrepare: Bool?
   let people: [PersonRule]?
   let sources: [String: String]?
 

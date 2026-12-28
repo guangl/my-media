@@ -7,6 +7,7 @@ use crate::{
     providers::valid_id,
     subtitles,
 };
+use chrono::{NaiveDate, TimeDelta, Utc};
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
 use futures_util::{StreamExt, stream};
@@ -119,6 +120,15 @@ async fn libraries(pool: &Db) -> Vec<Library> {
         .collect()
 }
 
+fn release_date(text: &str) -> Option<NaiveDate> {
+    if let Ok(timestamp) = chrono::DateTime::parse_from_rfc3339(text.trim()) {
+        return Some(timestamp.date_naive());
+    }
+    ["%Y-%m-%d", "%Y/%m/%d", "%B %e, %Y", "%b %e, %Y"]
+        .iter()
+        .find_map(|fmt| NaiveDate::parse_from_str(text.trim(), fmt).ok())
+}
+
 fn view(fields: &Value) -> Value {
     let mut result = json!({});
     for k in [
@@ -138,6 +148,30 @@ fn view(fields: &Value) -> Value {
                     .collect::<String>()
             );
         }
+    }
+    if let Some(n) = fields["performerCount"].as_u64().filter(|n| *n > 0) {
+        result["performerCount"] = json!(n);
+    }
+    let compilation = ["genres", "tags", "title", "original"].iter().any(|key| {
+        let text = fields[key].as_str().unwrap_or_default().to_lowercase();
+        [
+            "総集編",
+            "総集篇",
+            "合集",
+            "精選集",
+            "精选集",
+            "compilation",
+            "best of",
+        ]
+        .iter()
+        .any(|tag| text.contains(tag))
+    });
+    if compilation || result["performerCount"].is_number() {
+        result["solo"] = json!(!compilation && result["performerCount"] == 1);
+    }
+    if let Some(day) = fields["date"].as_str().and_then(release_date) {
+        result["date"] = json!(day.to_string());
+        result["upcoming"] = json!(day > (Utc::now() + TimeDelta::hours(9)).date_naive());
     }
     if fields["poster"]
         .as_str()
@@ -202,14 +236,29 @@ fn apply_details(row: &mut Value, fields: &Value) {
 }
 
 pub(crate) async fn details(pool: &Db, show: &Value) -> Option<Value> {
-    let _permit = INTERACTIVE.try_acquire().ok()?;
+    let _permit = timeout(Duration::from_secs(30), INTERACTIVE.acquire())
+        .await
+        .ok()?
+        .ok()?;
     let state = snapshot(true).await?;
     if state["preview"] == true || !state["kinds"].as_array()?.contains(&show["kind"]) {
         return None;
     }
     let w = work(show, &libraries(pool).await)?;
     let fields = metadata::prepare(pool, &w, false).await?;
-    Some(view(&fields))
+    let mut result = view(&fields);
+    // A performer catalogue may list the DVD after the digital release.
+    if w.kind == "av"
+        && let Some(day) = show["releaseDate"].as_str().and_then(release_date)
+        && result["date"]
+            .as_str()
+            .and_then(release_date)
+            .is_none_or(|date| day > date || result["upcoming"] != true)
+    {
+        result["date"] = json!(day.to_string());
+        result["upcoming"] = json!(day > (Utc::now() + TimeDelta::hours(9)).date_naive());
+    }
+    Some(result)
 }
 
 pub(crate) fn annotate(state: &mut Value) {
@@ -245,6 +294,10 @@ pub(crate) fn annotate(state: &mut Value) {
     }
 }
 async fn snapshot(compact: bool) -> Option<Value> {
+    exchange("state", json!({"compact":compact, "_credits":!compact})).await
+}
+
+async fn exchange(action: &str, payload: Value) -> Option<Value> {
     let url = env::var("MYMEDIA_SUBSCRIPTIONS_URL").ok()?;
     let token = env::var("MYMEDIA_SUBSCRIPTIONS_TOKEN").ok()?;
     if token.len() < 16 {
@@ -256,9 +309,9 @@ async fn snapshot(compact: bool) -> Option<Value> {
         .build()
         .ok()?;
     let mut reply = client
-        .post(format!("{}/api/state", url.trim_end_matches('/')))
+        .post(format!("{}/api/{action}", url.trim_end_matches('/')))
         .bearer_auth(token)
-        .json(&json!({"compact":compact}))
+        .json(&payload)
         .send()
         .await
         .ok()?
@@ -404,6 +457,32 @@ async fn run(pool: &Db, state: Value) {
                     r.due = Instant::now() + Duration::from_secs(6 * 3600);
                 }
             }
+        });
+    }
+    // Unseen performer credits are resolved before they become subscriptions.
+    // The worker only sends a classification and day back, never a title or URL.
+    for candidate in state["_credits"].as_array().into_iter().flatten().take(2) {
+        let Some(rule) = candidate["rule"].as_str() else {
+            continue;
+        };
+        let Some(w) = work(candidate, &libs).filter(|w| w.kind == "av") else {
+            continue;
+        };
+        let mut response = json!({"rule":rule,"ref":candidate["ref"]});
+        let pool = pool.clone();
+        batch.spawn(async move {
+            let Ok(permit) = SLOTS.acquire().await else {
+                return;
+            };
+            if let Ok(Some(fields)) =
+                timeout(Duration::from_secs(90), metadata::prepare(&pool, &w, false)).await
+            {
+                let details = view(&fields);
+                response["date"] = details["date"].clone();
+                response["solo"] = details["solo"].clone();
+            }
+            drop(permit);
+            exchange("credit", response).await;
         });
     }
     while batch.join_next().await.is_some() {}

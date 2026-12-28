@@ -132,7 +132,14 @@ struct PersonWorks: View {
   let manage: (String) -> Void
   @State private var lookup = PersonLookup()
   @State private var requested = false
-  private var works: [SubscriptionCandidate] { lookup.works }
+  @State private var includeAll = false
+  @State private var includeFC2 = false
+  @State private var loadedFC2 = false
+  private var prepare: Bool { scope.kind == .avCode && library.data.canPrepare == true }
+  private var works: [SubscriptionCandidate] {
+    scope.kind == .avCode
+      ? lookup.visibleWorks(includeAll: includeAll, includeFC2: includeFC2) : lookup.works
+  }
   @State private var message = ""
   @State private var following = false
   @State private var saving: SubscriptionID?
@@ -165,7 +172,9 @@ struct PersonWorks: View {
           let key = library.key(for: result.show, kind: scope.kind)
           MediaSubscriptionResult(
             kind: scope.kind, show: result.show, existing: key.flatMap { library.data.shows[$0] },
-            working: saving == result.id
+            working: saving == result.id, service: service,
+            canPrepare: library.data.canPrepare == true,
+            credit: lookup.credits[result.id]
           ) {
             if let key { manage(key) } else { save(result) }
           }.disabled(busy)
@@ -177,7 +186,8 @@ struct PersonWorks: View {
 
   private func load() {
     requested = true
-    lookup.select(person, scope: scope, service: service)
+    loadedFC2 = includeFC2
+    lookup.select(person, scope: scope, service: service, prepare: prepare, includeFC2: includeFC2)
   }
 
   private var worksTitle: String {
@@ -191,17 +201,55 @@ struct PersonWorks: View {
   @ViewBuilder private var details: some View {
     let rule = scope.rule(for: person, in: library.data)
     PersonCover(
-      person: person, scope: scope, rule: rule, canFollow: !works.isEmpty,
+      person: person, scope: scope, rule: rule,
+      canFollow: lookup.works.contains { includeFC2 || !$0.show.isFC2Credit }
+        && (scope.kind != .avCode || prepare || includeAll),
       following: following
     ) {
       guard !busy else { return }
       following = true
-      submit("people", scope.follow(person))
+      var request = scope.follow(person, includeFC2: includeFC2)
+      if prepare { request.creditFilter = includeAll ? "all" : "solo" }
+      submit("people", request)
     }
     if let rule {
       PersonRuleControls(rule: rule, service: service, refresh: refresh).subscriptionRow()
     }
-    if works.isEmpty {
+    if scope.kind == .avCode {
+      MediaChoiceGroup(
+        "作品范围", selection: $includeAll,
+        options: [(false, "单体"), (true, "全部（含多人和合集）")]
+      ).subscriptionRow()
+      Toggle("包含 FC2", isOn: $includeFC2)
+        .disabled(busy)
+        .onChange(of: includeFC2) {
+          if includeFC2 && !loadedFC2 {
+            lookup.cancel()
+            load()
+          }
+        }
+        .subscriptionRow()
+      if includeFC2 {
+        MediaNotice("FC2 条目来自资料站，无法确认是否为本人出演。人数不明的条目仅在“全部”中显示。").subscriptionRow()
+      }
+      if let rule {
+        Text(
+          (rule.creditFilter == "solo" ? "仅订阅单体新作" : "含多人和合集")
+            + (rule.includeFC2 == true ? " · 包含 FC2" : " · 排除 FC2")
+        )
+        .font(.footnote).subscriptionRow()
+      } else if !prepare {
+        MediaNotice("未启用资料预取，无法确认出演人数。选择“全部”可按番号查看。").subscriptionRow()
+      } else {
+        MediaNotice(includeAll ? "订阅新作将包含多人和合集。" : "订阅新作仅自动添加已确认的单体作品。").subscriptionRow()
+      }
+      if lookup.pending != nil {
+        MediaLoading("正在核对资料 \(lookup.credits.count) / \(lookup.works.count)").subscriptionRow()
+      } else if works.isEmpty {
+        MediaInlineState(includeAll ? "暂无作品" : "暂无已确认的单体作品，可切换到全部查看。", icon: "film")
+          .subscriptionRow()
+      }
+    } else if works.isEmpty {
       MediaInlineState("暂无可确认的相关作品", icon: "film").subscriptionRow()
     } else if rule == nil {
       MediaNotice(
@@ -215,7 +263,11 @@ struct PersonWorks: View {
   private func save(_ result: SubscriptionCandidate) {
     guard !busy else { return }
     saving = result.id
-    submit("save", .init(show: result.show))
+    var show = result.show
+    if let credit = lookup.credits[result.id], credit.upcoming != nil {
+      show.releaseDate = credit.date
+    }
+    submit("save", .init(show: show))
   }
 
   private func submit(_ action: String, _ request: SubscriptionRequest) {

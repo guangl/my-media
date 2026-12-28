@@ -59,6 +59,9 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
   }
   let search = try #require(scope.search("  星岛 "))
   #expect(try payload(search) == ["op": "search", "q": "星岛", "kind": "av", "role": "actress"])
+  #expect(scope.works(person).includeFC2 == nil)
+  #expect(scope.works(person, includeFC2: true).includeFC2 == true)
+  #expect(scope.follow(person, includeFC2: true).includeFC2 == true)
   let works = try payload(scope.works(person))
   #expect(works == ["op": "works", "ref": "javdb:star", "kind": "av", "role": "actress"])
   let follow = try payload(scope.follow(person))
@@ -240,3 +243,45 @@ private func personSnapshot(privateEnabled: Bool = false) throws -> Subscription
     #expect(fixture.operations == ["search", "search", "search"])
   }
 #endif
+
+@Test @MainActor func subscriptionPerformerCreditsRequireVerifiedSolo() async throws {
+  let scope = try #require(PersonScope(kind: .avCode, role: .actress))
+  let person = SubscriptionPerson(ref: "javdb:demo", name: "星岛", hint: "")
+  let service = SubscriptionService(
+    address: "https://subscriptions.invalid",
+    transport: SubscriptionTransport { request in
+      let url = try #require(request.url)
+      let response = try #require(
+        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+      let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+      let result: String
+      if url.lastPathComponent == "people" {
+        result = """
+          [{"title":"ABC-123","kind":"av","ref":"av:ABC-123","bgm":0,"day":0,"total":1},
+           {"title":"ABC-124","kind":"av","ref":"av:ABC-124","bgm":0,"day":0,"total":1},
+           {"title":"ABC-125","kind":"av","ref":"av:ABC-125","bgm":0,"day":0,"total":1},
+           {"title":"FC2-PPV-1234567","kind":"av","ref":"av:FC2-PPV-1234567","bgm":0,"day":0,"total":1}]
+          """
+      } else if body.contains("ABC-123") {
+        result = #"{"title":"测试片名","performerCount":1,"solo":true,"date":"2099-01-01","upcoming":true}"#
+      } else if body.contains("ABC-124") {
+        result = #"{"performerCount":14,"solo":false,"poster":"https://invalid.test/unsafe.jpg"}"#
+      } else {
+        result = "null"
+      }
+      return (Data(result.utf8), response)
+    })
+  let lookup = PersonLookup()
+  lookup.select(person, scope: scope, service: service, prepare: true)
+  await lookup.pending?.value
+  #expect(lookup.visibleWorks(includeAll: false).map(\.show.title) == ["ABC-123"])
+  #expect(lookup.visibleWorks(includeAll: true).count == 3)
+  #expect(lookup.credits[lookup.works[0].id]?.label == "待发行 · 2099-01-01 · 1 人出演")
+  #expect(lookup.credits[lookup.works[1].id]?.cover(at: service.address) == nil)
+  #expect(lookup.works.count == 3)
+  lookup.select(person, scope: scope, service: service, prepare: true, includeFC2: true)
+  await lookup.pending?.value
+  #expect(lookup.visibleWorks(includeAll: true, includeFC2: true).count == 4)
+  #expect(lookup.visibleWorks(includeAll: true).count == 3)
+  #expect(lookup.visibleWorks(includeAll: false, includeFC2: true).count == 1)
+}

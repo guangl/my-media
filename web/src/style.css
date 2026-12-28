@@ -1429,11 +1429,12 @@ body .mantine-Modal-header {
 }
 .mediaGrid .jacket .thumb {
   aspect-ratio: 2/3;
-  object-position: right center;
   border-radius: 14px;
 }
-.mediaGrid .jacket img.thumb {
+.mediaGrid .jacket img.thumb,
+.subCover img[data-jacket] {
   object-fit: cover;
+  object-position: right center;
 }
 .mediaGrid .jacket .itemName {
   display: block;

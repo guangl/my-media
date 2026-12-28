@@ -45,3 +45,19 @@
     padding-inline: 10px;
   }
 }
+
+.subVideoRow[data-credit] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.subVideoRow[data-credit] .subWork {
+  flex: 1 1 195px;
+  overflow-wrap: anywhere;
+}
+.subVideoRow[data-credit] .subCover {
+  width: 64px;
+  height: 90px;
+}
+.subVideoRow[data-credit] img {
+  object-position: right center;
+}

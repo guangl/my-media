@@ -178,6 +178,28 @@ pub(in crate::metadata) async fn private_movie(
         .map_err(|_| invalid("番号资料解析失败"))?;
     let mut data = apply::patch(&result.record, "", "");
     let fields = &result.record["fields"];
+    // Compare counts per source. Joining names across languages would double-count
+    // aliases, and taking the first source can turn a partial cast into a solo.
+    if let Some(n) = result.record["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|source| {
+            source["fields"]["actresses"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<HashSet<_>>()
+                .len()
+        })
+        .max()
+        .filter(|n| *n > 0)
+    {
+        data["performerCount"] = json!(n);
+    }
     if let Some(original) = [
         &fields["title_original"],
         &fields["title_ja"],

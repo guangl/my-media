@@ -45,7 +45,8 @@ struct MediaSubscriptionSearch: View {
         let key = library.key(for: result.show, kind: kind)
         let existing = key.flatMap { library.data.shows[$0] }
         MediaSubscriptionResult(
-          kind: kind, show: result.show, existing: existing, working: saving == result.id
+          kind: kind, show: result.show, existing: existing, working: saving == result.id,
+          service: service, canPrepare: library.data.canPrepare == true
         ) {
           if let key { manage(key) } else { save(result) }
         }.disabled(saving != nil)
@@ -120,32 +121,57 @@ struct MediaSubscriptionResult: View {
   let show: SubscriptionShow
   let existing: SubscriptionShow?
   let working: Bool
+  let service: SubscriptionService
+  let canPrepare: Bool
+  var credit: PerformerCredit?
+  @State private var presenting = false
   let action: () -> Void
 
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    HStack(spacing: 14) {
-      SubscriptionThumbnail(
-        url: SubscriptionThumbnail.trustedURL(show.image, kind: kind.rawValue), symbol: kind.symbol,
-        show: show)
-      let layout =
-        typeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-        : AnyLayout(HStackLayout(spacing: 8))
-      layout {
-        VStack(alignment: .leading, spacing: 6) {
-          Text(show.displayTitle).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-          let detail = show.detail(includingSource: kind != .series)
-          if !detail.isEmpty {
-            Text(detail).font(.footnote).foregroundStyle(Color.subscriptionDetail)
-          }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        if working {
-          MediaLoading().controlSize(.small).accessibilityLabel("保存中")
-        } else {
-          control
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+      : AnyLayout(HStackLayout(spacing: 14))
+    layout {
+      Button {
+        presenting = true
+      } label: {
+        HStack(spacing: 12) {
+          SubscriptionThumbnail(
+            url: credit?.cover(at: service.address)
+              ?? SubscriptionThumbnail.trustedURL(show.image, kind: kind.rawValue),
+            symbol: kind.symbol, show: show)
+          VStack(alignment: .leading, spacing: 6) {
+            Text(credit?.title ?? show.displayTitle).font(.headline).lineLimit(
+              typeSize.isAccessibilitySize ? nil : 2)
+            if credit?.title != nil {
+              Text(show.displayTitle).font(.subheadline).foregroundStyle(Color.subscriptionDetail)
+            }
+            if credit != nil && show.isFC2Credit {
+              Text("出演关联待核实").font(.footnote).foregroundStyle(Color.subscriptionDetail)
+            }
+            let detail = credit?.label ?? show.detail(includingSource: kind != .series)
+            if !detail.isEmpty {
+              Text(detail).font(.footnote).foregroundStyle(Color.subscriptionDetail)
+            }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            .padding(.trailing, 8)
+        }.contentShape(Rectangle())
+      }.buttonStyle(MediaCardButtonStyle())
+        .accessibilityHint("查看作品资料")
+        .help("查看作品资料")
+        .sheet(isPresented: $presenting) {
+          SubscriptionDetailsSheet(
+            show: show, service: service, canPrepare: canPrepare,
+            subscribe: existing == nil ? action : nil)
         }
+      if working {
+        MediaLoading().controlSize(.small).accessibilityLabel("保存中")
+      } else {
+        control
       }
     }
     .privacySensitive(kind == .avCode)

@@ -205,7 +205,8 @@ struct SubscriptionContent: View {
       Button {
         open(item.id, in: library)
       } label: {
-        SubscriptionWorkCard(item: item, show: library.data.shows[item.id]).mediaCard()
+        SubscriptionWorkCard(item: item, address: service.address, show: library.data.shows[item.id])
+          .mediaCard()
       }.buttonStyle(MediaCardButtonStyle()).subscriptionRow()
     }
   }
@@ -319,7 +320,7 @@ struct SubscriptionEditor: View {
     VStack(alignment: .leading, spacing: 16) {
       SubscriptionEditorHeader(removing: removing)
       if let work {
-        SubscriptionWorkCard(item: work, show: show, expanded: true)
+        SubscriptionWorkCard(item: work, address: service.address, show: show, expanded: true)
       } else {
         Text(show.displayTitle).font(.title2.bold())
           .privacySensitive(show.kind == SubscriptionKind.avCode.rawValue)

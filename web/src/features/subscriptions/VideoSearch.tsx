@@ -34,11 +34,12 @@ export function VideoSearch(props: Props) {
             kind={kind}
             role={role}
             people={data.people}
+            canPrepare={data.canPrepare}
             source={data.sources?.[kind]?.split(" · ")[0]}
             busy={busy}
             send={send}
           >
-            {(results) => <VideoResults {...props} results={results} />}
+            {(results) => <VideoResults {...props} results={results} credits />}
           </PersonSearch>
         ) : (
           <TitleSearch {...props} />
@@ -151,15 +152,21 @@ function VideoResults({
   busy,
   send,
   results,
-}: Props & { results: ReturnType<typeof videoMatches> }) {
+  credits = false,
+}: Props & { credits?: boolean; results: ReturnType<typeof videoMatches> }) {
   const [saving, setSaving] = useState<string | number>();
   const [checking, setChecking] = useState<Show | undefined>(() =>
-    data.canPrepare && kind === "av" && results.length === 1 ? results[0].show : undefined,
+    !credits && data.canPrepare && kind === "av" && results.length === 1
+      ? results[0].show
+      : undefined,
   );
   const subscriptions = useMemo(() => indexSubscriptions(data.shows, kind), [data.shows, kind]);
   function save(show: Show, key: string | number) {
     setSaving(key);
-    void send("save", { show }).finally(() => setSaving(undefined));
+    const item = show.credit
+      ? { kind: show.kind, ref: show.ref, title: show.title, releaseDate: show.releaseDate }
+      : show;
+    void send("save", { show: item }).finally(() => setSaving(undefined));
   }
   const checked = results.find((row) => row.show === checking);
   return (
@@ -180,11 +187,16 @@ function VideoResults({
         const action = saved ? "取消订阅" : "订阅";
         const details = videoDetails(show, saved?.show.enabled === false);
         return (
-          <div className="subVideoRow" key={key}>
+          <div className="subVideoRow" data-credit={!!show.credit || undefined} key={key}>
             <div className="subWork">
               <Cover kind={kind} image={show.image} />
               <span>
-                <strong title={show.title}>{show.title}</strong>
+                <strong title={show.credit?.title || show.title}>
+                  {show.credit?.title || show.title}
+                </strong>
+                {show.credit?.title && show.credit.title !== show.title && (
+                  <small>{show.title}</small>
+                )}
                 {details && <small>{details}</small>}
               </span>
             </div>

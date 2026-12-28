@@ -1,3 +1,4 @@
+import { isFC2 } from "./people/model";
 import { subscriptionKey } from "./model";
 import type { Show, VideoKind } from "./model";
 
@@ -29,6 +30,18 @@ export function videoMatches(query: Query | { kind: VideoKind }, shows: Show[]) 
 }
 
 export function videoDetails(show: Show, paused: boolean) {
+  if (show.credit) {
+    const { date, performerCount, upcoming } = show.credit;
+    return [
+      isFC2(show) && "出演关联待核实",
+      upcoming && "待发行",
+      date || "发行日期待确认",
+      performerCount ? performerCount + " 人出演" : "人数待确认",
+      paused && "已暂停",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   return [
     show.year || "",
     show.kind === "series" && "第 " + (show.season ?? 1) + " 季",

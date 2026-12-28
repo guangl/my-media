@@ -12,6 +12,7 @@ export function Cover({ image, kind }: { image?: string; kind: Kind }) {
       {image !== failed && isCoverSource(image, kind) ? (
         <img
           alt=""
+          data-jacket={kind === "av" || undefined}
           referrerPolicy="no-referrer"
           loading="lazy"
           src={image}

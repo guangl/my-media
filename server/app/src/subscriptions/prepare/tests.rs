@@ -64,3 +64,18 @@ fn search_retains_identity_and_only_adds_compatible_public_details() {
     assert!(row["details"].get("_credits").is_none());
     assert!(row["details"].get("_movieLinks").is_none());
 }
+
+#[test]
+fn private_credit_classification_keeps_unverified_cast_unknown() {
+    let solo = view(&json!({"performerCount":1, "date":"2099/01/26"}));
+    assert_eq!(solo["solo"], true);
+    assert_eq!(solo["date"], "2099-01-26");
+    assert_eq!(solo["upcoming"], true);
+    assert_eq!(view(&json!({"performerCount":14}))["solo"], false);
+    assert_eq!(
+        view(&json!({"performerCount":1,"tags":"総集編"}))["solo"],
+        false
+    );
+    let partial = view(&json!({"actors":"甲","date":"2026-02-30"}));
+    assert!(partial.get("solo").is_none() && partial.get("upcoming").is_none());
+}

@@ -522,7 +522,9 @@ pub async fn worker(database: Arc<Database>, shutdown: watch::Receiver<()>) {
 mod tests;
 
 fn preparation_key(lib: &str, lang: &str, provider: &str, id: &str) -> String {
+    // Earlier private candidates had only a merged, localized cast string.
     let namespace = match provider {
+        "av" => "work-av3",
         "wikidata" | "tmdb" => "work-linked-v1",
         _ => "work",
     };

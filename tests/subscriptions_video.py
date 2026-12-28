@@ -1,6 +1,8 @@
 """Check explicit discovery, season identity and private artwork with an in-memory service."""
 
+import os
 import re
+from pathlib import Path
 
 from harness import choose
 from playwright.sync_api import expect
@@ -20,6 +22,7 @@ def check_video_subscriptions(page, address):
     searches, writes, images = [], [], []
     state = dict(shows=shows, jobs={}, events=[], preview=False, live=False, interval=60,
                  kinds=["anime", *labels], sources={"av": "仅检查指定的测试源"})
+    poster = "/images/posters/" + "a" * 64 + "-480-q82-v1.webp"
     person = dict(name="星岛", ref="javdb:star2", hint="ABC-123")
 
     def item(key, show):
@@ -40,8 +43,15 @@ def check_video_subscriptions(page, address):
             assert payload == {"compact": True}
             return route.fulfill(json=dict(state, items=[item(k, v) for k, v in shows.items()]))
         if action == "details":
-            assert payload["kind"] == "av" and payload["ref"] == private["ref"]
-            return route.fulfill(json={"title": "测试作品", "actors": "星岛"})
+            assert payload["kind"] == "av"
+            if payload["ref"] == "av:FC2-PPV-1234567":
+                return route.fulfill(body="null", content_type="application/json")
+            if payload["ref"] == "av:ABC-124":
+                return route.fulfill(json=dict(title="测试合集", solo=False, performerCount=14,
+                                               upcoming=True, date="2099-01-26"))
+            assert payload["ref"] == private["ref"]
+            return route.fulfill(json=dict(title="测试作品", actors="星岛", solo=True,
+                                           performerCount=1, date="2025-12-24", upcoming=False, poster=poster))
         if action == "discover":
             searches.append(payload)
             if payload["q"] == "错误":
@@ -58,7 +68,12 @@ def check_video_subscriptions(page, address):
             if op == "search":
                 return route.fulfill(json=[person] if payload["q"] == person["name"] else [])
             if op == "works":
-                return route.fulfill(json=[movie, private])
+                works = [movie, private]
+                if state.get("canPrepare"):
+                    works.append(dict(private, title="ABC-124", ref="av:ABC-124"))
+                if payload.get("includeFC2"):
+                    works.append(dict(private, title="FC2-PPV-1234567", ref="av:FC2-PPV-1234567"))
+                return route.fulfill(json=works)
             if op == "follow":
                 state["people"] = [dict(payload, key="rule", enabled=True, added=0, at=1, error="")]
             elif op == "toggle":
@@ -82,6 +97,12 @@ def check_video_subscriptions(page, address):
 
     def artwork(route):
         images.append((route.request.url, route.request.headers.get("referer")))
+        if route.request.url.endswith(poster):
+            return route.fulfill(content_type="image/svg+xml", body=(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="180">'
+                '<rect width="128" height="180" fill="#183557"/><circle cx="77" cy="61" r="31" fill="#ffdd97"/>'
+                '<path fill="#4686a6" d="M0 121L77 76L128 114V180H0Z"/>'
+                '<path fill="#265477" d="M0 104L98 144L128 117V180H0Z"/></svg>'))
         route.fulfill(content_type="image/svg+xml",
                       body='<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
 
@@ -206,6 +227,8 @@ def check_video_subscriptions(page, address):
     field.fill(person["name"])
     button("搜索").click()
     button("查看作品").click()
+    expect(button("订阅 ABC-123")).to_have_count(0)
+    button("全部（含多人和合集）").click()
     expect(button("订阅 ABC-123")).to_be_visible()
     context = dict(kind="av", role="actress")
     assert writes[-2] == ("people", dict(context, op="search", q=person["name"]))
@@ -214,6 +237,7 @@ def check_video_subscriptions(page, address):
     expect(page.locator(".subVideoRow img")).to_have_count(0)
     button("返回人物列表").click()
     button("查看作品").click()
+    button("全部（含多人和合集）").click()
     button("订阅新作").click()
     expect(button("已订阅新作")).to_be_disabled()
     assert writes[-1] == ("people", dict(context, op="follow", ref=person["ref"], name=person["name"]))
@@ -234,6 +258,41 @@ def check_video_subscriptions(page, address):
     assert set(shows) == {"movie0", "series2"}
     assert set(images) == {(tmdb, None), (tvmaze, None)}, images
     state["canPrepare"] = True
+    page.route("**" + poster, artwork)
+    page.reload()
+    button("添加订阅").click()
+    button("AV 番号").click()
+    button("按女优").click()
+    field.fill(person["name"])
+    button("搜索").click()
+    button("查看作品").click()
+    rows = page.locator(".subVideoRow")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("测试作品")
+    expect(rows).to_contain_text("2025-12-24 · 1 人出演")
+    expect(rows.locator("img")).to_have_attribute("src", poster)
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    button("全部（含多人和合集）").click()
+    expect(rows).to_have_count(2)
+    expect(rows.last).to_contain_text("待发行 · 2099-01-26 · 14 人出演")
+    fc2 = page.get_by_role("checkbox", name="包含 FC2")
+    expect(fc2).not_to_be_checked()
+    fc2.check()
+    expect(rows).to_have_count(3)
+    expect(rows.last).to_contain_text("出演关联待核实")
+    fc2.uncheck()
+    expect(rows).to_have_count(2)
+    fc2.check()
+    expect(rows).to_have_count(3)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if dest := os.getenv("MYMEDIA_SCREENSHOT_DIR"):
+        page.screenshot(path=Path(dest) / "credit-filter.png", animations="disabled")
+    button("单体").click()
+    expect(rows).to_have_count(1)
+    button("订阅新作").click()
+    expect(button("已订阅新作")).to_be_disabled()
+    assert writes[-1][1]["creditFilter"] == "solo" and writes[-1][1]["includeFC2"] is True
+    state["people"] = []
     before = len(writes)
     page.reload()
     button("添加订阅").click()
@@ -251,5 +310,6 @@ def check_video_subscriptions(page, address):
     button("确认订阅").click()
     expect(button("取消订阅 ABC-123")).to_be_visible()
     assert len(writes) == before + 1 and writes[-1][0] == "save"
+    page.unroute("**" + poster, artwork)
     page.unroute(https, artwork)
     page.unroute(pattern, fixture)

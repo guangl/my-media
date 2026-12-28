@@ -120,6 +120,7 @@ struct SubscriptionMonogram: View {
 
 struct SubscriptionWorkCard: View {
   let item: SubscriptionSnapshot.Item
+  let address: String
   let show: SubscriptionShow?
   var expanded = false
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -141,7 +142,8 @@ struct SubscriptionWorkCard: View {
     layout {
       let symbol = item.kind.flatMap(SubscriptionKind.init)?.symbol ?? "photo"
       SubscriptionThumbnail(
-        url: item.thumbnail, symbol: item.privateItem ? "lock.fill" : symbol, show: show)
+        url: item.localPoster(at: address) ?? item.thumbnail, symbol: symbol, show: show,
+        jacket: item.privateItem)
       VStack(alignment: .leading, spacing: 6) {
         HStack {
           Text(item.typeName).foregroundStyle(Color.subscriptionDetail)
@@ -176,12 +178,13 @@ struct SubscriptionWorkCard: View {
 
 struct SubscriptionEditorHeader: View {
   let removing: Bool
+  var title = "管理订阅"
   @Environment(\.dismiss) private var dismiss
   @State private var hovered = false
 
   var body: some View {
     HStack {
-      Text(removing ? "确认取消订阅？" : "管理订阅")
+      Text(removing ? "确认取消订阅？" : title)
         .font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
       Spacer()
       Button {
