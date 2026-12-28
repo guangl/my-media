@@ -81,4 +81,48 @@ func subscriptionGatewayRoundTripOnEmptyLocalPreview() async throws {
   for key in keys { _ = try await service.send("delete", .init(key: key)) }
   let final = try await service.state()
   #expect(final.items.isEmpty && final.shows.isEmpty && final.jobs.isEmpty)
+  try await gatewayPeople(service)
+}
+
+/// The fixture introduces one new credit only after each follow. Existing
+/// credits should never become subscriptions without an explicit save.
+private func gatewayPeople(_ service: SubscriptionService) async throws {
+  let state = try await service.state()
+  try #require(state.people?.isEmpty == true && state.shows.isEmpty)
+  let choices: [(SubscriptionKind, PersonRole)] = [
+    (.movie, .director), (.movie, .actor), (.series, .actor), (.avCode, .actress),
+  ]
+  for (kind, role) in choices {
+    let reference =
+      kind == .avCode ? "javdb:star2" : kind == .series ? "tvmaze:701" : "wikidata:Q701"
+    let newWork = kind == .avCode ? "av:DEMO-102" : kind == .series ? "tvmaze:801" : "wikidata:Q802"
+    let scope = try #require(PersonScope(kind: kind, role: role))
+    let request = try #require(scope.search("同名测试"))
+    let people = try JSONDecoder().decode(
+      [SubscriptionPerson].self, from: await service.send("people", request))
+    let person = try #require(people.first { $0.ref == reference })
+    let shows = try JSONDecoder().decode(
+      [SubscriptionShow].self, from: await service.send("people", scope.works(person)))
+    try #require(scope.candidates(shows).count == 1)
+    _ = try await service.send("people", scope.follow(person))
+    let saved = try await service.state()
+    try #require(saved.shows.isEmpty)
+    let rule = try #require(scope.rule(for: person, in: saved))
+    for enabled in [false, true] {
+      _ = try await service.send(
+        "people", .init(key: rule.key, enabled: enabled, operation: "toggle"))
+      let updated = try await service.state()
+      #expect(updated.people?.first?.enabled == enabled)
+    }
+    _ = try await service.send("people", .init(key: rule.key, operation: "refresh"))
+    let checked = try await service.state()
+    #expect(checked.people?.first?.added == 1)
+    _ = try await service.send("people", .init(key: rule.key, operation: "unfollow"))
+    let final = try await service.state()
+    try #require(final.people?.isEmpty == true && final.shows.count == 1)
+    let (key, show) = try #require(final.shows.first)
+    try #require(show.ref == newWork && show.kind == kind.rawValue)
+    #expect(show.season == (kind == .series ? 2 : 1))
+    _ = try await service.send("delete", .init(key: key))
+  }
 }

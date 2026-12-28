@@ -10,9 +10,23 @@ const hints: Partial<Record<Kind, string>> = {
   av: "精确匹配",
 };
 
+const personHints: Partial<Record<Kind, string>> = {
+  movie: "片名、导演或演员",
+  series: "剧名或演员",
+  av: "番号或女优",
+};
+
 const types = Object.keys(labels) as Kind[];
 
-export function MediaTypes({ kinds, choose }: { kinds: Kind[]; choose: (k: Kind) => void }) {
+export function MediaTypes({
+  kinds,
+  people,
+  choose,
+}: {
+  kinds: Kind[];
+  people: boolean;
+  choose: (k: Kind) => void;
+}) {
   const available = types.filter((kind) => kinds.includes(kind));
   const unavailable = types.filter((kind) => kind !== "av" && !kinds.includes(kind));
   return (
@@ -32,7 +46,7 @@ export function MediaTypes({ kinds, choose }: { kinds: Kind[]; choose: (k: Kind)
               {kind !== "av" && <img src={"/art/" + kind + ".svg"} alt="" />}
               <Icon size={28} strokeWidth={1.85} aria-hidden />
               <strong>{labels[kind]}</strong>
-              <small>{hints[kind] || "搜索作品"}</small>
+              <small>{(people && personHints[kind]) || hints[kind] || "搜索作品"}</small>
             </UnstyledButton>
           );
         })}

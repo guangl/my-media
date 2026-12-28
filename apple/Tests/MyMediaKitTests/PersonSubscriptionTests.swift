@@ -1,0 +1,214 @@
+import Foundation
+import Testing
+
+@testable import MyMediaKit
+
+#if os(macOS)
+  import AppKit
+  import SwiftUI
+#endif
+
+private func personSnapshot(privateEnabled: Bool = false) throws -> SubscriptionSnapshot {
+  let kinds = privateEnabled ? #"["movie","series","av"]"# : #"["movie","series"]"#
+  let state = """
+    {"items":[],"shows":{},"jobs":{},"kinds":\(kinds),"preview":true,"live":false,"people":[
+    {"key":"d","kind":"movie","role":"director","ref":"tmdb:7","name":"林泽",
+     "enabled":true,"at":1700000000,"added":2,"error":""},
+    {"key":"a","kind":"series","role":"actor","ref":"tmdb:7","name":"林泽",
+     "enabled":false,"at":0,"added":0,"error":"暂时无法访问来源"},
+    {"key":"p","kind":"av","role":"actress","ref":"javdb:star","name":"星岛",
+     "enabled":true,"at":0,"added":1,"error":""},
+    {"key":"x","kind":"series","role":"unknown","ref":"tmdb:7","name":"林泽",
+     "enabled":true,"at":0,"added":0,"error":""}]}
+    """
+  return try JSONDecoder().decode(SubscriptionSnapshot.self, from: Data(state.utf8))
+}
+
+@Test func subscriptionPersonCreditsSeparateRolesAndHideUnsupportedKinds() throws {
+  #expect(PersonRole.choices(for: .movie).map(\.label) == ["导演", "演员"])
+  #expect(PersonRole.choices(for: .series) == [.actor])
+  #expect(PersonRole.choices(for: .avCode).map(\.label) == ["女优"])
+  #expect(PersonRole.choices(for: .anime).isEmpty)
+  #expect(PersonScope(kind: .series, role: .director) == nil)
+  #expect(PersonScope(kind: .avCode, role: .actor) == nil)
+  let snapshot = try personSnapshot()
+  #expect(snapshot.visiblePeople.map(\.id) == ["d", "a"])
+  #expect(try personSnapshot(privateEnabled: true).visiblePeople.map(\.id) == ["d", "a", "p"])
+  let person = SubscriptionPerson(ref: "tmdb:7", name: "林泽", hint: "")
+  #expect(PersonScope(kind: .movie, role: .director)?.rule(for: person, in: snapshot)?.key == "d")
+  #expect(PersonScope(kind: .movie, role: .actor)?.rule(for: person, in: snapshot) == nil)
+  #expect(PersonScope(kind: .series, role: .actor)?.rule(for: person, in: snapshot)?.key == "a")
+}
+
+@Test func subscriptionPersonRequestsKeepPrivateQueriesOutOfURLs() throws {
+  let scope = try #require(PersonScope(kind: .avCode, role: .actress))
+  let service = SubscriptionService(address: "https://subscriptions.invalid/local")
+  let person = SubscriptionPerson(ref: "javdb:star", name: "星岛", hint: "")
+  #expect(scope.search("  \n") == nil)
+  func payload(_ body: SubscriptionRequest) throws -> [String: String] {
+    let request = try service.makeRequest("people", body)
+    #expect(
+      request.url?.absoluteString == "https://subscriptions.invalid/local/api/subscriptions/people")
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "Cache-Control") == "no-store")
+    let data = try #require(request.httpBody)
+    return try JSONDecoder().decode([String: String].self, from: data)
+  }
+  let search = try #require(scope.search("  星岛 "))
+  #expect(try payload(search) == ["op": "search", "q": "星岛", "kind": "av", "role": "actress"])
+  let works = try payload(scope.works(person))
+  #expect(works == ["op": "works", "ref": "javdb:star", "kind": "av", "role": "actress"])
+  let follow = try payload(scope.follow(person))
+  #expect(follow == works.merging(["op": "follow", "name": "星岛"]) { _, new in new })
+}
+
+#if os(macOS)
+  @MainActor private final class PeopleFixture {
+    var calls = [[String: Any]]()
+    var operations: [String] { calls.compactMap { $0["op"] as? String } }
+    lazy var service = SubscriptionService(
+      address: "https://subscriptions.invalid",
+      transport: SubscriptionTransport { [weak self] request in
+        guard let self else { throw CancellationError() }
+        return try await self.reply(request)
+      })
+
+    func reply(_ request: URLRequest) throws -> (Data, URLResponse) {
+      let body = try #require(request.httpBody)
+      let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+      calls.append(object)
+      let result: String
+      switch object["op"] as? String {
+      case "search":
+        result = """
+          [{"name":"陈川","hint":"《群岛》","ref":"tmdb:8"},
+           {"name":"陈川","hint":"《北岸》","ref":"tmdb:9"},
+           {"name":"重复","hint":"","ref":"tmdb:9"}]
+          """
+      case "works":
+        result = """
+          [{"title":"北岸","kind":"series","ref":"tmdb:8","season":1,"bgm":0,"day":0,"total":6},
+           {"title":"北岸","kind":"series","ref":"tmdb:8","season":2,"bgm":0,"day":0,"total":8},
+           {"title":"重复","kind":"series","ref":"tmdb:8","season":2,"bgm":0,"day":0,"total":8},
+           {"title":"电影","kind":"movie","ref":"tmdb:8","bgm":0,"day":0,"total":1},
+           {"title":"缺季号","kind":"series","ref":"tmdb:8","bgm":0,"day":0,"total":1}]
+          """
+      default: result = #"{"ok":true}"#
+      }
+      let url = try #require(request.url)
+      let response = try #require(
+        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+      return (Data(result.utf8), response)
+    }
+  }
+
+  @Test @MainActor func subscriptionPersonLookupKeepsSeasonsAndRejectsLateResponses() async throws {
+    let scope = try #require(PersonScope(kind: .series, role: .actor))
+    let fixture = PeopleFixture()
+    let lookup = PersonLookup()
+    lookup.search("旧姓名", scope: scope, service: fixture.service)
+    let pending = try #require(lookup.pending)
+    lookup.reset()
+    lookup.search("陈川", scope: scope, service: fixture.service)
+    lookup.search("重复", scope: scope, service: fixture.service)
+    await pending.value
+    await lookup.pending?.value
+    #expect(fixture.operations == ["search"])
+    #expect(lookup.matches.map(\.id) == ["tmdb:8", "tmdb:9"])
+    let person = try #require(lookup.matches.last)
+    lookup.select(person, scope: scope, service: fixture.service)
+    await lookup.pending?.value
+    #expect(lookup.selected?.id == "tmdb:9")
+    #expect(lookup.works.map(\.show.season) == [1, 2])
+    #expect(fixture.operations == ["search", "works"])
+    lookup.back()
+    #expect(lookup.works.isEmpty && lookup.selected == nil && lookup.matches.count == 2)
+  }
+
+  @Test @MainActor func subscriptionPersonSearchFollowsSelectedCreditsAndSavesAnExistingSeason()
+    async throws
+  {
+    let scope = try #require(PersonScope(kind: .series, role: .actor))
+    let fixture = PeopleFixture()
+    let library = try SubscriptionLibrary(personSnapshot())
+    var refreshed = 0
+    let screen = SubscriptionWindow(
+      List {
+        PersonSubscriptionSearch(
+          scope: scope, library: library, service: fixture.service, refresh: { refreshed += 1 },
+          manage: { _ in Issue.record("Expected a new work") })
+      }, width: 360)
+    defer { screen.close() }
+    try await screen.wait("open name input") { screen.fields.count == 1 }
+    let count = screen.rows
+    try screen.fill(" 陈川 ")
+    #expect(fixture.calls.isEmpty)
+    try await screen.search()
+    try await screen.wait("namesakes") { screen.rows >= count + 2 }
+    try screen.press(row: screen.rows - 1, fromStart: 60)
+    try await screen.wait("seasons") { screen.fields.isEmpty && screen.rows >= 6 }
+    #expect(fixture.operations == ["search", "works"])
+    try screen.press(row: screen.rows - 1)
+    try await screen.wait("save second season") { refreshed == 1 }
+    let show = try #require(fixture.calls.last?["show"] as? [String: Any])
+    #expect(show["season"] as? Int == 2)
+    if let dest = ProcessInfo.processInfo.environment["MYMEDIA_PEOPLE_SUBSCRIPTION_PROOF"] {
+      let view = try #require(screen.window.contentView)
+      let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      let data = try #require(bitmap.representation(using: .png, properties: [:]))
+      try data.write(to: URL(fileURLWithPath: dest))
+    }
+    try screen.press(row: 2)
+    try await screen.wait("subscribe to new works") { refreshed == 2 }
+    #expect(fixture.operations == ["search", "works", "follow"])
+    #expect(fixture.calls.last?["ref"] as? String == "tmdb:9")
+    #expect(fixture.calls.last?["role"] as? String == "actor")
+    try screen.press(row: 0, fromStart: 50)
+    try await screen.wait("return without repeating a search") { screen.fields.count == 1 }
+    #expect(fixture.calls.count == 4)
+  }
+
+  @Test @MainActor func subscriptionPersonModesRequireExplicitSubmission() async throws {
+    let snapshot = try personSnapshot(privateEnabled: true)
+    let library = SubscriptionLibrary(snapshot)
+    let fixture = PeopleFixture()
+    let service = fixture.service
+    for kind in [SubscriptionKind.movie, .series, .avCode] {
+      let screen = SubscriptionWindow(
+        List {
+          VideoSubscriptionBrowser(
+            kind: kind, library: library, service: service, refresh: {}, manage: { _ in })
+        }, width: 320)
+      defer { screen.close() }
+      try await screen.wait("media tabs") { screen.fields.count == (kind == .series ? 2 : 1) }
+      let selector = try #require(screen.controls(NSSegmentedControl.self).first)
+      #expect(selector.segmentCount == PersonRole.choices(for: kind).count + 1)
+      selector.selectedSegment = selector.segmentCount - 1
+      let action = try #require(selector.action)
+      try #require(selector.sendAction(action, to: selector.target))
+      let role = try #require(PersonRole.choices(for: kind).last)
+      try await screen.wait("person search") {
+        screen.fields.count == 1
+      }
+      let count = fixture.calls.count
+      try screen.fill("同名人物")
+      try await screen.wait("local draft") { screen.fields.first?.stringValue == "同名人物" }
+      #expect(fixture.calls.count == count)
+      try await screen.search()
+      try await screen.wait("name submitted") { fixture.calls.count == count + 1 }
+      #expect(fixture.calls.last?["kind"] as? String == kind.rawValue)
+      #expect(fixture.calls.last?["role"] as? String == role.rawValue)
+    }
+    let rules = SubscriptionWindow(
+      List {
+        PersonRuleList(rules: snapshot.visiblePeople, service: service, refresh: {})
+      }, width: 320)
+    defer { rules.close() }
+    try await rules.wait("person rules") { rules.rows == 1 }
+    let disclosure = try #require(rules.controls(NSButton.self).first)
+    try rules.press(disclosure)
+    try await rules.wait("rule management") { rules.rows == 4 }
+    #expect(fixture.operations == ["search", "search", "search"])
+  }
+#endif

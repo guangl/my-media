@@ -51,6 +51,7 @@ struct SubscriptionSnapshot: Decodable, Sendable {
     let updated: Double
   }
   let kinds: [String]
+  let people: [PersonRule]?
   let sources: [String: String]?
 
   var choices: [SubscriptionKind] {

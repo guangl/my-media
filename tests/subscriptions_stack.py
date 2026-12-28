@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from coverage_suites import require_swift_cases
 from local_server import repo, server
 from playwright.sync_api import expect, sync_playwright
+from subscriptions_people import check_people_subscriptions
 
 
 @contextmanager
@@ -103,6 +104,7 @@ def browser_test(address):
         assert len(result["items"]) == 4 and not result["jobs"]
         paused = [(s["kind"], s["season"]) for s in result["shows"].values() if not s["enabled"]]
         assert paused == [("series", 2)]
+        check_people_subscriptions(page, lambda: state(address, compact=True))
         assert not outside
         browser.close()
 

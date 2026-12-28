@@ -171,6 +171,7 @@ function SettingsForm({ data, run, busy }: Props) {
           <Heading icon={Archive}>订阅备份</Heading>
           <Text size="sm" c="var(--muted)">
             支持 ANI-RSS 的 ani.v2.json 和片屿订阅备份。
+            {data.people && "导出仅包含作品订阅，不含人物订阅规则。"}
             {data.items.some((item) => item.kind === "av") &&
               "导出的文件包含 AV 番号，请妥善保管。"}
           </Text>

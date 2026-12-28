@@ -73,12 +73,14 @@ const SubscriptionRow = memo(function SubscriptionRow({
 });
 
 export function List({
+  hasPeople,
   items,
   selecting,
   closeSelection,
   open,
   toggle,
 }: {
+  hasPeople: boolean;
   items: Item[];
   selecting: boolean;
   closeSelection: () => void;
@@ -191,7 +193,9 @@ export function List({
         />
       ))}
       {!rows.length && (
-        <p className="subEmpty">{items.length ? "没有符合条件的订阅" : "暂无订阅"}</p>
+        <p className="subEmpty">
+          {items.length ? "没有符合条件的订阅" : hasPeople ? "暂无作品订阅" : "暂无订阅"}
+        </p>
       )}
     </Paper>
   );

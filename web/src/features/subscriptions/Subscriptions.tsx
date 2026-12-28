@@ -19,6 +19,8 @@ import { VideoSearch } from "./VideoSearch";
 import { WorkSearch } from "./WorkSearch";
 import { isVideoKind, labels } from "./model";
 import type { Kind } from "./model";
+import { People } from "./people/People";
+import { visiblePeople } from "./people/model";
 import { subscriptionOptions } from "./queries";
 import "./list.css";
 import "./calendar.css";
@@ -51,7 +53,7 @@ export function Subscriptions() {
     }
   }
   function send(action: string, body: unknown = {}) {
-    void run(action, body).catch(() => undefined);
+    return run(action, body).catch(() => undefined);
   }
   if (!data)
     return (
@@ -61,6 +63,7 @@ export function Subscriptions() {
         <Button onClick={() => void query.refetch()}>重新连接</Button>
       </main>
     );
+  const people = visiblePeople(data.people, data.kinds);
   return (
     <main>
       <div className="heading subHeadingBar">
@@ -68,7 +71,10 @@ export function Subscriptions() {
           <h1>{kind ? labels[kind] : tab === "我的订阅" ? "订阅" : tab}</h1>
           {tab === "我的订阅" && (
             <p>
-              {data.items.length} 部作品 · {data.items.filter((r) => r.enabled).length} 项启用
+              {data.items.length} 部作品 ·{" "}
+              {people.length
+                ? people.length + " 项人物订阅"
+                : data.items.filter((r) => r.enabled).length + " 项启用"}
               {data.preview ? " · 仅模拟" : !data.live ? " · 调度暂停" : ""}
             </p>
           )}
@@ -134,9 +140,11 @@ export function Subscriptions() {
       </div>
       <Stack>
         {notice && <Alert>{notice}</Alert>}
+        {tab === "我的订阅" && !selecting && <People rules={people} busy={busy} send={send} />}
         {tab === "我的订阅" && (
           <List
             items={data.items}
+            hasPeople={people.length > 0}
             selecting={selecting}
             closeSelection={() => setSelecting(false)}
             open={setEditorId}
@@ -145,7 +153,7 @@ export function Subscriptions() {
         )}
         {tab === "添加订阅" &&
           (!kind ? (
-            <MediaTypes kinds={data.kinds} choose={setKind} />
+            <MediaTypes kinds={data.kinds} people={!!data.people} choose={setKind} />
           ) : isVideoKind(kind) ? (
             <VideoSearch key={kind} kind={kind} data={data} busy={busy} send={send} />
           ) : (
