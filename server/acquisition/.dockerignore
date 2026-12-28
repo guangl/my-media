@@ -1,0 +1,14 @@
+*
+!Cargo.toml
+!build.rs
+!Cargo.lock
+!core/
+!core/**
+!src/
+!src/**
+!healthcheck.sh
+!LICENSE
+!NOTICE
+!THIRD_PARTY.md
+**/.env*
+**/.DS_Store

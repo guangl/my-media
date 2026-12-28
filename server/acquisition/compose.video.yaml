@@ -1,0 +1,24 @@
+# Optional movie and television roots. Existing anime-only installations do not need this overlay.
+services:
+  media-subscriptions:
+    environment:
+      MOVIE_LIBRARY: /movies
+      SERIES_LIBRARY: /series
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      PROWLARR_URL: ${PROWLARR_URL:-}
+      PROWLARR_API_KEY: ${PROWLARR_API_KEY:-}
+      VIDEO_SEASON_PACKS: ${VIDEO_SEASON_PACKS:-0}
+      VIDEO_INTERNET_ARCHIVE: ${VIDEO_INTERNET_ARCHIVE:-1}
+      VIDEO_DVD_EPISODES: ${VIDEO_DVD_EPISODES:-1}
+      VIDEO_PUBLIC_TRACKERS: ${VIDEO_PUBLIC_TRACKERS:-}
+    volumes:
+      - type: bind
+        source: ${MOVIE_LIBRARY:?}
+        target: /movies
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SERIES_LIBRARY:?}
+        target: /series
+        bind:
+          create_host_path: false

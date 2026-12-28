@@ -1,0 +1,13 @@
+.env
+.env.*
+*.log
+*.profraw
+*.profdata
+data/
+demo/
+.DS_Store
+.build/
+*.anibt
+
+/coverage/
+/target/

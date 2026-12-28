@@ -116,7 +116,7 @@ jobs:
           (cd server/translation && CARGO_TARGET_DIR="$RUNNER_TEMP/translation-cov" bash ci/coverage.sh)
           cargo build --locked --manifest-path server/metadata/Cargo.toml
           export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-metadata"
-          (cd server/subscriptions && bash ci/coverage.sh)
+          (cd server/acquisition && bash ci/coverage.sh)
   server-web:
     needs: changes
     if: needs.changes.outputs.scope == 'full'
@@ -178,7 +178,7 @@ jobs:
           key: >-
             test-server-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles(
               'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/tests/**',
-              'server/subscriptions/**', 'server/translation/core/**',
+              'server/acquisition/**', 'server/subscriptions/**', 'server/translation/core/**',
               'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**',
               'server/inspector/Cargo.toml', 'server/organizer/Cargo.toml', 'server/subtitles/Cargo.toml',
               'server/metadata/Cargo.*', 'server/metadata/providers/**', 'server/metadata/core/**', 'server/metadata/src/rpc.bin', 'server/migrations/**',

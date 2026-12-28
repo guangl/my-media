@@ -25,7 +25,7 @@ def subscriptions(project, root):
     )
     [binary] = [row["executable"] for row in map(json.loads, build.splitlines())
                 if row.get("executable") and row["profile"]["test"]
-                and row["target"]["name"] == "mymedia_subscriptions"]
+                and row["target"]["name"] == "mymedia_acquisition"]
     env = dict(
         PATH=os.environ["PATH"], STATE=str(root / "fixture.json"),
         LIBRARY=str(root / "library"), STAGE=str(root / "downloads"),
@@ -115,14 +115,17 @@ def browser_test(address):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="Rust subscription service checkout")
+    parser.add_argument("project", type=Path, help="MyMedia acquisition directory or subscription provider checkout")
     parser.add_argument("--apple", action="store_true", help="also test the Swift service client")
     args = parser.parse_args()
+    project = args.project.resolve()
+    if project == (repo / "server/subscriptions").resolve():
+        project = repo / "server/acquisition"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         (root / "media").mkdir()
         with (
-            subscriptions(args.project.resolve(), root) as config,
+            subscriptions(project, root) as config,
             server(root, 1, database_url="", MYMEDIA_VALKEY_URL="", **config) as api,
         ):
             initial = state(api.base)

@@ -204,7 +204,8 @@ def server():
             path
             for base in (ROOT / "server", ROOT / "server/crates")
             for path in base.glob("*/src/**/*.rs")
-            if path.relative_to(ROOT / "server").parts[0] not in MEDIA_APPS
+            # Acquisition and discovery are measured together by acquisition/ci/coverage.sh.
+            if path.relative_to(ROOT / "server").parts[0] not in (*MEDIA_APPS, "acquisition")
             and not declaration_only(path)
         } | {
             path for app in MEDIA_APPS

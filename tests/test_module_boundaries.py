@@ -138,6 +138,32 @@ def verify_portable_workspace(directory, *, shared_core=None):
 
 
 class ModuleBoundaries(unittest.TestCase):
+    def test_acquisition_is_owned_by_the_host_without_a_second_worker(self):
+        server = ROOT / "server"
+        def manifest(package):
+            return tomllib.loads((server / package / "Cargo.toml").read_text())
+        app = manifest("app")["dependencies"]
+        self.assertNotIn("mymedia-subscriptions", app)
+        self.assertFalse(app["mymedia-acquisition"]["default-features"])
+        controller = manifest("acquisition")
+        self.assertEqual(controller["dependencies"]["mymedia-subscriptions"], {"path": "../subscriptions"})
+        self.assertEqual(controller["bin"][0]["required-features"], ["compat"])
+        self.assertNotIn("mymedia-acquisition", manifest("subscriptions")["dependencies"])
+        for area in ("state", "downloads", "scheduler", "delivery", "recovery", "xunlei/mod"):
+            self.assertTrue((server / "acquisition/src" / f"{area}.rs").is_file())
+
+    def test_subscriptions_cannot_write_state_or_operate_downloaders(self):
+        for root in ("src", "core/src"):
+            for path in (ROOT / "server/subscriptions" / root).rglob("*.rs"):
+                with self.subTest(path=path):
+                    self.assertNotRegex(path.read_text(), (
+                        r'\b(?:StateLock|Acquisition|Transfer|Qb|NamedTempFile|OpenOptions|Mutex|RwLock|RefCell|OnceLock|thread_local)\b'
+                        r'|\b(?:fs|process)::|\.(?:organize|commit|try_lock)\('
+                        r'|"(?:QB_\w+|XUNLEI_\w+|STATE|STAGE|LIBRARY|WEBHOOK)"'
+                        r'|MYMEDIA_(?:METADATA|TRANSLATION)_|(?:Metadata|Translation)Service/'
+                        r'|/api/v2/torrents/|\["(?:_swap|_rejected)"\]'
+                    ))
+
     def test_cargo_resolves_only_service_targets_and_the_shared_delivery_planner(self):
         for service in SERVICES:
             with self.subTest(service=service):

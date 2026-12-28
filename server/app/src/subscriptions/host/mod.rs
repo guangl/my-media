@@ -9,8 +9,7 @@ use diesel::{
     sql_types::{Bool, Text},
 };
 use diesel_async::RunQueryDsl;
-use media_organizer_core::intake::{Plan, Work};
-use mymedia_subscriptions::{Service, Transfer};
+use mymedia_acquisition::Acquisition;
 use serde_json::Value;
 use std::{
     env, io,
@@ -21,33 +20,14 @@ use std::{
 };
 use tokio::{runtime::Handle, time::timeout};
 
-static LOCAL: OnceLock<Arc<Service>> = OnceLock::new();
+static LOCAL: OnceLock<Arc<Acquisition>> = OnceLock::new();
 
-pub(crate) fn local() -> Option<&'static Arc<Service>> {
+pub(crate) fn local() -> Option<&'static Arc<Acquisition>> {
     LOCAL.get()
 }
 
-// Submission is single-use. In particular an unknown result from Xunlei
-// must remain bound to its original destination across a restart.
-fn download(transfer: Transfer<'_>) -> Result<(), &'static str> {
-    if let Some(request) = transfer.try_xunlei()? {
-        request.qbittorrent()?;
-    }
-    Ok(())
-}
-
-fn organize<'a>(
-    work: &Work<'_>,
-    root: &Path,
-    episode: i64,
-    source: &Path,
-    subtitles: Vec<&'a Path>,
-) -> Result<Plan<'a>, &'static str> {
-    work.organize(root, episode, source, subtitles)
-}
-
 fn cycle(
-    service: &Service,
+    service: &Acquisition,
     database: &Database,
     runtime: &Handle,
     prepare: &impl AsyncFn(&Db, &Value) -> Option<Value>,
@@ -154,7 +134,7 @@ pub(crate) fn start(
     };
     let catalogue = database.clone();
     let background = runtime.clone();
-    let (service, wake) = Service::hosted(path, organize, download, move |receipt| {
+    let (service, wake) = Acquisition::hosted(path, move |receipt| {
         let Some(stamp) = prefix(receipt) else {
             return Ok(false);
         };

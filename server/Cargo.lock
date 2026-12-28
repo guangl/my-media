@@ -2046,8 +2046,8 @@ dependencies = [
  "media-probe-core",
  "metadata-core",
  "metadata-providers",
+ "mymedia-acquisition",
  "mymedia-core",
- "mymedia-subscriptions",
  "notify",
  "pinyin",
  "redis",
@@ -2077,6 +2077,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "mymedia-acquisition"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "ferrous-opencc",
+ "media-organizer-core",
+ "mymedia-subscriptions",
+ "regex",
+ "reqwest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha1",
+ "subscription-core",
+ "tempfile",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "mymedia-core"
 version = "1.0.0-rc.30"
 dependencies = [
@@ -2098,18 +2118,14 @@ dependencies = [
  "regex",
  "reqwest",
  "roxmltree",
- "rustix",
  "scraper",
  "serde",
  "serde_json",
  "sha1",
  "sha2",
- "subscription-core",
  "subtle",
- "tempfile",
  "tokio",
  "unicode-normalization",
- "uuid",
 ]
 
 [[package]]

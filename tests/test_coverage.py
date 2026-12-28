@@ -154,7 +154,7 @@ class CoverageTests(unittest.TestCase):
                 "translation/core/src/lib.rs", "subscriptions/core/src/lib.rs",
             )}
             excluded = {server / "tests/app/audio/tests.rs", server / "tests/crates/core/tests.rs"}
-            excluded.update(server / name / "src/main.rs" for name in ("metadata", "translation", "subscriptions", "inspector", "organizer", "subtitles"))
+            excluded.update(server / name / "src/main.rs" for name in ("acquisition", "metadata", "translation", "subscriptions", "inspector", "organizer", "subtitles"))
             for path in owned | excluded:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("fn send() {}" if path.name in {"mod.rs", "lib.rs"} else "")

@@ -1,0 +1,1953 @@
+use super::{
+    best_version, check_space, cleanup, command, describe, failover, finish, label, plan, public,
+    record, safe, snapshot, subtitles, target, update, verify_replacement,
+};
+use crate::{
+    Acquisition, Result,
+    delivery::{identity, probe},
+    downloads::{
+        DUPLICATE, Qb,
+        tests::{TORRENT, raw},
+        torrent_hash,
+    },
+    entries, merge, now, num,
+    playback::tests::tool,
+    recovery, rows, s,
+    support::{reply, with_env, with_http},
+};
+use rustix::fs::StatVfs;
+use serde_json::{Value, json};
+use std::{fs, os::unix::fs::MetadataExt, path::Path, process::Command, sync::Arc};
+use tempfile::TempDir;
+
+// Keep the real statvfs error path while giving simulated downloads a
+// deterministic volume. Parallel builds can consume the host's 10% reserve.
+pub(super) fn statvfs(path: &Path) -> rustix::io::Result<StatVfs> {
+    let mut disk = rustix::fs::statvfs(path)?;
+    if crate::support::config("TEST_QUALITY_DISK").is_ok() {
+        disk.f_blocks = (100_u64 << 30) / disk.f_frsize;
+        disk.f_bavail = disk.f_blocks / 2;
+    }
+    Ok(disk)
+}
+
+fn service(dir: &TempDir) -> Arc<Acquisition> {
+    Acquisition::open(
+        dir.path().join("quality.json"),
+        "test-secret-0123456".into(),
+        false,
+        true,
+    )
+    .unwrap()
+    .0
+}
+
+#[test]
+fn snapshot_prioritizes_active_jobs_over_manual_and_recent_entries() {
+    let mut out = json!({});
+    snapshot(&json!({}), &mut out);
+    assert_eq!(out, json!({}));
+    let st = json!({
+        "_upgrades":{"a":{"movieId":"a","tag":"task","phase":"确认","state":"等待","url":"secret"}},
+        "_quality":{"manual":{"a":"A","b":"B"},"month":"2026-03","checked":3,"remaining":["a","b","c"],"later":{"c":true},
+            "recent":[{"movieId":"a"},{"movieId":"b"},{"movieId":"c"}]}
+    });
+    snapshot(&st, &mut out);
+    assert_eq!(
+        out["upgrades"][0],
+        json!({"movieId":"a","tag":"task","state":"确认"})
+    );
+    assert_eq!(out["upgrades"][1]["state"], "排队检查");
+    assert_eq!(out["upgrades"][2]["movieId"], "c");
+    assert_eq!(rows(&out["upgrades"]).len(), 3);
+    assert_eq!(
+        out["qualityScan"],
+        json!({"month":"2026-03","checked":5,"pending":2,"total":6,"failed":0,"upgraded":0})
+    );
+    assert_eq!(public(&json!({"state":"等待"})), json!({"state":"等待"}));
+}
+
+#[test]
+fn monthly_plan_prioritizes_due_jobs_and_defers_conflicting_checks() {
+    let mut st = json!({"live":false});
+    let month = json!({"month":"2026-06"});
+    assert_eq!(plan(&mut st, &month).unwrap(), json!({}));
+    st["live"] = json!(true);
+    assert_eq!(plan(&mut st, &month).unwrap()["due"], true);
+    assert!(plan(&mut st, &json!({"month":"2026-06","ids":1})).is_err());
+    assert_eq!(
+        plan(
+            &mut st,
+            &json!({"month":"2026-06","ids":["a","a","b",null,"c"]})
+        )
+        .unwrap()["itemId"],
+        "a"
+    );
+    assert_eq!(st["_quality"]["remaining"], json!(["a", "b", "c"]));
+    st["_upgrades"]["a"] = json!({});
+    st["_quality"]["manual"] = json!({"b":"B"});
+    assert_eq!(plan(&mut st, &month).unwrap()["itemId"], "a");
+    st["_quality"]["retry"]["a"] = json!(now() + 600);
+    assert_eq!(plan(&mut st, &month).unwrap()["itemId"], "b");
+    st["_quality"]["later"]["b"] = json!(true);
+    assert_eq!(plan(&mut st, &month).unwrap()["itemId"], "c");
+    st["_quality"]["retry"]["c"] = json!(now() + 600);
+    assert_eq!(plan(&mut st, &json!({})).unwrap(), json!({}));
+    finish(&mut st, "a", "未找到更优版本", false);
+    assert_eq!(plan(&mut st, &month).unwrap()["itemId"], "b");
+    assert_eq!(st["_quality"]["failed"], 0);
+    merge(
+        &mut st["_quality"],
+        json!({"owner":"b","release":"B 2160p","active":"B"}),
+    );
+    finish(&mut st, "b", "已升级", true);
+    assert_eq!(st["_quality"]["recent"][0]["version"]["title"], "B 2160p");
+    assert!(st["_quality"]["owner"].is_null());
+    finish(&mut st, "c", "文件不可用", false);
+    assert_eq!(st["_quality"]["checked"], 3);
+    assert_eq!(st["_quality"]["failed"], 1);
+    assert_eq!(st["_quality"]["upgraded"], 1);
+    assert_eq!(st["_quality"]["remaining"], json!([]));
+    assert_eq!(rows(&st["_quality"]["recent"]).len(), 2);
+    finish(&mut st, "b", "已升级", true);
+    assert_eq!(rows(&st["_quality"]["recent"]).len(), 2);
+}
+
+#[test]
+fn command_handles_paused_missing_queued_busy_and_failed_targets() {
+    let dir = TempDir::new().unwrap();
+    let app = service(&dir);
+    let mut st = app.read();
+    let mut b = json!({"_movie":{"itemId":"k","title":"Demo"},"op":"upgrade"});
+    assert_eq!(command(&app, &mut st, &b).unwrap_err(), "调度已暂停");
+    st["live"] = json!(true);
+    assert!(command(&app, &mut st, &json!({"op":"upgrade"})).is_err());
+    assert_eq!(
+        command(&app, &mut st, &json!({"op":"plan"})).unwrap(),
+        json!({})
+    );
+    let advance = json!({"op":"advance","_movie":b["_movie"]});
+    assert_eq!(command(&app, &mut st, &advance).unwrap(), json!({}));
+    assert_eq!(command(&app, &mut st, &b).unwrap()["queued"], true);
+    assert_eq!(st["_quality"]["manual"]["k"], "Demo");
+    assert_eq!(
+        command(&app, &mut st, &advance).unwrap()["reason"],
+        "资源检查失败"
+    );
+    st["_quality"]["remaining"] = json!(["k"]);
+    assert_eq!(
+        command(&app, &mut st, &advance).unwrap()["reason"],
+        "资源检查失败"
+    );
+    st["_upgrades"]["k"] = json!({});
+    command(&app, &mut st, &b).unwrap();
+    assert!(st["_quality"]["manual"]["k"].is_null());
+    assert_eq!(command(&app, &mut st, &advance).unwrap()["waiting"], true);
+    assert!(num(&st["_quality"]["retry"]["k"]) > now());
+    b = json!({"op":"defer","itemId":"k","busy":true});
+    command(&app, &mut st, &b).unwrap();
+    assert!(num(&st["_quality"]["retry"]["k"]) > now() + 500);
+    b["busy"] = json!(false);
+    assert_eq!(command(&app, &mut st, &b).unwrap()["reason"], "文件不可用");
+}
+
+#[test]
+fn describes_release_attributes_and_prefers_seeded_compatible_upgrades() {
+    let current = json!({"duration":10,"height":720,"size":100,"codec":"AVC"});
+    let version = describe(
+        &json!({"title":"Demo 1080p WEB-DL HEVC HDR 10bit TrueHD Atmos 简中","size":500,"seeders":1}),
+        &current,
+        "Demo",
+    );
+    assert_eq!(version["bitrate"], 400);
+    assert_eq!(version["medium"], "WEB-DL");
+    assert_eq!(version["codec"], "HEVC");
+    assert_eq!(version["color"], "HDR");
+    assert_eq!(version["depth"], "10 bit");
+    assert_eq!(version["audio"], "TRUEHD / ATMOS");
+    assert_eq!(version["subtitles"], "简中");
+    let mut candidates = vec![
+        json!({"height":1080,"seeders":0}),
+        json!({"height":480,"seeders":9}),
+        json!({"height":720,"size":134,"codec":"AVC"}),
+        json!({"height":720,"size":135,"codec":"HEVC"}),
+    ];
+    assert!(best_version(&candidates, &current).is_none());
+    candidates.push(json!({"height":720,"size":135,"codec":"AVC"}));
+    assert_eq!(best_version(&candidates, &current).unwrap()["codec"], "AVC");
+    assert_eq!(
+        best_version(
+            &candidates,
+            &json!({"height":720,"size":100,"codec":"H264"})
+        )
+        .unwrap()["codec"],
+        "AVC"
+    );
+    assert!(best_version(&candidates, &json!({"height":720,"size":100})).is_none());
+    candidates.push(json!({"height":720,"size":135,"codec":"AVC","subtitles":"简中"}));
+    assert_eq!(
+        best_version(&candidates, &current).unwrap()["subtitles"],
+        "简中"
+    );
+    candidates.push(json!({"height":720,"size":135,"medium":"蓝光"}));
+    assert_eq!(
+        best_version(&candidates, &current).unwrap()["medium"],
+        "蓝光"
+    );
+    candidates.push(version);
+    candidates.push(json!({"height":1080,"medium":"BDRemux"}));
+    assert_eq!(
+        best_version(&candidates, &current).unwrap()["medium"],
+        "BDRemux"
+    );
+}
+
+#[test]
+fn automatic_checks_reject_track_color_and_bitrate_regressions() {
+    let old = json!({"width":1920,"height":1080,"duration":100,"channels":6,"languages":["und","eng"],"color":"HDR PQ","chinese":true,"codec":"AVC","bitrate":100});
+    let mut good = old.clone();
+    good["bitrate"] = json!(135);
+    let empty = json!({});
+    assert!(safe(&old, &good, &empty, true).is_ok());
+    for patch in [
+        json!({"duration":102}),
+        json!({"width":1280}),
+        json!({"height":720}),
+    ] {
+        let mut new = good.clone();
+        merge(&mut new, patch);
+        assert!(safe(&old, &new, &empty, false).is_err());
+    }
+    for patch in [
+        json!({"color":"SDR"}),
+        json!({"channels":2}),
+        json!({"languages":["deu"]}),
+        json!({"bitrate":134}),
+        json!({"codec":"HEVC"}),
+    ] {
+        let mut new = good.clone();
+        merge(&mut new, patch);
+        assert!(safe(&old, &new, &empty, true).is_err());
+        assert!(safe(&old, &new, &empty, false).is_ok());
+    }
+    good["codec"] = json!("HEVC");
+    assert!(safe(&old, &good, &json!({"version":{"medium":"BDRemux"}}), true).is_ok());
+    let mut old = old;
+    merge(&mut old, json!({"color":"SDR","chinese":false}));
+    merge(&mut good, json!({"height":2160,"chinese":false}));
+    old["chinese"] = json!(true);
+    assert!(safe(&old, &good, &empty, true).is_ok());
+}
+
+#[test]
+fn revisions_change_only_matching_history_and_restore_the_previous_revision() {
+    let mut st = json!({"history":{"ignored":false,"show":{"a":{"device":1,"identity":[2,3,4]},"b":{"device":1,"identity":[2,3,5]},"c":{"device":7,"identity":[2,3,4]}}}});
+    let base = st["history"].clone();
+    let old = json!([1, 2, 3, 4]);
+    let new = json!([5, 6, 7, 8]);
+    record(&mut st, "k", &old, new.clone(), "tag", false);
+    assert_eq!(
+        st["history"]["show"]["a"],
+        json!({"device":5,"identity":[6,7,8]})
+    );
+    for k in ["b", "c"] {
+        assert_eq!(st["history"]["show"][k], base["show"][k]);
+    }
+    assert_eq!(st["_revisions"]["k"][0]["tag"], "tag");
+    record(&mut st, "k", &new, old, "tag", true);
+    assert_eq!(st["history"], base);
+    assert_eq!(st["_revisions"]["k"], json!([]));
+}
+
+fn fingerprint(file: &Path) -> String {
+    let m = file.metadata().unwrap();
+    format!(
+        "{}:{}:{}:{}:{}",
+        m.dev(),
+        m.ino(),
+        m.size(),
+        m.mtime(),
+        m.mtime_nsec()
+    )
+}
+
+fn video(path: &Path, size: &str) {
+    video_duration(path, size, "0.4")
+}
+fn video_duration(path: &Path, size: &str, duration: &str) {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("color=c=teal:s={size}:r=5:d={duration}"),
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("anullsrc=r=48000:cl=stereo:d={duration}"),
+            "-c:v",
+            "mpeg4",
+            "-threads",
+            "1",
+            "-c:a",
+            "aac",
+        ])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn with_media(test: impl FnOnce(&Acquisition, &Path, Value)) {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let app = service(&dir);
+    let mount = |name: &str| {
+        let path = root.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join(".media-subscriptions-root"), "").unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let env = [
+        ("LIBRARY", mount("anime")),
+        ("STAGE", mount("stage")),
+        ("MOVIE_LIBRARY", mount("movie")),
+        ("SERIES_LIBRARY", mount("series")),
+        ("AV_LIBRARY", mount(".private-video")),
+        ("MIN_GIB", "0".into()),
+        ("TEST_QUALITY_DISK", "1".into()),
+        ("QB_URL", "http://localhost:8080".into()),
+        ("QB_STAGE", "/stage".into()),
+    ];
+    let file = root.join("movie/Demo.mkv");
+    video(&file, "128x72");
+    let item = json!({"itemId":"k","kind":"movie","title":"Demo","relative":"Demo.mkv","ref":"tmdb:1","year":"2020","fingerprint":fingerprint(&file)});
+    with_env(
+        &env.iter()
+            .map(|(key, val)| (*key, val.as_str()))
+            .collect::<Vec<_>>(),
+        || test(&app, &root, item),
+    );
+}
+
+#[test]
+fn targets_bind_to_a_real_file_and_reject_stale_fingerprints_and_unsafe_paths() {
+    with_media(|_, root, item| {
+        let (path, id, show) = target(&item).unwrap();
+        assert_eq!(show["year"], 2020);
+        assert_eq!(identity(&path).unwrap(), id);
+        for patch in [
+            json!({"relative":"../Demo.mkv"}),
+            json!({"relative":"Demo.txt"}),
+            json!({"fingerprint":"invalid"}),
+            json!({"fingerprint":"1:2"}),
+            json!({"fingerprint":"1:2:3:4:5"}),
+        ] {
+            let mut invalid = item.clone();
+            merge(&mut invalid, patch);
+            assert!(target(&invalid).is_err());
+        }
+        for (name, patch, kind, expected) in [
+            (
+                "anime",
+                json!({"kind":"anime","ref":"bangumi:2","episode":"2","season":"3"}),
+                "anime",
+                "Demo · S3 E2",
+            ),
+            (
+                ".private-video",
+                json!({"kind":"av","ref":"av:DEMO-101","title":"DEMO-101"}),
+                "av",
+                "私密视频",
+            ),
+            (
+                "series",
+                json!({"episode":"1","season":"1"}),
+                "series",
+                "Demo · S1 E1",
+            ),
+        ] {
+            let copy = root.join(name).join("Demo.mkv");
+            fs::hard_link(&path, &copy).unwrap();
+            let mut other = item.clone();
+            merge(&mut other, patch);
+            assert_eq!(target(&other).unwrap().2["kind"], kind);
+            assert_eq!(label(&other), expected);
+        }
+        assert!(check_space(&root.join("missing"), 1).is_err());
+        assert!(check_space(root, 0).is_err());
+        assert!(check_space(root, 20 << 30).is_ok());
+        assert!(check_space(root, (20 << 30) + 1).is_err());
+        assert!(check_space(root, u64::MAX).is_err());
+        let checked = identity(&path).unwrap();
+        fs::write(&path, "changed").unwrap();
+        assert!(verify_replacement("advance", &json!({}), &path, &checked).is_err());
+    });
+}
+
+#[test]
+fn anime_search_excludes_other_episodes_and_cuts_and_limits_cached_choices() {
+    with_media(|app, root, mut item| {
+        fs::hard_link(root.join("movie/Demo.mkv"), root.join("anime/Demo.mkv")).unwrap();
+        merge(
+            &mut item,
+            json!({"kind":"anime","ref":"bangumi:123","episode":"2","season":"1"}),
+        );
+        let mut cache = json!({"expired":{"until":0}});
+        for i in 0..1000 {
+            cache[format!("old-{i}")] = json!({"until":now()+800});
+        }
+        *app.choices.lock().unwrap() = cache;
+        let mut rss = String::from(
+            "<rss><channel><item><title>Demo S01E01</title></item><item><title>Demo S01E02 Upscale</title></item>",
+        );
+        for i in 1..=151 {
+            rss.push_str(&format!("<item><title>Demo S01E02 1080p {i}</title><link>https://example.invalid/{i}</link></item>"));
+        }
+        rss.push_str("</channel></rss>");
+        with_http(
+            move |req| match req.url().path() {
+                "/rss/anime.xml" => Ok(axum::http::Response::new(rss.clone()).into()),
+                _ => Err("offline"),
+            },
+            || {
+                let result =
+                    command(app, &mut app.read(), &json!({"op":"search","_movie":item})).unwrap();
+                let versions = rows(&result["versions"]);
+                assert_eq!(versions.len(), 150);
+                assert_eq!(versions[0]["source"], "AniBT");
+                assert_eq!(versions[0]["title"], "Demo S01E02 1080p 1");
+                let cache = app.choices.lock().unwrap();
+                assert_eq!(entries(&cache).count(), 1000);
+                assert!(cache.get("expired").is_none());
+                for version in versions {
+                    assert_eq!(cache[s(&version["choice"])]["movie"], item);
+                }
+            },
+        );
+    });
+}
+
+fn task(tag: &str, state: &str) -> Value {
+    json!({"tags":tag,"hash":"a".repeat(40),"save_path":format!("/stage/{tag}"),"state":state,"dlspeed":500,"progress":if state=="stalledUP"{1.0}else{0.3}})
+}
+
+fn job(item: &Value) -> Value {
+    json!({"tag":"upgrade-1","hash":"a".repeat(40),"original":target(item).unwrap().1,"ref":item["ref"],"at":now(),"movieId":item["itemId"],"title":label(item)})
+}
+
+fn with_provider<T>(list: Value, tasks: Value, test: impl FnOnce() -> T) -> T {
+    with_http(
+        move |req| match req.url().path() {
+            "/service/search" => reply(json!({"torrents":list})),
+            "/api/v2/torrents/info" => reply(tasks.clone()),
+            "/api/v2/torrents/add" | "/api/v2/torrents/delete" => {
+                Ok(axum::http::Response::new("Ok.".to_string()).into())
+            }
+            other => panic!("unexpected path {other}"),
+        },
+        test,
+    )
+}
+
+fn release(size: u64) -> Value {
+    json!({"name":"Demo.2020.1080p","infohash":"a".repeat(40),"size_bytes":size,"seeders":4})
+}
+
+fn run(app: &Acquisition, st: &mut Value, item: &Value, op: &str, tag: &str) -> Result<Value> {
+    command(app, st, &json!({"_movie":item,"op":op,"tag":tag}))
+}
+
+#[test]
+fn download_is_bound_to_movie_choice_liveness_and_expiration() {
+    with_media(|app, _, mut item| {
+        let mut st = app.read();
+        let mut req = json!({"_movie":item,"op":"download","choice":"missing"});
+        assert!(command(app, &mut st, &req).is_err());
+        st["live"] = json!(true);
+        assert_eq!(
+            command(app, &mut st, &req).unwrap_err(),
+            "版本选择已失效，请重新搜索"
+        );
+        app.choices.lock().unwrap()["expired"] = json!({"movie":item,"until":now()-1});
+        req["choice"] = json!("expired");
+        assert_eq!(
+            command(app, &mut st, &req).unwrap_err(),
+            "版本选择已失效，请重新搜索"
+        );
+        with_provider(json!([release(4000)]), json!([]), || {
+            let options = run(app, &mut st, &item, "search", "").unwrap();
+            assert_eq!(options["versions"][0]["title"], "Demo.2020.1080p");
+            req["choice"] = options["versions"][0]["choice"].clone();
+            let response = command(app, &mut st, &req).unwrap();
+            assert!(
+                response["job"]["tag"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("upgrade-")
+            );
+            assert_eq!(response["job"]["state"], "等待下载器确认");
+            assert!(command(app, &mut st, &req).is_err());
+        });
+        item["title"] = json!("Other");
+        assert!(run(app, &mut st, &item, "cancel", "stale").is_err());
+    });
+}
+
+#[test]
+fn update_requires_verified_tasks_and_reports_progress_or_missing_jobs() {
+    with_env(&[("QB_STAGE", "/stage")], || {
+        let mut j = json!({"tag":"upgrade-1","hash":"a".repeat(40)});
+        assert!(update(&mut j, &[]).unwrap().is_none());
+        assert_eq!(j["state"], "等待下载器确认");
+        for (state, expected) in [
+            ("error", "异常"),
+            ("downloading", "下载中"),
+            ("stalledUP", "待核验"),
+        ] {
+            let t = task("upgrade-1", state);
+            assert_eq!(update(&mut j, std::slice::from_ref(&t)).unwrap(), Some(t));
+            assert_eq!(j["state"], expected);
+            assert_eq!(j["speed"], if state == "stalledUP" { 0 } else { 500 });
+        }
+        j["hash"] = json!("b".repeat(40));
+        assert!(update(&mut j, &[task("upgrade-1", "stalledUP")]).is_err());
+    });
+}
+
+#[test]
+fn pending_jobs_can_be_cancelled_and_stale_jobs_cannot_replace_a_changed_target() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let tag = "upgrade-1";
+        st["_upgrades"]["k"] = job(&item);
+        with_provider(json!([]), json!([]), || {
+            let status = run(app, &mut st, &item, "status", "").unwrap();
+            assert_eq!(status["job"]["state"], "等待下载器确认");
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                true
+            );
+            assert!(num(&st["_quality"]["retry"]["k"]) > now());
+            assert_eq!(
+                run(app, &mut st, &item, "inspect", tag).unwrap_err(),
+                "下载尚未完成"
+            );
+            for key in ["original", "ref"] {
+                st["_upgrades"]["k"][key] = json!("stale");
+                assert_eq!(
+                    run(app, &mut st, &item, "inspect", tag).unwrap_err(),
+                    "原电影已改变，请取消本次升级"
+                );
+                st["_upgrades"]["k"] = job(&item);
+            }
+            run(app, &mut st, &item, "cancel", tag).unwrap();
+            assert!(st["_upgrades"]["k"].is_null());
+        });
+        st["_upgrades"]["k"] = job(&item);
+        st["_upgrades"]["k"]["at"] = json!(now() - 49 * 3600);
+        with_provider(json!([]), json!([task(tag, "downloading")]), || {
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                true
+            );
+        });
+        with_provider(json!([]), json!([]), || {
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["reason"],
+                "下载超时，保留原版"
+            );
+            assert!(st["_upgrades"]["k"].is_null());
+        });
+    });
+}
+
+#[test]
+fn manual_replacement_requires_inspection_and_restore_verifies_the_backup() {
+    with_media(|app, root, mut item| {
+        let mut st = app.read();
+        let tag = "upgrade-1";
+        let path = root.join("movie/Demo.mkv");
+        let original = fs::read(&path).unwrap();
+        assert_eq!(
+            run(app, &mut st, &item, "status", "").unwrap()["current"]["height"],
+            72
+        );
+        assert!(run(app, &mut st, &item, "restore", tag).is_err());
+        let stage = root.join("stage").join(tag);
+        fs::create_dir(&stage).unwrap();
+        let source = stage.join("Demo.2020.1080p.mkv");
+        video(&source, "256x144");
+        st["_upgrades"]["k"] = job(&item);
+        with_provider(json!([]), json!([task(tag, "stalledUP")]), || {
+            for op in ["replace", "restore"] {
+                assert_eq!(
+                    run(app, &mut st, &item, op, tag).unwrap_err(),
+                    "请先核验新文件并确认替换"
+                );
+            }
+            assert_eq!(
+                run(app, &mut st, &item, "inspect", tag).unwrap()["actual"]["height"],
+                144
+            );
+            assert_eq!(
+                run(app, &mut st, &item, "replace", tag).unwrap()["changed"],
+                true
+            );
+        });
+        assert_eq!(fs::read(&path).unwrap(), fs::read(&source).unwrap());
+        item["fingerprint"] = json!(fingerprint(&path));
+        assert_eq!(
+            run(app, &mut st, &item, "status", "").unwrap()["restore"],
+            tag
+        );
+        assert!(run(app, &mut st, &item, "restore", "unknown").is_err());
+        let revisions = st["_revisions"].clone();
+        st["_revisions"]["k"][0]["tag"] = json!("../invalid");
+        assert_eq!(
+            run(app, &mut st, &item, "restore", "../invalid").unwrap_err(),
+            "无效备份"
+        );
+        st["_revisions"] = revisions.clone();
+        st["_revisions"]["k"][0]["original"] = Value::Null;
+        assert_eq!(
+            run(app, &mut st, &item, "restore", tag).unwrap_err(),
+            "备份已变动，无法恢复"
+        );
+        st["_revisions"] = revisions;
+        assert_eq!(
+            run(app, &mut st, &item, "restore", tag).unwrap()["changed"],
+            true
+        );
+        assert_eq!(fs::read(path).unwrap(), original);
+        assert_eq!(st["_revisions"]["k"], json!([]));
+    });
+}
+
+#[test]
+fn automatic_search_distinguishes_source_failures_missing_upgrades_and_contention() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let advance = |st: &mut Value| {
+            run(app, st, &item, "upgrade", "").unwrap();
+            run(app, st, &item, "advance", "").unwrap()
+        };
+        with_http(
+            |_| Err("offline"),
+            || assert_eq!(advance(&mut st)["reason"], "资源检查失败"),
+        );
+        with_provider(json!([]), json!([]), || {
+            assert_eq!(advance(&mut st)["reason"], "未找到更优版本")
+        });
+        with_provider(json!([release(0)]), json!([]), || {
+            assert_eq!(advance(&mut st)["reason"], "资源检查失败")
+        });
+        st["_upgrades"]["other"] = json!({});
+        with_provider(json!([release(4000)]), json!([]), || {
+            assert_eq!(advance(&mut st), json!({}))
+        });
+        assert_eq!(st["_quality"]["later"]["k"], true);
+    });
+}
+
+#[test]
+fn automatic_upgrade_submits_and_publishes_a_measured_resolution_increase() {
+    with_media(|app, root, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["remaining"] = json!(["k"]);
+        with_provider(json!([release(4000)]), json!([]), || {
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                true
+            );
+        });
+        let tag = s(&st["_upgrades"]["k"]["tag"]).to_string();
+        let stage = root.join("stage").join(&tag);
+        fs::create_dir(&stage).unwrap();
+        let source = stage.join("Demo.2020.1080p.mkv");
+        video(&source, "256x144");
+        with_provider(json!([]), json!([task(&tag, "stalledUP")]), || {
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap(),
+                json!({"changed":true,"reason":"已升级"})
+            );
+        });
+        assert_eq!(
+            fs::read(root.join("movie/Demo.mkv")).unwrap(),
+            fs::read(source).unwrap()
+        );
+        assert_eq!(st["_quality"]["upgraded"], 1);
+        assert_eq!(
+            st["_quality"]["recent"][0]["version"]["title"],
+            "Demo.2020.1080p"
+        );
+        assert!(st["_upgrades"]["k"].is_null());
+    });
+}
+
+#[test]
+fn private_versions_hide_the_identifier_in_results_and_queued_jobs() {
+    with_media(|app, root, mut item| {
+        fs::hard_link(
+            root.join("movie/Demo.mkv"),
+            root.join(".private-video/Demo.mkv"),
+        )
+        .unwrap();
+        merge(
+            &mut item,
+            json!({"kind":"av","title":"DEMO-101","ref":"av:DEMO-101"}),
+        );
+        let mut st = app.read();
+        st["live"] = json!(true);
+        with_env(&[("AV_SOURCE", "torrents-csv")], || {
+            with_provider(
+                json!([{"name":"DEMO-101","infohash":"a".repeat(40)}]),
+                json!([]),
+                || {
+                    let result = run(app, &mut st, &item, "search", "").unwrap();
+                    assert!(s(&result["versions"][0]["title"]).starts_with("私密视频 "));
+                    assert!(!result.to_string().contains("DEMO-101"));
+                    let job=command(app,&mut st,&json!({"op":"download","_movie":item,"choice":result["versions"][0]["choice"]})).unwrap();
+                    assert!(!job.to_string().contains("DEMO-101"));
+                },
+            )
+        });
+    });
+}
+
+#[test]
+fn accepts_different_containers_and_limits_transient_retries() {
+    let mkv = json!({"medium":"MKV","subtitleCount":5,"height":1080});
+    for title in [
+        "BDRip BIG5 1080P HEVC MP4",
+        "[內嵌] 2160p",
+        "video_MP4",
+        "hardSub MKV",
+    ] {
+        assert!(best_version(&[json!({"title":title,"height":2160})], &mkv).is_some());
+    }
+    with_media(|app, root, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_upgrades"]["k"] = job(&item);
+        st["_quality"]["remaining"] = json!(["k", "next"]);
+        with_provider(json!([]), json!([task("upgrade-1", "stalledUP")]), || {
+            for _ in 0..3 {
+                assert_eq!(
+                    run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                    true
+                );
+            }
+            let result = run(app, &mut st, &item, "advance", "").unwrap();
+            assert!(s(&result["reason"]).contains("下载目录尚未同步"));
+            assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "next");
+            let dir = root.join("stage/upgrade-1");
+            fs::create_dir(&dir).unwrap();
+            video(&dir.join("Demo.2020.mp4"), "96x54");
+            st["_upgrades"]["k"] = job(&item);
+            let result = run(app, &mut st, &item, "advance", "").unwrap();
+            assert!(s(&result["reason"]).contains("分辨率降低"));
+            assert_eq!(st["_quality"]["recent"][0]["state"], result["reason"]);
+            assert!(st["_upgrades"]["k"].is_null());
+            assert!(st["_quality"]["retry"]["k"].is_null());
+            assert!(target(&item).is_ok());
+            fs::remove_file(dir.join("Demo.2020.mp4")).unwrap();
+            video(&dir.join("Demo.2020.mp4"), "256x144");
+            let old = root.join("movie/Demo.mp4");
+            video(&old, "128x72");
+            let mut mp4 = item.clone();
+            mp4["relative"] = json!("Demo.mp4");
+            mp4["fingerprint"] = json!(fingerprint(&old));
+            st["_upgrades"]["k"] = job(&mp4);
+            let upgraded = run(app, &mut st, &mp4, "advance", "").unwrap();
+            assert_eq!(upgraded["changed"], true, "{upgraded}");
+        });
+    });
+}
+
+#[test]
+fn preserves_selectable_subtitles_and_fonts_only_on_matching_timelines() {
+    assert!(!subtitles::aligned(&[], &[]));
+    assert!(!subtitles::aligned(&[0.; 8000], &[0.; 8000]));
+    let empty = json!({});
+    assert!(subtitles::verify_tracks(&json!({"subtitleCount":1}), &empty, &empty).is_err());
+    with_media(|app, root, mut item| {
+        let old = root.join("movie/Demo.mkv");
+        let folder = root.join("stage/upgrade-1");
+        fs::create_dir(&folder).unwrap();
+        let src = folder.join("Demo.2020.mkv");
+        let captions = root.join("sub.srt");
+        fs::write(&captions, "1\n00:00:01,000 --> 00:00:03,000\n测试\n").unwrap();
+        let font = root.join("test.ttf");
+        fs::write(&font, b"test attachment").unwrap();
+        for (file, size) in [(&old, "128x72"), (&src, "256x144")] {
+            let mut cmd = Command::new("ffmpeg");
+            cmd.args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=s={size}:r=5:d=10"),
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=400:duration=10",
+            ]);
+            if file == &old {
+                cmd.arg("-i")
+                    .arg(&captions)
+                    .args([
+                        "-map",
+                        "0:v",
+                        "-map",
+                        "1:a",
+                        "-map",
+                        "2:s",
+                        "-map",
+                        "2:s",
+                        "-c:s",
+                        "ass",
+                        "-metadata:s:s",
+                        "language=chi",
+                        "-metadata:s:s:0",
+                        "title=简体",
+                        "-attach",
+                    ])
+                    .arg(&font)
+                    .args(["-metadata:s:t", "mimetype=font/ttf"]);
+            }
+            assert!(
+                cmd.args(["-c:v", "mpeg4", "-threads", "1", "-c:a", "flac"])
+                    .arg(file)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        assert!(subtitles::synchronize(&old, &src, 10., 11.).is_err());
+        let silent = root.join("silent.mkv");
+        video(&silent, "256x144");
+        assert!(subtitles::synchronize(&old, &silent, 10., 10.).is_err());
+        item["fingerprint"] = json!(fingerprint(&old));
+        let mut st = app.read();
+        st["live"] = json!(true);
+        with_provider(json!([]), json!([task("upgrade-1", "stalledUP")]), || {
+            st["_upgrades"]["k"] = job(&item);
+            st["_upgrades"]["k"]["version"]["title"] = json!("1080p 内嵌");
+            let result = run(app, &mut st, &item, "advance", "").unwrap();
+            assert_eq!(result["changed"], true, "{result}");
+        });
+        let result = probe(&old).unwrap();
+        assert_eq!(result["subtitleCount"], 2);
+        assert_eq!(result["attachmentCount"], 1);
+        assert_eq!(result["chinese"], true);
+        assert_eq!(result["height"], 144);
+        assert_eq!(probe(&src).unwrap()["subtitleCount"], 0);
+        assert_eq!(
+            probe(&root.join("movie/.quality-upgrade-1.bak")).unwrap()["height"],
+            72
+        );
+    });
+}
+
+#[test]
+fn upgrade_starts_only_after_selecting_a_unique_feature() {
+    with_media(|app, _, item| {
+        for case in ["ready", "ambiguous", "waiting", "offline"] {
+            let mut st = app.read();
+            st["live"] = json!(true);
+            st["_upgrades"]["k"] = job(&item);
+            st["_upgrades"]["k"]["_selectFeature"] = json!({"kind":"movie"});
+            let mut t = task("upgrade-1", "stoppedDL");
+            t["progress"] = json!(0);
+            with_http(
+                move |req| match req.url().path() {
+                    "/api/v2/torrents/info" => reply(json!([t])),
+                    "/api/v2/torrents/files" => match case {
+                        "offline" => Err("网络异常"),
+                        "waiting" => reply(json!([])),
+                        "ambiguous" => {
+                            reply(json!([{"name":"Trailer.mp4","size":10,"index":0,"priority":1}]))
+                        }
+                        _ => reply(
+                            json!([{"name":"Demo.2020.mkv","index":5,"priority":1,"size":100}]),
+                        ),
+                    },
+                    "/api/v2/torrents/start" if case == "ready" => reply(json!({})),
+                    p => panic!("{p}"),
+                },
+                || run(app, &mut st, &item, "advance", "").unwrap(),
+            );
+            match case {
+                "ready" => assert_eq!(
+                    st["_upgrades"]["k"]["_wanted"],
+                    json!([["Demo.2020.mkv", 100]])
+                ),
+                "ambiguous" => {
+                    assert!(s(&st["_quality"]["recent"][0]["state"]).contains("未启动下载"))
+                }
+                "offline" => assert_eq!(st["_upgrades"]["k"]["verificationRetries"], 1),
+                _ => assert!(st["_upgrades"]["k"]["_selectFeature"].is_object()),
+            }
+        }
+    });
+}
+
+const REJECTED: &str = "upgrade-11111111111111111111111111111111";
+fn cleanup_run(app: &Acquisition, st: &mut Value, tasks: Value, files: Value, allow_delete: bool) {
+    let qb = Qb::connect(1).unwrap();
+    with_http(
+        move |req| match req.url().path() {
+            "/api/v2/torrents/info" => reply(tasks.clone()),
+            "/api/v2/torrents/files" => reply(files.clone()),
+            "/api/v2/torrents/delete" if allow_delete => {
+                assert_eq!(
+                    req.body().unwrap().as_bytes().unwrap(),
+                    format!("hashes={}&deleteFiles=false", "a".repeat(40)).as_bytes()
+                );
+                reply(json!({}))
+            }
+            other => panic!("unexpected {other}"),
+        },
+        || cleanup::tick(app, &qb, st).unwrap(),
+    );
+}
+fn pending(app: &Acquisition) -> Value {
+    let mut st = app.read();
+    st["jobs"] = json!({});
+    st["_upgrades"] = json!({});
+    st["_revisions"] = json!({});
+    st["_quality"]["cleanup"] = json!({REJECTED:{"tag":REJECTED,"_expected":"a".repeat(40)}});
+    st
+}
+#[test]
+fn reclaims_only_rejected_upgrade_files_after_downloader_confirmation() {
+    with_media(|app, root, item| {
+        for variant in ["stale", "reference", "unconfirmed"] {
+            let mut state = app.read();
+            state["live"] = json!(true);
+            let mut j = job(&item);
+            merge(
+                &mut j,
+                json!({"tag":REJECTED,"_expected":"a".repeat(40),"verificationRetries":3}),
+            );
+            let mut t = task(REJECTED, "stalledUP");
+            match variant {
+                "stale" => j["original"] = json!([]),
+                "reference" => j["ref"] = json!("another"),
+                _ => t["hash"] = json!("b".repeat(40)),
+            }
+            state["_upgrades"]["k"] = j;
+            with_provider(json!([]), json!([t]), || {
+                run(app, &mut state, &item, "advance", "").unwrap()
+            });
+            assert!(state["_quality"]["cleanup"].is_null());
+        }
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let folder = root.join("stage").join(REJECTED);
+        fs::create_dir_all(folder.join("season")).unwrap();
+        let file = folder.join("season/Demo.2020.mkv");
+        video(&file, "96x54");
+        let len = file.metadata().unwrap().len();
+        let fragment = folder.join("season/other.mkv");
+        fs::write(&fragment, "partial").unwrap();
+        let note = folder.join("keep.txt");
+        fs::write(&note, "external").unwrap();
+        let mut t = task(REJECTED, "stoppedUP");
+        t["progress"] = json!(1);
+        let mut j = job(&item);
+        merge(
+            &mut j,
+            json!({"tag":REJECTED,"_expected":"a".repeat(40),"_wanted":[["season/Demo.2020.mkv",len]]}),
+        );
+        st["_upgrades"]["k"] = j;
+        with_provider(json!([]), json!([t]), || {
+            let r = run(app, &mut st, &item, "advance", "").unwrap();
+            assert!(s(&r["reason"]).contains("分辨率降低"));
+        });
+        assert_eq!(st["_quality"]["cleanup"][REJECTED]["empty"], false);
+        let files = json!([{"name":"season/Demo.2020.mkv","size":len,"priority":1},{"name":"season/other.mkv","size":100,"priority":0},{"name":"season/absent.mkv","size":40,"priority":0}]);
+        cleanup_run(app, &mut st, json!([t]), files.clone(), true);
+        assert!(file.is_file());
+        let mut restarted = app.read();
+        assert!(restarted["_quality"]["cleanup"][REJECTED]["files"].is_object());
+        restarted["_quality"]["cleanup"][REJECTED]["retry"] = json!(0);
+        cleanup_run(app, &mut restarted, json!([t]), files, true);
+        restarted["_quality"]["cleanup"][REJECTED]["retry"] = json!(0);
+        cleanup_run(app, &mut restarted, json!([]), json!([]), false);
+        assert!(!file.exists() && !fragment.exists() && !folder.join("season").exists());
+        assert_eq!(fs::read_to_string(note).unwrap(), "external");
+        assert!(target(&item).is_ok());
+        assert_eq!(restarted["_quality"]["cleanup"], json!({}));
+        assert!(s(&restarted["_quality"]["recent"][0]["state"]).contains("分辨率降低"));
+    });
+}
+
+#[test]
+fn cleanup_refuses_shared_changed_unsafe_or_unbound_files() {
+    with_media(|app, root, _| {
+        let base = root.join("stage").join(REJECTED);
+        fs::create_dir(&base).unwrap();
+        let file = base.join("Demo.mkv");
+        fs::write(&file, "demo").unwrap();
+        let valid = json!({"name":"Demo.mkv","size":4,"priority":1});
+        let task = task(REJECTED, "stalledUP");
+        for case in [
+            "id",
+            "tag",
+            "hash",
+            "active",
+            "active_hash",
+            "revision",
+            "other_hash",
+            "other_path",
+            "other_content",
+            "unrelated",
+            "multiple_tags",
+            "wrong_state",
+            "changed",
+            "missing",
+            "missing_manifest",
+            "traversal",
+            "parent",
+            "duplicate",
+            "empty",
+            "size",
+            "partial",
+            "hardlink",
+            "symlink",
+            "capture_changed",
+            "badname",
+            "pending",
+            "hijacked",
+            "download",
+            "progress",
+            "giveup",
+            "unconfirmed",
+            "gone",
+            "folder",
+            "afterlink",
+            "aftersymlink",
+            "notdir",
+            "final_ack",
+        ] {
+            let mut st = pending(app);
+            let mut tasks = json!([task]);
+            let mut files = json!([valid]);
+            let r = &mut st["_quality"]["cleanup"][REJECTED];
+            let mut delete = false;
+            match case {
+                "id" => r["tag"] = json!("other"),
+                "tag" => {
+                    st["_quality"]["cleanup"] = json!({"bad":{"tag":"bad"}});
+                }
+                "hash" => r["_expected"] = json!(""),
+                "active" => st["_upgrades"] = json!({"k":{"tag":REJECTED}}),
+                "active_hash" => st["jobs"] = json!({"j":{"tag":"foo","_expected":"a".repeat(40)}}),
+                "revision" => st["_revisions"] = json!({"k":[{"tag":REJECTED}]}),
+                "other_hash" => tasks = json!([{"tags":"x","hash":"a".repeat(40)}]),
+                "other_path" => {
+                    tasks = json!([{"tags":"x","save_path":format!("/stage/{REJECTED}/dir")}])
+                }
+                "other_content" => {
+                    tasks =
+                        json!([{"tags":"x","content_path":format!("/stage/{REJECTED}/Demo.mkv")}])
+                }
+                "unrelated" => {
+                    tasks = json!([{"tags":"x","save_path":"/other"}]);
+                    st["jobs"] = json!({"j":{"tag":"j"}});
+                    st["_revisions"] = json!({"k":[{"tag":"keep"}]});
+                }
+                "multiple_tags" => tasks[0]["tags"] = json!(format!("{REJECTED}, other")),
+                "wrong_state" => tasks[0]["state"] = json!("downloading"),
+                "changed" => {
+                    tasks = json!([]);
+                    r["files"] = json!({"Demo.mkv":[0,1]});
+                }
+                "missing" => tasks = json!([]),
+                "missing_manifest" => files = json!([{"name":"missing.mkv","priority":1,"size":1}]),
+                "traversal" => files[0]["name"] = json!("../Demo.mkv"),
+                "parent" => {
+                    tasks = json!([]);
+                    r["files"] = json!({"/outside":[]});
+                }
+                "duplicate" => files = json!([valid, valid]),
+                "empty" => files = json!([]),
+                "size" => files[0]["size"] = json!(3),
+                "partial" => {
+                    files[0]["size"] = json!(2);
+                    files[0]["priority"] = json!(0);
+                }
+                "hardlink" => fs::hard_link(&file, base.join("link")).unwrap(),
+                "symlink" => {
+                    std::os::unix::fs::symlink(&file, base.join("link")).unwrap();
+                    files[0]["name"] = json!("link");
+                }
+                "capture_changed" => r["files"] = json!({}),
+                "badname" => files[0]["name"] = json!("a\\b"),
+                "pending" => r["retry"] = json!(now() + 3600),
+                "hijacked" => tasks[0]["save_path"] = json!("/elsewhere"),
+                "download" => r["empty"] = json!(true),
+                "progress" => {
+                    r["empty"] = json!(true);
+                    tasks[0]["state"] = json!("pausedDL");
+                }
+                "giveup" => {
+                    r["attempts"] = json!(4);
+                    tasks = json!([]);
+                }
+                "unconfirmed" => {
+                    r["attempts"] = json!(5);
+                    delete = true;
+                }
+                "folder" => {
+                    tasks = json!([]);
+                    r["files"] = json!({"dir":[]});
+                    fs::create_dir(base.join("dir")).unwrap();
+                }
+                "notdir" => files[0]["name"] = json!("Demo.mkv/child"),
+                "aftersymlink" => {
+                    tasks = json!([]);
+                    r["files"] = json!({"link":[]});
+                    std::os::unix::fs::symlink(&file, base.join("link")).unwrap();
+                }
+                "afterlink" => {
+                    tasks = json!([]);
+                    r["files"] = json!({"Demo.mkv":[]});
+                    fs::hard_link(&file, base.join("link")).unwrap();
+                }
+                "final_ack" => {
+                    r["attempts"] = json!(4);
+                    delete = true;
+                }
+                "gone" => {
+                    tasks = json!([]);
+                    r["files"] = json!({"gone.mkv":[]});
+                }
+                _ => unreachable!(),
+            }
+            cleanup_run(app, &mut st, tasks, files, delete);
+            if matches!(case, "hardlink" | "symlink" | "afterlink" | "aftersymlink") {
+                fs::remove_file(base.join("link")).unwrap();
+            }
+            assert!(file.is_file(), "{case}");
+            if matches!(case, "giveup" | "unconfirmed" | "gone") {
+                assert_eq!(st["_quality"]["cleanup"], json!({}));
+            } else {
+                assert_ne!(st["_quality"]["cleanup"], json!({}), "{case}");
+            }
+        }
+    });
+}
+
+#[test]
+fn removes_rejected_metadata_without_deleting_staged_media() {
+    with_media(|app, root, _| {
+        let mut st = app.read();
+        let mut j = json!({"tag":REJECTED});
+        st["_upgrades"]["k"] = j.clone();
+        cleanup::enqueue(&mut st, "k", true);
+        assert!(st["_quality"]["cleanup"].is_null());
+        j["_expected"] = json!("a".repeat(40));
+        st["_upgrades"]["k"] = j;
+        cleanup::enqueue(&mut st, "k", true);
+        st["_upgrades"] = json!({});
+        let folder = root.join("stage").join(REJECTED);
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("other.mkv");
+        fs::write(&path, "not in manifest").unwrap();
+        let mut t = task(REJECTED, "stoppedDL");
+        t["progress"] = json!(0);
+        cleanup_run(app, &mut st, json!([t]), json!([]), true);
+        st["_quality"]["cleanup"][REJECTED]["retry"] = json!(0);
+        cleanup_run(app, &mut st, json!([]), json!([]), false);
+        assert!(path.exists());
+        assert_eq!(st["_quality"]["cleanup"], json!({}));
+    });
+}
+
+#[test]
+fn catalogue_anime_uses_its_reference_and_keeps_the_anime_mount() {
+    with_media(|app, root, mut item| {
+        fs::hard_link(root.join("movie/Demo.mkv"), root.join("anime/Demo.mkv")).unwrap();
+        fs::remove_file(root.join("series/.media-subscriptions-root")).unwrap();
+        merge(
+            &mut item,
+            json!({"kind":"anime","episode":"2","season":"2"}),
+        );
+        let mut st = app.read();
+        for (reference, season) in [("tmdb:123", 2), ("tvmaze:31396", 2), ("tmdb:456", 0)] {
+            item["ref"] = json!(reference);
+            item["season"] = json!(season.to_string());
+            let (path, _, show) = target(&item).unwrap();
+            assert_eq!(path, root.join("anime/Demo.mkv"));
+            assert_eq!(show["ref"], reference);
+            assert_eq!(show["kind"], "series");
+            let title = format!("Demo.S{season:02}E02.2160p");
+            let list = json!([
+                {"name":title,"infohash":"b".repeat(40),"size":2000},
+                {"name":"Demo.S01E02.2160p","infohash":"c".repeat(40)},
+                {"name":format!("Demo.S{season:02}E03.2160p"),"infohash":"d".repeat(40)},
+                {"name":title,"tmdbId":999,"tvMazeId":999,"infohash":"e".repeat(40)}
+            ]);
+            with_provider(list, json!([]), || {
+                let result = run(app, &mut st, &item, "search", "").unwrap();
+                assert_eq!(rows(&result["versions"]).len(), 1, "{result}");
+                assert_eq!(result["versions"][0]["title"], title);
+            });
+        }
+        for invalid in ["tmdb:0", "tvmaze:", "other:1", "bangumi:bad"] {
+            item["ref"] = json!(invalid);
+            assert!(target(&item).is_err());
+        }
+    });
+}
+
+#[test]
+fn rewraps_both_directions_without_video_transcoding_and_restores() {
+    for (dest, source) in [("mkv", "mp4"), ("mp4", "mkv")] {
+        with_media(|app, root, mut item| {
+            let name = format!("Demo.{dest}");
+            let path = root.join("movie").join(&name);
+            if path.exists() {
+                fs::remove_file(&path).unwrap();
+            }
+            video_duration(&path, "128x72", "10");
+            let original = fs::read(&path).unwrap();
+            item["relative"] = json!(name);
+            item["fingerprint"] = json!(fingerprint(&path));
+            let folder = root.join("stage/upgrade-1");
+            fs::create_dir(&folder).unwrap();
+            let incoming = folder.join(format!("Demo.2020.{source}"));
+            let sub = root.join("caption.srt");
+            fs::write(&sub, "1\n00:00:00,050 --> 00:00:00,300\n你好\n").unwrap();
+            assert!(
+                Command::new("ffmpeg")
+                    .args([
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=s=256x144:r=5:d=10",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "anullsrc=r=48000:cl=stereo:d=10",
+                        "-i"
+                    ])
+                    .arg(&sub)
+                    .args([
+                        "-c:v",
+                        "mpeg4",
+                        "-c:a",
+                        "aac",
+                        "-c:s",
+                        if source == "mp4" { "mov_text" } else { "ass" },
+                        "-metadata:s:s:0",
+                        "language=chi"
+                    ])
+                    .arg(&incoming)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let mut st = app.read();
+            st["live"] = json!(true);
+            st["_upgrades"]["k"] = job(&item);
+            with_provider(json!([]), json!([task("upgrade-1", "stalledUP")]), || {
+                let result = run(app, &mut st, &item, "advance", "").unwrap();
+                assert_eq!(result["changed"], true, "{source} -> {dest}: {result}");
+            });
+            let out = probe(&path).unwrap();
+            assert_eq!(out["height"], 144);
+            assert_eq!(out["chinese"], true);
+            assert_eq!(out["codec"], probe(&incoming).unwrap()["codec"]);
+            let raw = fs::read(&path).unwrap();
+            if dest == "mkv" {
+                assert_eq!(&raw[..4], &[0x1a, 0x45, 0xdf, 0xa3]);
+            } else {
+                assert_eq!(&raw[4..8], b"ftyp");
+            }
+            item["fingerprint"] = json!(fingerprint(&path));
+            run(app, &mut st, &item, "restore", "upgrade-1").unwrap();
+            assert_eq!(fs::read(path).unwrap(), original);
+        });
+    }
+}
+
+const DELIVERED: &str = "af-22222222222222222222222222222222";
+
+fn copied(from: &Path, to: &Path) -> Value {
+    fs::write(from, "copy").unwrap();
+    fs::copy(from, to).unwrap();
+    json!([from, identity(from).unwrap(), to, identity(to).unwrap()])
+}
+
+fn publication(app: &Acquisition, root: &Path, stage: &str) -> Value {
+    let base = root.join(stage).join(DELIVERED);
+    fs::create_dir_all(&base).unwrap();
+    let copy = copied(&base.join("film.mkv"), &root.join("series/film.mkv"));
+    let mut st = app.read();
+    let hash = "a".repeat(40);
+    let j = json!({"tag":DELIVERED,"key":"s","state":"完成","kind":"series","n":1,"hash":hash,"_expected":hash,"url":format!("magnet:?xt=urn:btih:{hash}"),"path":copy[2],"_copies":[copy]});
+    st["jobs"] = json!({DELIVERED:j});
+    st["shows"]["s"] = json!({"kind":"series"});
+    st["history"]["s"]["1"] =
+        json!({"url":j["url"],"path":copy[2],"identity":&rows(&copy[3])[1..]});
+    cleanup::delivered(&mut st, &j);
+    st
+}
+
+#[test]
+fn cleans_completed_seasons_only_with_every_video_and_subtitle_in_the_library() {
+    with_media(|app, root, _| {
+        let mut st = publication(app, root, "stage");
+        let base = root.join("stage").join(DELIVERED);
+        let second = copied(&base.join("next.mkv"), &root.join("series/next.mkv"));
+        let caption = copied(&base.join("next.srt"), &root.join("series/next.srt"));
+        let files = json!([{"name":"film.mkv","size":4},{"name":"next.mkv","size":4},{"name":"next.srt","size":4}]);
+        let tasks = json!([task(DELIVERED, "stalledUP")]);
+        st["jobs"][DELIVERED]["_pack"] = json!({});
+        st["jobs"][DELIVERED]["_episodes"] = json!([1, 2]);
+        let mut missing = st.clone();
+        cleanup_run(app, &mut missing, tasks.clone(), files.clone(), false);
+        let parent = st["jobs"][DELIVERED].clone();
+        st["jobs"]["child"] = json!({"_parentTag":DELIVERED,"state":"完成","key":"s","url":parent["url"],"n":2,"path":second[2],"_copies":[caption,second]});
+        st["history"]["s"]["2"] =
+            json!({"url":parent["url"],"path":second[2],"identity":&rows(&second[3])[1..]});
+        for patch in [
+            json!({"tag":"changed"}),
+            json!({"hash":"wrong"}),
+            json!({"_expected":"wrong"}),
+            json!({"state":"异常"}),
+            json!({"url":"changed"}),
+            json!({"path":"wrong"}),
+            json!({"_copies":[]}),
+        ] {
+            let mut changed = st.clone();
+            merge(&mut changed["jobs"][DELIVERED], patch);
+            cleanup_run(app, &mut changed, tasks.clone(), files.clone(), false);
+        }
+        for case in [
+            "key",
+            "receipt",
+            "unsafe",
+            "foreign",
+            "outside",
+            "same",
+            "source",
+            "missing_sub",
+            "disk",
+            "duplicate",
+        ] {
+            let mut changed = st.clone();
+            let child = &mut changed["jobs"]["child"];
+            match case {
+                "key" => child["key"] = json!("different"),
+                "receipt" => changed["history"]["s"]["2"]["identity"] = json!([]),
+                "foreign" => child["_copies"][0][0] = json!(root.join("foreign.srt")),
+                "unsafe" => child["_copies"][0][0] = json!(base.join("../file")),
+                "outside" => child["_copies"][0][2] = json!(root.join("other.srt")),
+                "same" => child["_copies"][0][1] = caption[3].clone(),
+                "source" => child["_copies"][0][1] = json!([]),
+                "missing_sub" => child["_copies"][0][3] = json!([]),
+                "disk" => child["_copies"][1][2] = json!("bad"),
+                _ => child["n"] = json!(1),
+            }
+            cleanup_run(app, &mut changed, tasks.clone(), files.clone(), false);
+        }
+        let parts = base.join(format!(".{}.parts", "a".repeat(40)));
+        fs::write(&parts, "partial").unwrap();
+        cleanup_run(app, &mut st, tasks, files, true);
+        let mut tampered = st.clone();
+        tampered["_quality"]["cleanup"][DELIVERED]["retry"] = json!(0);
+        tampered["_quality"]["cleanup"][DELIVERED]["files"]["next.srt"] = json!([]);
+        cleanup_run(app, &mut tampered, json!([]), json!([]), false);
+        assert!(parts.exists());
+        st["_quality"]["cleanup"][DELIVERED]["retry"] = json!(0);
+        cleanup_run(app, &mut st, json!([]), json!([]), false);
+        assert!(!base.exists());
+        assert!(
+            root.join("series/film.mkv").exists()
+                && root.join("series/next.mkv").exists()
+                && root.join("series/next.srt").exists()
+        );
+        assert_eq!(st["jobs"]["child"]["state"], "完成");
+    });
+}
+
+#[test]
+fn requires_installed_upgrade_and_rollback_file_before_cleaning() {
+    with_media(|app, root, item| {
+        let mut st = app.read();
+        let mut j = job(&item);
+        merge(&mut j, json!({"tag":REJECTED,"_expected":"a".repeat(40)}));
+        let dest = root.join("movie/Demo.mkv");
+        let backup = dest.with_file_name(format!(".quality-{REJECTED}.bak"));
+        fs::rename(&dest, &backup).unwrap();
+        let base = root.join("stage").join(REJECTED);
+        fs::create_dir(&base).unwrap();
+        let copy = copied(&base.join("Demo.mkv"), &dest);
+        cleanup::published(&mut st, &j, "movie", copy.clone());
+        record(
+            &mut st,
+            "k",
+            &j["original"],
+            copy[3].clone(),
+            REJECTED,
+            false,
+        );
+        let files = json!([{"name":"Demo.mkv","size":4}]);
+        let tasks = json!([task(REJECTED, "stalledUP")]);
+        for key in ["tag", "current", "original"] {
+            let mut unsafe_state = st.clone();
+            unsafe_state["_revisions"]["k"][0][key] = json!("invalid");
+            cleanup_run(app, &mut unsafe_state, tasks.clone(), files.clone(), false);
+        }
+        fs::rename(&dest, dest.with_file_name("organized.mkv")).unwrap();
+        let mut changed = st.clone();
+        changed["_quality"]["cleanup"][REJECTED]["copy"][3] = json!([1, 2, 3, 4]);
+        changed["_revisions"]["k"][0]["current"] = json!([1, 2, 3, 4]);
+        cleanup_run(app, &mut changed, tasks.clone(), files.clone(), false);
+        cleanup_run(app, &mut st, tasks, files, true);
+        st["_quality"]["cleanup"][REJECTED]["retry"] = json!(0);
+        cleanup_run(app, &mut st, json!([]), json!([]), false);
+        assert!(!base.exists());
+        assert_eq!(identity(&backup).unwrap(), j["original"]);
+        assert_eq!(st["_revisions"]["k"][0]["current"], copy[3]);
+    });
+}
+
+#[test]
+fn xunlei_cleanup_rechecks_the_task_and_observes_actual_disk_removal() {
+    with_media(|app, root, _| {
+        let xl = root.join("xl");
+        fs::create_dir(&xl).unwrap();
+        fs::write(xl.join(".media-subscriptions-root"), "").unwrap();
+        let mut st = publication(app, root, "xl");
+        let hash = "a".repeat(40);
+        let base = xl.join(DELIVERED);
+        let qb = Qb::connect(1).unwrap();
+        st["jobs"][DELIVERED]["_xl"] = json!({"id":"task","digest":hash,"dest":"folder"});
+        with_env(
+            &[
+                ("XUNLEI_STAGE", xl.to_str().unwrap()),
+                ("XUNLEI_API_KEY", "test"),
+            ],
+            || {
+                for case in [
+                    "extra", "changed", "empty", "running", "complete", "waiting", "removed",
+                ] {
+                    let mut trial = st.clone();
+                    trial["_quality"]["cleanup"][DELIVERED]["retry"] = json!(0);
+                    match case {
+                        "extra" => fs::write(base.join("other"), "unrelated").unwrap(),
+                        "changed" => trial["jobs"][DELIVERED]["_copies"][0][1] = json!([]),
+                        "empty" => trial["jobs"][DELIVERED]["_xl"]["id"] = json!(""),
+                        "removed" => {
+                            fs::remove_file(base.join("film.mkv")).unwrap();
+                            fs::remove_dir(&base).unwrap();
+                        }
+                        _ => {}
+                    }
+                    with_http(
+                        move |req| match (req.method().as_str(), req.url().path()) {
+                            ("GET", "/v1/tasks/task") => reply(
+                                json!({"id":"task","destination_id":"folder","status":if case=="running"{"running"}else{"complete"},"url":format!("magnet:?xt=urn:btih:{}","a".repeat(40))}),
+                            ),
+                            ("DELETE", "/v1/tasks/task")
+                                if matches!(case, "complete" | "waiting") =>
+                            {
+                                assert_eq!(req.url().query(), Some("delete_files=true"));
+                                assert_eq!(
+                                    req.headers()["Idempotency-Key"],
+                                    format!("{DELIVERED}-cleanup")
+                                );
+                                reply(json!({"operation":{"status":"accepted"}}))
+                            }
+                            _ => panic!("unexpected request"),
+                        },
+                        || cleanup::tick(app, &qb, &mut trial).unwrap(),
+                    );
+                    if case == "extra" {
+                        fs::remove_file(base.join("other")).unwrap();
+                    }
+                    if matches!(case, "complete" | "waiting" | "removed") {
+                        st = trial;
+                    }
+                    assert_eq!(
+                        st["_quality"]["cleanup"][DELIVERED].is_null(),
+                        case == "removed"
+                    );
+                }
+            },
+        );
+        assert!(root.join("series/film.mkv").exists());
+    });
+}
+
+#[test]
+fn container_checks_leave_the_download_until_the_output_matches() {
+    with_media(|_, root, _| {
+        let src = root.join("stage/input.mkv");
+        video_duration(&src, "128x72", "10");
+        let current = probe(&src).unwrap();
+        let mut actual = current.clone();
+        actual["subtitleCodecs"] = json!(["ass"]);
+        let old = root.join("movie/Demo.mp4");
+        for extension in ["mov", "ts", "avi", "webm", "unknown"] {
+            let target = old.with_extension(extension);
+            let _ = subtitles::stage(&target, &src, &current, &actual, &Value::Null, true);
+            assert!(src.exists() && !target.exists());
+        }
+        actual["audioCount"] = json!(95);
+        actual["subtitleCodecs"] = json!(["dvd_subtitle"]);
+        assert!(subtitles::stage(&old, &src, &current, &actual, &Value::Null, true).is_err());
+        let input = root.join("stage/input.mp4");
+        video_duration(&input, "128x72", "10");
+        let mut actual = probe(&input).unwrap();
+        actual["subtitleCodecs"] = json!(["ass"]);
+        let _ = subtitles::stage(
+            &old.with_extension("mkv"),
+            &input,
+            &current,
+            &actual,
+            &Value::Null,
+            false,
+        );
+        assert!(input.exists() && src.exists());
+    });
+}
+
+#[test]
+fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
+    let mut queue =
+        json!({"live":true,"_upgrades":{"a":{},"b":{}},"_quality":{"retry":{"a":10,"b":2}}});
+    assert_eq!(plan(&mut queue, &json!({})).unwrap()["itemId"], "b");
+    with_media(|app, _, item| {
+        for case in [
+            "pausedDL",
+            "queuedDL",
+            "offline",
+            "recovered",
+            "stall",
+            "restart",
+            "unconfirmed",
+            "renewed",
+            "speed",
+            "missing",
+            "initial",
+            "changed_after_stop",
+            "resumed_after_stop",
+            "disabled",
+        ] {
+            let mut st = app.read();
+            st["live"] = json!(true);
+            let mut t = task("upgrade-1", "stalledDL");
+            t["dlspeed"] = json!(0);
+            let mut j = job(&item);
+            merge(
+                &mut j,
+                json!({"version":{"title":"Demo 4K"},"_expected":t["hash"],"_watch":{"since":now()-920,"last":now(),"point":recovery::point(&t)}}),
+            );
+            if matches!(case, "pausedDL" | "queuedDL") {
+                t["state"] = json!(case);
+            }
+            if case == "initial" {
+                j["_watch"] = Value::Null;
+            }
+            if matches!(
+                case,
+                "renewed" | "changed_after_stop" | "resumed_after_stop"
+            ) {
+                j["_stopping"] = json!(true);
+                if case == "changed_after_stop" {
+                    t["completed"] = json!(15);
+                }
+                if case == "resumed_after_stop" {
+                    t["dlspeed"] = json!(10);
+                }
+            }
+            if case == "restart" {
+                t["state"] = json!("stoppedDL");
+                j["_stopping"] = json!(true);
+            }
+            st["_upgrades"]["k"] = j;
+            let mut calls = 0;
+            let result = with_env(
+                &[(
+                    "QB_STALL_SECONDS",
+                    if case == "disabled" { "0" } else { "900" },
+                )],
+                || {
+                    with_http(
+                        move |req| match req.url().path() {
+                            "/api/v2/torrents/info" => {
+                                calls += 1;
+                                if calls == 2 && case == "missing" {
+                                    return reply(json!([]));
+                                }
+                                if calls == 2 && case == "speed" {
+                                    t["dlspeed"] = json!(1);
+                                }
+                                if calls == 2 && case == "recovered" {
+                                    t["downloaded"] = json!(1);
+                                }
+                                reply(json!([t]))
+                            }
+                            "/api/v2/transfer/info" => reply(
+                                json!({"connection_status": if case=="offline" {"disconnected"}else{"connected"}}),
+                            ),
+                            "/api/v2/torrents/stop"
+                                if matches!(case, "stall" | "unconfirmed" | "renewed") =>
+                            {
+                                if matches!(case, "stall" | "renewed") {
+                                    t["state"] = json!("stoppedDL");
+                                }
+                                reply(json!({}))
+                            }
+                            path => panic!("unexpected {case} {path}"),
+                        },
+                        || run(app, &mut st, &item, "advance", "").unwrap(),
+                    )
+                },
+            );
+            if matches!(case, "stall" | "restart" | "renewed") {
+                assert_eq!(result["retrying"], true);
+                assert!(st["_upgrades"]["k"].is_null());
+                assert_eq!(st["_quality"]["switch"]["k"]["count"], 1);
+                assert!(st["_quality"]["cleanup"].is_null());
+            } else {
+                assert_eq!(result["waiting"], true, "{case}");
+                assert!(st["_upgrades"]["k"].is_object());
+                assert_eq!(
+                    st["_upgrades"]["k"]["_stopping"] == true,
+                    case == "unconfirmed"
+                );
+                if !matches!(case, "unconfirmed" | "initial" | "missing") {
+                    assert!(st["_upgrades"]["k"]["_watch"].is_null());
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn failed_verification_retries_another_release_without_counting_the_item_twice() {
+    with_media(|app, root, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["remaining"] = json!(["k"]);
+        with_provider(json!([release(4000)]), json!([]), || {
+            run(app, &mut st, &item, "advance", "").unwrap()
+        });
+        let tag = s(&st["_upgrades"]["k"]["tag"]).to_owned();
+        let stage = root.join("stage").join(&tag);
+        fs::create_dir(&stage).unwrap();
+        video(&stage.join("Demo.2020.mkv"), "96x54");
+        let r = with_provider(json!([]), json!([task(&tag, "stalledUP")]), || {
+            run(app, &mut st, &item, "advance", "").unwrap()
+        });
+        assert_eq!(r["retrying"], true);
+        assert!(st["_quality"]["checked"].is_null());
+        assert!(st["_quality"]["cleanup"][&tag].is_object());
+        app.commit(&st).unwrap();
+        let mut st: Value = serde_json::from_slice(&fs::read(&app.path).unwrap()).unwrap();
+        let mut out = json!({});
+        snapshot(&st, &mut out);
+        assert_eq!(out["upgrades"][0]["state"], "换源重试");
+        assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "k");
+        let mut mirror = release(9000);
+        mirror["name"] = json!("Demo.2020.2160p.Mirror");
+        let mut same = release(8000);
+        same["infohash"] = json!("c".repeat(40));
+        same["name"] = json!("DEMO 2020 1080P");
+        let mut other = release(3000);
+        other["infohash"] = json!("b".repeat(40));
+        other["name"] = json!("Demo.2020.1080p.Other");
+        with_provider(json!([mirror, same, other]), json!([]), || {
+            run(app, &mut st, &item, "advance", "").unwrap()
+        });
+        assert_eq!(st["_upgrades"]["k"]["_expected"], "b".repeat(40));
+        let tag = s(&st["_upgrades"]["k"]["tag"]).to_owned();
+        let stage = root.join("stage").join(&tag);
+        fs::create_dir(&stage).unwrap();
+        video(&stage.join("Demo.2020.mkv"), "256x144");
+        let mut t = task(&tag, "stalledUP");
+        t["hash"] = json!("b".repeat(40));
+        let r = with_provider(json!([]), json!([t]), || {
+            run(app, &mut st, &item, "advance", "").unwrap()
+        });
+        assert_eq!(r["changed"], true);
+        assert_eq!(st["_quality"]["checked"], 1);
+        assert_eq!(st["_quality"]["upgraded"], 1);
+        assert!(st["_quality"]["switch"]["k"].is_null());
+        assert_eq!(
+            st["_quality"]["recent"][0]["version"]["title"],
+            other["name"]
+        );
+    });
+}
+
+#[test]
+fn retry_budget_and_torrent_identity_survive_new_links_and_manual_checks() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let hash = torrent_hash(TORRENT).unwrap();
+        let mut j = job(&item);
+        merge(
+            &mut j,
+            json!({"_expected":hash,"version":{"title":"Demo 2020 ４Ｋ"}}),
+        );
+        st["_upgrades"]["k"] = j.clone();
+        failover::reject(&mut st, "k", "核验未通过");
+        let h = &st["_quality"]["rejected"]["k"];
+        assert!(failover::excluded(
+            h,
+            &j["original"],
+            &j["ref"],
+            "DEMO.2020.4K",
+            ""
+        ));
+        assert!(!failover::excluded(
+            h,
+            &json!([]),
+            &j["ref"],
+            "DEMO 2020 4K",
+            &hash
+        ));
+        assert!(!failover::excluded(
+            h,
+            &j["original"],
+            &json!("other"),
+            "",
+            &hash
+        ));
+        j["url"] = json!("https://public.invalid/mirror.torrent");
+        j["version"]["title"] = json!("Demo alternate name");
+        with_http(
+            |req| {
+                assert_eq!(req.url().path(), "/mirror.torrent");
+                raw(TORRENT)
+            },
+            || {
+                assert_eq!(
+                    Qb::connect(1)
+                        .unwrap()
+                        .submit(app, &mut st, "k", j.clone(), &[]),
+                    Err(DUPLICATE)
+                );
+            },
+        );
+        for ch in ["b", "c"] {
+            j["_expected"] = json!(ch.repeat(40));
+            j["version"]["title"] = json!(format!("Demo {ch}"));
+            st["_upgrades"]["k"] = j.clone();
+            let r = failover::reject(&mut st, "k", "核验未通过");
+            if ch == "c" {
+                assert!(s(&r["reason"]).contains("已换源两次"));
+            }
+        }
+        assert_eq!(plan(&mut st, &json!({})).unwrap(), json!({}));
+        run(app, &mut st, &item, "upgrade", "").unwrap();
+        let mut old = release(9000);
+        old["infohash"] = json!(hash);
+        with_provider(json!([old]), json!([]), || {
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["reason"],
+                "未找到更优版本"
+            );
+        });
+        assert!(st["_upgrades"]["k"].is_null());
+    });
+}
+
+#[test]
+fn retries_stop_on_stale_bindings_and_exhaustion_and_skip_busy_hashes() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let mut j = job(&item);
+        merge(
+            &mut j,
+            json!({"_expected":"c".repeat(40),"version":{"title":"私密视频 2160p"}}),
+        );
+        st["_upgrades"]["k"] = j;
+        failover::reject(&mut st, "k", "核验未通过");
+        let h = &st["_quality"]["rejected"]["k"];
+        assert!(!failover::excluded(
+            h,
+            &h["original"],
+            &h["ref"],
+            "私密视频 2160p",
+            ""
+        ));
+        for field in ["original", "ref"] {
+            let mut changed = st.clone();
+            changed["_quality"]["rejected"]["k"][field] = json!("old");
+            assert_eq!(
+                run(app, &mut changed, &item, "advance", "").unwrap()["reason"],
+                "原文件已变动，停止换源"
+            );
+        }
+        with_http(
+            |_| Err("offline"),
+            || {
+                assert_eq!(
+                    run(app, &mut st.clone(), &item, "advance", "").unwrap()["reason"],
+                    "核验未通过，换源检索失败"
+                );
+            },
+        );
+        with_provider(
+            json!([release(4444)]),
+            json!([task("other", "stalledDL")]),
+            || {
+                assert_eq!(
+                    run(app, &mut st.clone(), &item, "advance", "").unwrap()["reason"],
+                    "核验未通过，没有其他合格版本"
+                );
+            },
+        );
+        with_http(
+            |req| match req.url().path() {
+                "/service/search" => reply(json!({"torrents":[release(4444)]})),
+                _ => Err("offline"),
+            },
+            || {
+                assert_eq!(
+                    run(app, &mut st.clone(), &item, "advance", "").unwrap()["reason"],
+                    "资源检查失败"
+                );
+            },
+        );
+        let mut next = release(1234);
+        next["name"] = json!("Demo.2020.1080p.Other");
+        next["infohash"] = json!("e".repeat(40));
+        with_provider(
+            json!([release(4444), next]),
+            json!([task("other", "stalledDL")]),
+            || run(app, &mut st, &item, "advance", "").unwrap(),
+        );
+        assert_eq!(st["_upgrades"]["k"]["_expected"], "e".repeat(40));
+        let tag = s(&st["_upgrades"]["k"]["tag"]).to_owned();
+        let mut t = task(&tag, "downloading");
+        t["hash"] = json!("e".repeat(40));
+        with_provider(json!([]), json!([t]), || {
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                true
+            );
+            st["_quality"]["manual"]["z"] = json!("Waiting");
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                false
+            );
+            st["_upgrades"]["second"] = json!({});
+            assert_eq!(
+                run(app, &mut st, &item, "advance", "").unwrap()["waiting"],
+                false
+            );
+            run(app, &mut st, &item, "cancel", &tag).unwrap();
+            assert!(st["_quality"]["switch"]["k"].is_null());
+        });
+    });
+}
+
+#[test]
+fn only_a_failed_candidate_can_trigger_automatic_replacement() {
+    with_media(|app, root, mut item| {
+        let folder = root.join("stage/upgrade-1");
+        fs::create_dir(&folder).unwrap();
+        let clip = folder.join("Demo.2020.mp4");
+        video_duration(&clip, "256x144", "5");
+        let path = root.join("movie/Demo.mkv");
+        fs::remove_file(&path).unwrap();
+        video_duration(&path, "128x72", "5");
+        for case in [
+            "manual_probe",
+            "manual_remux",
+            "lost_output",
+            "remux",
+            "changed_remux",
+            "changed_probe",
+        ] {
+            let tools = TempDir::new().unwrap();
+            let search = format!(
+                "{}:{}",
+                tools.path().display(),
+                std::env::var("PATH").unwrap()
+            );
+            let change = format!("printf x >> '{}'\nexit 1", path.display());
+            match case {
+                "changed_probe" | "manual_probe" => {
+                    let effect = if case == "changed_probe" {
+                        &change
+                    } else {
+                        "exit 1"
+                    };
+                    tool(
+                        tools.path(),
+                        "ffprobe",
+                        &format!(
+                            r#"for arg do last="$arg"; done
+case "$last" in *.mp4) {effect};; esac
+PATH="${{PATH#*:}}" exec ffprobe "$@""#
+                        ),
+                    );
+                }
+                "changed_remux" => tool(tools.path(), "ffmpeg", &change),
+                "lost_output" => tool(
+                    tools.path(),
+                    "ffmpeg",
+                    r#"for arg do last="$arg"; done
+rm "$last""#,
+                ),
+                _ => tool(tools.path(), "ffmpeg", "exit 1"),
+            }
+            item["fingerprint"] = json!(fingerprint(&path));
+            let mut j = job(&item);
+            merge(
+                &mut j,
+                json!({"checked":identity(&clip).unwrap(),"_expected":"a".repeat(40),"version":{"title":"Demo 1080p"}}),
+            );
+            let mut st = app.read();
+            st["live"] = json!(true);
+            st["_upgrades"]["k"] = j;
+            let op = match case {
+                "manual_probe" => "inspect",
+                "manual_remux" => "replace",
+                _ => "advance",
+            };
+            let r = with_env(&[("TEST_MEDIA_PATH", &search)], || {
+                with_provider(json!([]), json!([task("upgrade-1", "stalledUP")]), || {
+                    run(app, &mut st, &item, op, "upgrade-1")
+                })
+            });
+            match case {
+                "remux" => assert_eq!(r.unwrap()["retrying"], true),
+                "lost_output" => assert_eq!(r.unwrap()["waiting"], true),
+                "manual_probe" | "manual_remux" => assert!(r.is_err()),
+                _ => assert!(r.unwrap()["retrying"].is_null()),
+            }
+            assert_eq!(
+                st["_quality"]["rejected"]["k"].is_object(),
+                case == "remux",
+                "{case}"
+            );
+        }
+    });
+}

@@ -1,0 +1,1048 @@
+{
+  "full": {
+    "live": false,
+    "interval": 15,
+    "shows": {
+      "00000000000000000000000000000001": {
+        "image": "",
+        "updated": 0,
+        "kind": "movie",
+        "title": "灯塔：远航",
+        "enabled": true,
+        "notify": true,
+        "ref": "wikidata:Q123",
+        "originalTitle": "",
+        "source": "Wikidata",
+        "year": 2026,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000002": {
+        "image": "",
+        "updated": 0,
+        "kind": "series",
+        "title": "试播剧",
+        "enabled": true,
+        "notify": true,
+        "ref": "tvmaze:207",
+        "originalTitle": "",
+        "source": "TVmaze",
+        "year": 0,
+        "season": 2,
+        "total": 0,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000003": {
+        "image": "",
+        "updated": 0,
+        "kind": "anime",
+        "title": "夏天 第二季",
+        "enabled": true,
+        "notify": true,
+        "originalTitle": "",
+        "automatic": true,
+        "season": 2,
+        "feeds": [
+          {
+            "url": "https://anibt.net/rss/anime.xml?bgmId=123",
+            "offset": 0
+          }
+        ],
+        "bgm": 123,
+        "day": 0,
+        "total": 12,
+        "start": 1,
+        "end": 0,
+        "skip": [],
+        "include": [],
+        "exclude": [
+          "720[Pp]",
+          "\\d-\\d",
+          "合集",
+          "特别篇",
+          "1280x720",
+          "1920x720"
+        ],
+        "prefer": [
+          "CHS|简",
+          "内封",
+          "HEVC|265",
+          "MKV"
+        ],
+        "upgrade": false,
+        "renew": false,
+        "wait": 0,
+        "limit": 0,
+        "locked": [],
+        "groups": [],
+        "ceiling": 0,
+        "corrections": {}
+      },
+      "00000000000000000000000000000004": {
+        "image": "",
+        "updated": 0,
+        "kind": "av",
+        "title": "ZZZ-005",
+        "enabled": true,
+        "notify": false,
+        "ref": "av:ZZZ-005",
+        "originalTitle": "",
+        "source": "JavDB / JavBus",
+        "year": 0,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      }
+    },
+    "status": {},
+    "jobs": {},
+    "history": {},
+    "events": [
+      {
+        "at": 1777777777,
+        "text": "夏天 第二季 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "试播剧 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "灯塔：远航 · 保存订阅"
+      }
+    ],
+    "seen": {},
+    "outbox": [],
+    "notes": {},
+    "templates": {},
+    "people": [
+      {
+        "key": "00000000000000000000000000000009",
+        "kind": "movie",
+        "role": "director",
+        "ref": "tmdb:102",
+        "name": "导演甲",
+        "enabled": true,
+        "at": 1777777777.25,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000a",
+        "kind": "series",
+        "role": "actor",
+        "ref": "tvmaze:305",
+        "name": "演员乙",
+        "enabled": true,
+        "at": 1777777777.5,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000b",
+        "kind": "av",
+        "role": "actress",
+        "ref": "javdatabase:fixture-person",
+        "name": "示例甲",
+        "enabled": true,
+        "at": 1777777777.75,
+        "added": 0,
+        "error": "",
+        "creditFilter": "solo",
+        "includeFC2": true
+      }
+    ],
+    "inventory": {},
+    "qualityScan": {
+      "month": "2026-05",
+      "total": 7,
+      "checked": 6,
+      "pending": 2,
+      "upgraded": 1,
+      "failed": 2
+    },
+    "upgrades": [
+      {
+        "tag": "upgrade-a",
+        "movieId": "movie-a",
+        "at": 1777777775,
+        "title": "片名甲",
+        "state": "核验中",
+        "progress": 0.5,
+        "speed": 2048,
+        "version": {
+          "title": "Demo.2026.1080p",
+          "height": 1080
+        }
+      },
+      {
+        "movieId": "movie-b",
+        "title": "片名乙",
+        "at": 0,
+        "tag": "queued-movie-b",
+        "state": "排队检查",
+        "progress": 0,
+        "speed": 0,
+        "version": {
+          "title": ""
+        }
+      },
+      {
+        "movieId": "movie-d",
+        "tag": "result-movie-d",
+        "at": 1777777776,
+        "title": "片名丁",
+        "state": "已升级",
+        "version": {
+          "title": "Demo.2160p"
+        },
+        "speed": 0,
+        "progress": 1
+      }
+    ],
+    "items": [
+      {
+        "id": "00000000000000000000000000000004",
+        "kind": "av",
+        "typeName": "AV 番号",
+        "title": "ZZZ-005",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000003",
+        "kind": "anime",
+        "typeName": "番剧",
+        "title": "夏天 第二季",
+        "image": "",
+        "progress": "—",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true
+      },
+      {
+        "id": "00000000000000000000000000000001",
+        "kind": "movie",
+        "typeName": "电影",
+        "title": "灯塔：远航 (2026)",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000002",
+        "kind": "series",
+        "typeName": "电视剧",
+        "title": "试播剧 · 第 2 季",
+        "image": "",
+        "progress": "等待检查",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      }
+    ],
+    "sources": {
+      "movie": "Wikidata · Torrents.csv",
+      "series": "TVmaze · Torrents.csv",
+      "av": "JavDB / JavBus"
+    },
+    "anibt": {
+      "connected": false
+    },
+    "downloader": null,
+    "kinds": [
+      "anime",
+      "movie",
+      "series",
+      "av"
+    ],
+    "preview": true
+  },
+  "compact": {
+    "live": false,
+    "interval": 15,
+    "events": [
+      {
+        "at": 1777777777,
+        "text": "夏天 第二季 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "试播剧 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "灯塔：远航 · 保存订阅"
+      }
+    ],
+    "shows": {
+      "00000000000000000000000000000001": {
+        "image": "",
+        "updated": 0,
+        "kind": "movie",
+        "title": "灯塔：远航",
+        "enabled": true,
+        "notify": true,
+        "ref": "wikidata:Q123",
+        "originalTitle": "",
+        "source": "Wikidata",
+        "year": 2026,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000002": {
+        "image": "",
+        "updated": 0,
+        "kind": "series",
+        "title": "试播剧",
+        "enabled": true,
+        "notify": true,
+        "ref": "tvmaze:207",
+        "originalTitle": "",
+        "source": "TVmaze",
+        "year": 0,
+        "season": 2,
+        "total": 0,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000003": {
+        "image": "",
+        "updated": 0,
+        "kind": "anime",
+        "title": "夏天 第二季",
+        "enabled": true,
+        "notify": true,
+        "originalTitle": "",
+        "automatic": true,
+        "season": 2,
+        "feeds": [
+          {
+            "url": "https://anibt.net/rss/anime.xml?bgmId=123",
+            "offset": 0
+          }
+        ],
+        "bgm": 123,
+        "day": 0,
+        "total": 12,
+        "start": 1,
+        "end": 0,
+        "skip": [],
+        "include": [],
+        "exclude": [
+          "720[Pp]",
+          "\\d-\\d",
+          "合集",
+          "特别篇",
+          "1280x720",
+          "1920x720"
+        ],
+        "prefer": [
+          "CHS|简",
+          "内封",
+          "HEVC|265",
+          "MKV"
+        ],
+        "upgrade": false,
+        "renew": false,
+        "wait": 0,
+        "limit": 0,
+        "locked": [],
+        "groups": [],
+        "ceiling": 0,
+        "corrections": {}
+      },
+      "00000000000000000000000000000004": {
+        "image": "",
+        "updated": 0,
+        "kind": "av",
+        "title": "ZZZ-005",
+        "enabled": true,
+        "notify": false,
+        "ref": "av:ZZZ-005",
+        "originalTitle": "",
+        "source": "JavDB / JavBus",
+        "year": 0,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      }
+    },
+    "people": [
+      {
+        "key": "00000000000000000000000000000009",
+        "kind": "movie",
+        "role": "director",
+        "ref": "tmdb:102",
+        "name": "导演甲",
+        "enabled": true,
+        "at": 1777777777.25,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000a",
+        "kind": "series",
+        "role": "actor",
+        "ref": "tvmaze:305",
+        "name": "演员乙",
+        "enabled": true,
+        "at": 1777777777.5,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000b",
+        "kind": "av",
+        "role": "actress",
+        "ref": "javdatabase:fixture-person",
+        "name": "示例甲",
+        "enabled": true,
+        "at": 1777777777.75,
+        "added": 0,
+        "error": "",
+        "creditFilter": "solo",
+        "includeFC2": true
+      }
+    ],
+    "jobs": {},
+    "qualityScan": {
+      "month": "2026-05",
+      "total": 7,
+      "checked": 6,
+      "pending": 2,
+      "upgraded": 1,
+      "failed": 2
+    },
+    "upgrades": [
+      {
+        "tag": "upgrade-a",
+        "movieId": "movie-a",
+        "at": 1777777775,
+        "title": "片名甲",
+        "state": "核验中",
+        "progress": 0.5,
+        "speed": 2048,
+        "version": {
+          "title": "Demo.2026.1080p",
+          "height": 1080
+        }
+      },
+      {
+        "movieId": "movie-b",
+        "title": "片名乙",
+        "at": 0,
+        "tag": "queued-movie-b",
+        "state": "排队检查",
+        "progress": 0,
+        "speed": 0,
+        "version": {
+          "title": ""
+        }
+      },
+      {
+        "movieId": "movie-d",
+        "tag": "result-movie-d",
+        "at": 1777777776,
+        "title": "片名丁",
+        "state": "已升级",
+        "version": {
+          "title": "Demo.2160p"
+        },
+        "speed": 0,
+        "progress": 1
+      }
+    ],
+    "items": [
+      {
+        "id": "00000000000000000000000000000004",
+        "kind": "av",
+        "typeName": "AV 番号",
+        "title": "ZZZ-005",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000003",
+        "kind": "anime",
+        "typeName": "番剧",
+        "title": "夏天 第二季",
+        "image": "",
+        "progress": "—",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true
+      },
+      {
+        "id": "00000000000000000000000000000001",
+        "kind": "movie",
+        "typeName": "电影",
+        "title": "灯塔：远航 (2026)",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000002",
+        "kind": "series",
+        "typeName": "电视剧",
+        "title": "试播剧 · 第 2 季",
+        "image": "",
+        "progress": "等待检查",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      }
+    ],
+    "sources": {
+      "movie": "Wikidata · Torrents.csv",
+      "series": "TVmaze · Torrents.csv",
+      "av": "JavDB / JavBus"
+    },
+    "anibt": {
+      "connected": false
+    },
+    "downloader": null,
+    "kinds": [
+      "anime",
+      "movie",
+      "series",
+      "av"
+    ],
+    "preview": true
+  },
+  "readiness": {
+    "live": false,
+    "interval": 15,
+    "shows": {
+      "00000000000000000000000000000001": {
+        "image": "",
+        "updated": 0,
+        "kind": "movie",
+        "title": "灯塔：远航",
+        "enabled": true,
+        "notify": true,
+        "ref": "wikidata:Q123",
+        "originalTitle": "",
+        "source": "Wikidata",
+        "year": 2026,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000002": {
+        "image": "",
+        "updated": 0,
+        "kind": "series",
+        "title": "试播剧",
+        "enabled": true,
+        "notify": true,
+        "ref": "tvmaze:207",
+        "originalTitle": "",
+        "source": "TVmaze",
+        "year": 0,
+        "season": 2,
+        "total": 0,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000003": {
+        "image": "",
+        "updated": 0,
+        "kind": "anime",
+        "title": "夏天 第二季",
+        "enabled": true,
+        "notify": true,
+        "originalTitle": "",
+        "automatic": true,
+        "season": 2,
+        "feeds": [
+          {
+            "url": "https://anibt.net/rss/anime.xml?bgmId=123",
+            "offset": 0
+          }
+        ],
+        "bgm": 123,
+        "day": 0,
+        "total": 12,
+        "start": 1,
+        "end": 0,
+        "skip": [],
+        "include": [],
+        "exclude": [
+          "720[Pp]",
+          "\\d-\\d",
+          "合集",
+          "特别篇",
+          "1280x720",
+          "1920x720"
+        ],
+        "prefer": [
+          "CHS|简",
+          "内封",
+          "HEVC|265",
+          "MKV"
+        ],
+        "upgrade": false,
+        "renew": false,
+        "wait": 0,
+        "limit": 0,
+        "locked": [],
+        "groups": [],
+        "ceiling": 0,
+        "corrections": {}
+      },
+      "00000000000000000000000000000004": {
+        "image": "",
+        "updated": 0,
+        "kind": "av",
+        "title": "ZZZ-005",
+        "enabled": true,
+        "notify": false,
+        "ref": "av:ZZZ-005",
+        "originalTitle": "",
+        "source": "JavDB / JavBus",
+        "year": 0,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      }
+    },
+    "status": {},
+    "jobs": {},
+    "history": {},
+    "events": [
+      {
+        "at": 1777777777,
+        "text": "夏天 第二季 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "试播剧 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "灯塔：远航 · 保存订阅"
+      }
+    ],
+    "seen": {},
+    "outbox": [],
+    "notes": {},
+    "templates": {},
+    "people": [
+      {
+        "key": "00000000000000000000000000000009",
+        "kind": "movie",
+        "role": "director",
+        "ref": "tmdb:102",
+        "name": "导演甲",
+        "enabled": true,
+        "at": 1777777777.25,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000a",
+        "kind": "series",
+        "role": "actor",
+        "ref": "tvmaze:305",
+        "name": "演员乙",
+        "enabled": true,
+        "at": 1777777777.5,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000b",
+        "kind": "av",
+        "role": "actress",
+        "ref": "javdatabase:fixture-person",
+        "name": "示例甲",
+        "enabled": true,
+        "at": 1777777777.75,
+        "added": 0,
+        "error": "",
+        "creditFilter": "solo",
+        "includeFC2": true
+      }
+    ],
+    "inventory": {},
+    "qualityScan": {
+      "month": "2026-05",
+      "total": 7,
+      "checked": 6,
+      "pending": 2,
+      "upgraded": 1,
+      "failed": 2
+    },
+    "upgrades": [
+      {
+        "tag": "upgrade-a",
+        "movieId": "movie-a",
+        "at": 1777777775,
+        "title": "片名甲",
+        "state": "核验中",
+        "progress": 0.5,
+        "speed": 2048,
+        "version": {
+          "title": "Demo.2026.1080p",
+          "height": 1080
+        }
+      },
+      {
+        "movieId": "movie-b",
+        "title": "片名乙",
+        "at": 0,
+        "tag": "queued-movie-b",
+        "state": "排队检查",
+        "progress": 0,
+        "speed": 0,
+        "version": {
+          "title": ""
+        }
+      },
+      {
+        "movieId": "movie-d",
+        "tag": "result-movie-d",
+        "at": 1777777776,
+        "title": "片名丁",
+        "state": "已升级",
+        "version": {
+          "title": "Demo.2160p"
+        },
+        "speed": 0,
+        "progress": 1
+      }
+    ],
+    "_deliveries": {},
+    "items": [
+      {
+        "id": "00000000000000000000000000000004",
+        "kind": "av",
+        "typeName": "AV 番号",
+        "title": "ZZZ-005",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000003",
+        "kind": "anime",
+        "typeName": "番剧",
+        "title": "夏天 第二季",
+        "image": "",
+        "progress": "—",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true
+      },
+      {
+        "id": "00000000000000000000000000000001",
+        "kind": "movie",
+        "typeName": "电影",
+        "title": "灯塔：远航 (2026)",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000002",
+        "kind": "series",
+        "typeName": "电视剧",
+        "title": "试播剧 · 第 2 季",
+        "image": "",
+        "progress": "等待检查",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      }
+    ],
+    "sources": {
+      "movie": "Wikidata · Torrents.csv",
+      "series": "TVmaze · Torrents.csv",
+      "av": "JavDB / JavBus"
+    },
+    "anibt": {
+      "connected": false
+    },
+    "downloader": null,
+    "kinds": [
+      "anime",
+      "movie",
+      "series",
+      "av"
+    ],
+    "preview": true
+  },
+  "public": {
+    "live": false,
+    "interval": 15,
+    "shows": {
+      "00000000000000000000000000000001": {
+        "image": "",
+        "updated": 0,
+        "kind": "movie",
+        "title": "灯塔：远航",
+        "enabled": true,
+        "notify": true,
+        "ref": "wikidata:Q123",
+        "originalTitle": "",
+        "source": "Wikidata",
+        "year": 2026,
+        "season": 1,
+        "total": 1,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000002": {
+        "image": "",
+        "updated": 0,
+        "kind": "series",
+        "title": "试播剧",
+        "enabled": true,
+        "notify": true,
+        "ref": "tvmaze:207",
+        "originalTitle": "",
+        "source": "TVmaze",
+        "year": 0,
+        "season": 2,
+        "total": 0,
+        "skip": [],
+        "bgm": 0,
+        "day": 0
+      },
+      "00000000000000000000000000000003": {
+        "image": "",
+        "updated": 0,
+        "kind": "anime",
+        "title": "夏天 第二季",
+        "enabled": true,
+        "notify": true,
+        "originalTitle": "",
+        "automatic": true,
+        "season": 2,
+        "feeds": [
+          {
+            "url": "https://anibt.net/rss/anime.xml?bgmId=123",
+            "offset": 0
+          }
+        ],
+        "bgm": 123,
+        "day": 0,
+        "total": 12,
+        "start": 1,
+        "end": 0,
+        "skip": [],
+        "include": [],
+        "exclude": [
+          "720[Pp]",
+          "\\d-\\d",
+          "合集",
+          "特别篇",
+          "1280x720",
+          "1920x720"
+        ],
+        "prefer": [
+          "CHS|简",
+          "内封",
+          "HEVC|265",
+          "MKV"
+        ],
+        "upgrade": false,
+        "renew": false,
+        "wait": 0,
+        "limit": 0,
+        "locked": [],
+        "groups": [],
+        "ceiling": 0,
+        "corrections": {}
+      }
+    },
+    "status": {},
+    "jobs": {},
+    "history": {},
+    "events": [
+      {
+        "at": 1777777777,
+        "text": "夏天 第二季 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "试播剧 · 保存订阅"
+      },
+      {
+        "at": 1777777777,
+        "text": "灯塔：远航 · 保存订阅"
+      }
+    ],
+    "seen": {},
+    "outbox": [],
+    "notes": {},
+    "templates": {},
+    "people": [
+      {
+        "key": "00000000000000000000000000000009",
+        "kind": "movie",
+        "role": "director",
+        "ref": "tmdb:102",
+        "name": "导演甲",
+        "enabled": true,
+        "at": 1777777777.25,
+        "added": 0,
+        "error": ""
+      },
+      {
+        "key": "0000000000000000000000000000000a",
+        "kind": "series",
+        "role": "actor",
+        "ref": "tvmaze:305",
+        "name": "演员乙",
+        "enabled": true,
+        "at": 1777777777.5,
+        "added": 0,
+        "error": ""
+      }
+    ],
+    "inventory": {},
+    "qualityScan": {
+      "month": "2026-05",
+      "total": 7,
+      "checked": 6,
+      "pending": 2,
+      "upgraded": 1,
+      "failed": 2
+    },
+    "upgrades": [
+      {
+        "tag": "upgrade-a",
+        "movieId": "movie-a",
+        "at": 1777777775,
+        "title": "片名甲",
+        "state": "核验中",
+        "progress": 0.5,
+        "speed": 2048,
+        "version": {
+          "title": "Demo.2026.1080p",
+          "height": 1080
+        }
+      },
+      {
+        "movieId": "movie-b",
+        "title": "片名乙",
+        "at": 0,
+        "tag": "queued-movie-b",
+        "state": "排队检查",
+        "progress": 0,
+        "speed": 0,
+        "version": {
+          "title": ""
+        }
+      },
+      {
+        "movieId": "movie-d",
+        "tag": "result-movie-d",
+        "at": 1777777776,
+        "title": "片名丁",
+        "state": "已升级",
+        "version": {
+          "title": "Demo.2160p"
+        },
+        "speed": 0,
+        "progress": 1
+      }
+    ],
+    "items": [
+      {
+        "id": "00000000000000000000000000000003",
+        "kind": "anime",
+        "typeName": "番剧",
+        "title": "夏天 第二季",
+        "image": "",
+        "progress": "—",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true
+      },
+      {
+        "id": "00000000000000000000000000000001",
+        "kind": "movie",
+        "typeName": "电影",
+        "title": "灯塔：远航 (2026)",
+        "image": "",
+        "progress": "等待入库",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      },
+      {
+        "id": "00000000000000000000000000000002",
+        "kind": "series",
+        "typeName": "电视剧",
+        "title": "试播剧 · 第 2 季",
+        "image": "",
+        "progress": "等待检查",
+        "updated": 0,
+        "status": "订阅中",
+        "enabled": true,
+        "hint": "使用「模拟检查」查看匹配结果。"
+      }
+    ],
+    "sources": {
+      "movie": "Wikidata · Torrents.csv",
+      "series": "TVmaze · Torrents.csv"
+    },
+    "anibt": {
+      "connected": false
+    },
+    "downloader": null,
+    "kinds": [
+      "anime",
+      "movie",
+      "series"
+    ],
+    "preview": true
+  }
+}

@@ -170,10 +170,17 @@ deploy = workflow.parents[2] / "deploy"
 dockerfile = (deploy / "Dockerfile").read_text()
 assert "COPY --from=ui /src/web/dist/ /" in dockerfile
 assert "COPY --from=web-assets / ./web/dist" in dockerfile
-for service in ("translation", "subscriptions"):
-    assert [line for line in dockerfile.splitlines() if f"server/{service}" in line] == [
-        f"COPY server/{service}/core/ {service}/core/"
+assert [line for line in dockerfile.splitlines() if "server/translation" in line] == [
+    "COPY server/translation/core/ translation/core/"
+]
+for package in ("acquisition", "subscriptions"):
+    expected = [
+        f"COPY server/{package}/Cargo.toml server/{package}/build.rs {package}/",
+        f"COPY server/{package}/src/ {package}/src/",
     ]
+    if package == "subscriptions":
+        expected.insert(1, "COPY server/subscriptions/core/ subscriptions/core/")
+    assert [line for line in dockerfile.splitlines() if f"server/{package}" in line] == expected
 for config in deploy.glob("compose*.yaml"):
     for service, settings in yaml.safe_load(config.read_text())["services"].items():
         if service in services:

@@ -1,0 +1,241 @@
+use super::summary;
+use crate::{s, support::with_env, tests::service};
+use serde_json::{Value, json};
+use tempfile::tempdir;
+
+#[test]
+fn summary_distinguishes_release_download_pause_and_completion() {
+    let future = json!({"kind":"movie","enabled":true,"releaseDate":"2999-01-01"});
+    let movie = json!({"kind":"movie","title":"A","enabled":true});
+    let series = json!({"kind":"series","season":2});
+    let paused = json!({"kind":"movie","enabled":false});
+    let error = json!({"x":{"key":"k","state":"异常"}});
+    let downloading = json!({"x":{"key":"k","state":"排队"}});
+    let empty = json!({});
+    for (show, info, jobs, status, progress, hint) in [
+        (
+            &future,
+            json!({}),
+            &empty,
+            "待发行",
+            "2999-01-01 发行",
+            "发行日起",
+        ),
+        (&future, json!({}), &error, "异常", "等待入库", "运行记录"),
+        (
+            &future,
+            json!({"finished":true,"available":true}),
+            &empty,
+            "已完成",
+            "已入库",
+            "已确认",
+        ),
+        (
+            &movie,
+            json!({}),
+            &downloading,
+            "下载中",
+            "等待入库",
+            "完成后",
+        ),
+        (
+            &movie,
+            json!({"errors":["error"]}),
+            &empty,
+            "异常",
+            "等待入库",
+            "运行记录",
+        ),
+        (
+            &series,
+            json!({"errors":["无法核实该季已播集数，稍后再试"]}),
+            &empty,
+            "异常",
+            "等待检查",
+            "暂停本次匹配",
+        ),
+        (
+            &series,
+            json!({"finished":true,"have":[1]}),
+            &empty,
+            "已完成",
+            "已入库 1 集",
+            "按本季",
+        ),
+        (
+            &paused,
+            json!({"progressLabel":"A"}),
+            &empty,
+            "已暂停",
+            "A",
+            "恢复订阅",
+        ),
+    ] {
+        let view = summary("k", show, &info, jobs, false);
+        assert_eq!(view["status"], status);
+        assert_eq!(view["progress"], progress);
+        assert!(s(&view["hint"]).contains(hint), "{view}");
+    }
+    let disabled = summary(
+        "k",
+        &json!({"kind":"movie","enabled":false}),
+        &empty,
+        &empty,
+        false,
+    );
+    assert_eq!(disabled["status"], "已暂停");
+}
+
+#[test]
+fn hints_explain_missing_episodes_and_preview_results() {
+    let anime = json!({"kind":"anime"});
+    let series = json!({"kind":"series"});
+    let movie = json!({"kind":"movie"});
+    for (show, info, preview, hint) in [
+        (&anime, json!({"gaps":[1]}), false, "第 1 集"),
+        (
+            &anime,
+            json!({"gaps":[1,2,3,4,5,6,7,8,9],"backfillPending":true}),
+            true,
+            "8 等",
+        ),
+        (&movie, json!({}), true, "模拟检查"),
+        (&movie, json!({}), false, "等待调度"),
+        (
+            &series,
+            json!({"at":1,"matches":[1]}),
+            true,
+            "模拟匹配到 1 集",
+        ),
+        (&movie, json!({"at":1,"matches":[1]}), true, "模拟匹配成功"),
+        (&series, json!({"at":1}), true, "暂无确认"),
+        (
+            &series,
+            json!({"at":1,"aired":[1],"gaps":[1]}),
+            false,
+            "暂未匹配到",
+        ),
+        (
+            &series,
+            json!({"at":1,"aired":[1],"gaps":[1],"selected":true}),
+            false,
+            "待补第 1 集",
+        ),
+        (
+            &series,
+            json!({"at":1,"aired":[1],"gaps":[1],"backfillPending":true}),
+            false,
+            "待补第 1 集",
+        ),
+        (
+            &series,
+            json!({"at":1,"aired":[1],"gaps":[1,2,3,4,5,6,7]}),
+            true,
+            "等 7",
+        ),
+        (&series, json!({"at":1,"aired":[1]}), false, "已跟上"),
+        (&movie, json!({"at":1}), true, "模拟未找到"),
+        (&movie, json!({"at":1,"selected":true}), false, "等待提交"),
+        (&movie, json!({"at":1}), false, "尚未找到"),
+    ] {
+        let view = summary("k", show, &info, &Value::Null, preview);
+        assert!(s(&view["hint"]).contains(hint), "{view}");
+    }
+    let info = json!({"have":[1],"gaps":[3],"displayTotal":4});
+    assert_eq!(
+        summary("k", &anime, &info, &Value::Null, false)["progress"],
+        "1 / 4 集"
+    );
+}
+
+#[test]
+fn snapshot_limits_private_records_and_projects_people_and_sources() {
+    let temp = tempdir().unwrap();
+    let app = service(&temp, false, true);
+    let mut st = app.read();
+    st["people"] =
+        json!({"a":{"kind":"av","name":"Person","secret":"hidden"},"b":{"kind":"movie"}});
+    st["shows"] = json!({"a":{"kind":"av"},"b":{"kind":"anime"},"c":{"kind":"movie"}});
+    st["jobs"] = json!({"a":{"key":"a","error":"hidden"},"other":{"kind":"av","key":"c"},"anonymous":{"key":"a","kind":"movie","title":"hidden"},"b":null});
+    st["seen"]["b"] = json!(42);
+    st["history"]["b"] = json!({"1":{}});
+    st["avSource"] = json!("torrents-csv");
+    app.commit(&st).unwrap();
+    with_env(&[("AV_SOURCE", "multi")], || {
+        assert!(app.snapshot(&json!({}))["avSource"].is_null());
+        assert_eq!(super::av_mode(&st), "multi");
+        with_env(
+            &[
+                ("AV_LIBRARY", "/private"),
+                ("VIDEO_SEASON_PACKS", "1"),
+                ("VIDEO_INTERNET_ARCHIVE", "1"),
+            ],
+            || {
+                assert_eq!(super::av_mode(&st), "torrents-csv");
+                let view = app.snapshot(&json!({"_credits":true}));
+                assert_eq!(view["people"].as_array().unwrap().len(), 1);
+                assert!(view["shows"].get("a").is_none());
+                assert!(view["jobs"].get("a").is_none());
+                assert!(view["sources"].get("av").is_none());
+                assert_eq!(view["kinds"], json!(["anime", "movie", "series"]));
+                assert!(s(&view["sources"]["series"]).contains("Anime Garden"));
+                assert!(s(&view["sources"]["movie"]).contains("Internet Archive"));
+                assert!(!view.to_string().contains("hidden"));
+                assert_eq!(view["seen"]["b"], 42);
+                assert_eq!(view["history"]["b"], st["history"]["b"]);
+                assert!(view["jobs"].get("other").is_none());
+            },
+        );
+    });
+    let public_temp = tempdir().unwrap();
+    let public = service(&public_temp, false, false);
+    public.commit(&st).unwrap();
+    let view = public.snapshot(&json!({}));
+    assert_eq!(view["people"], json!([{"kind":"movie","key":"b"}]));
+}
+
+#[test]
+fn readiness_needs_consistent_job_ownership_path_url_and_identity() {
+    let temp = tempdir().unwrap();
+    let app = service(&temp, true, false);
+    let mut st = app.read();
+    st["shows"]["k"] = json!({"kind":"movie"});
+    st["jobs"]["t"] =
+        json!({"kind":"movie","tag":"t","key":"k","state":"完成","n":1,"path":"x","url":"url"});
+    st["history"]["k"]["1"] = json!({"device":1,"identity":[2,3,4],"path":"x","url":"url"});
+    st["history"]["k"]["1"]["_organized"] = json!("灯塔.mkv");
+    app.commit(&st).unwrap();
+    let keys = json!({"2:3:0:4":true});
+    assert_eq!(app.organized_paths(&keys), json!({"2:3:0:4":"灯塔.mkv"}));
+    assert_eq!(app.organized_paths(&json!({"2:3:0:5":true})), json!({}));
+    let request = json!({"_readiness":true});
+    assert_eq!(
+        app.snapshot(&request)["_deliveries"]["t"],
+        json!([1, 2, 3, 4])
+    );
+    for (field, bad) in [
+        ("tag", json!("other")),
+        ("kind", json!("series")),
+        ("kind", json!("anime")),
+        ("path", json!("y")),
+        ("url", json!("diff")),
+        ("state", json!("取消")),
+    ] {
+        let mut invalid = st.clone();
+        invalid["jobs"]["t"][field] = bad;
+        app.commit(&invalid).unwrap();
+        assert_eq!(app.snapshot(&request)["_deliveries"], json!({}), "{field}");
+    }
+    for (field, bad) in [
+        ("url", json!("")),
+        ("path", json!("")),
+        ("device", json!(-1)),
+        ("identity", json!([1])),
+        ("identity", json!([1, 0, 2])),
+    ] {
+        let mut invalid = st.clone();
+        invalid["history"]["k"]["1"][field] = bad;
+        app.commit(&invalid).unwrap();
+        assert_eq!(app.snapshot(&request)["_deliveries"], json!({}), "{field}");
+    }
+}

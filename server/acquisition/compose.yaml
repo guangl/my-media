@@ -1,0 +1,34 @@
+services:
+  media-subscriptions:
+    build:
+      context: .
+      additional_contexts:
+        organizer: ../organizer
+        discovery: ../subscriptions
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
+    ports: ["127.0.0.1:8879:8879"]
+    environment:
+      TOKEN: ${TOKEN:?}
+      QB_URL: ${QB_URL:?}
+      QB_USER: ${QB_USER:-}
+      QB_PASSWORD: ${QB_PASSWORD:-}
+      QB_STAGE: ${QB_STAGE:-/downloads/media-subscriptions}
+      QB_STALL_SECONDS: ${QB_STALL_SECONDS:-900}
+      QB_RETRY_SECONDS: ${QB_RETRY_SECONDS:-900}
+      MYMEDIA_METADATA_URL: ${MYMEDIA_METADATA_URL:-}
+      MYMEDIA_METADATA_TOKEN: ${MYMEDIA_METADATA_TOKEN:-}
+      MYMEDIA_METADATA_TMDB: ${MYMEDIA_METADATA_TMDB:-0}
+      MYMEDIA_TRANSLATION_URL: ${MYMEDIA_TRANSLATION_URL:-}
+      MYMEDIA_TRANSLATION_TOKEN: ${MYMEDIA_TRANSLATION_TOKEN:-}
+      WEBHOOK: ${WEBHOOK:-}
+      WEBHOOK_AUTHORIZATION: ${WEBHOOK_AUTHORIZATION:-}
+      WEBHOOK_TAG: ${WEBHOOK_TAG:-}
+      LIBRARY: /library
+      STAGE: /stage
+      STATE: /data/state.json
+      TZ: Asia/Shanghai
+    volumes:
+      - ${LIBRARY:?}:/library
+      - ${STAGE:?}:/stage
+      - ./data:/data

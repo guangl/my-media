@@ -20,6 +20,11 @@ server/disc/.cache/clangd/
 server/translation/*
 !server/translation/core/
 !server/translation/core/**
+server/acquisition/*
+!server/acquisition/src/
+!server/acquisition/src/**
+!server/acquisition/Cargo.toml
+!server/acquisition/build.rs
 server/subscriptions/*
 !server/subscriptions/core/
 !server/subscriptions/core/**

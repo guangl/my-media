@@ -1,6 +1,6 @@
 [workspace]
 members = ["app", "crates/*"]
-exclude = ["subtitles", "inspector", "organizer", "translation", "metadata", "subscriptions"]
+exclude = ["acquisition", "subtitles", "inspector", "organizer", "translation", "metadata", "subscriptions"]
 resolver = "3"
 
 [workspace.package]
