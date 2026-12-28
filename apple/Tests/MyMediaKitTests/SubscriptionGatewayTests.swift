@@ -14,7 +14,7 @@ private func emptySubscriptionGateway() async throws -> SubscriptionService {
   let state = try await service.state()
   try #require(state.preview && !state.live)
   try #require(state.shows.isEmpty && state.items.isEmpty && state.jobs.isEmpty)
-  try #require(Set(["anime", "av", "movie", "series"]).isSubset(of: state.kinds))
+  try #require(Set(state.kinds) == ["anime", "movie", "series"])
   return service
 }
 
@@ -40,14 +40,13 @@ private func gatewayCandidates(_ service: SubscriptionService) async throws -> [
     try await candidate(.movie, "海岸测试", reference: "wikidata:Q123"),
     try await candidate(.series, "海岸测试", reference: "tvmaze:456"),
     try await candidate(.series, "海岸测试", season: "2", reference: "tvmaze:456"),
-    try await candidate(.avCode, "TEST-123", reference: "av:TEST-123"),
   ]
 }
 
 private func verifyGatewayUpdates(_ service: SubscriptionService, keys: [String]) async throws {
   let snapshot = try await service.state()
   #expect(snapshot.items.count == keys.count)
-  #expect(snapshot.items.contains { $0.privateItem && $0.thumbnail == nil })
+  #expect(!snapshot.items.contains { $0.privateItem })
   let selected = Array(keys.suffix(2))
   for enabled in [false, true] {
     _ = try await service.send("toggle", .init(keys: selected, enabled: enabled))
@@ -90,12 +89,11 @@ private func gatewayPeople(_ service: SubscriptionService) async throws {
   let state = try await service.state()
   try #require(state.people?.isEmpty == true && state.shows.isEmpty)
   let choices: [(SubscriptionKind, PersonRole)] = [
-    (.movie, .director), (.movie, .actor), (.series, .actor), (.avCode, .actress),
+    (.movie, .director), (.movie, .actor), (.series, .actor),
   ]
   for (kind, role) in choices {
-    let reference =
-      kind == .avCode ? "javdb:star2" : kind == .series ? "tvmaze:701" : "wikidata:Q701"
-    let newWork = kind == .avCode ? "av:DEMO-102" : kind == .series ? "tvmaze:801" : "wikidata:Q802"
+    let reference = kind == .series ? "tvmaze:701" : "wikidata:Q701"
+    let newWork = kind == .series ? "tvmaze:801" : "wikidata:Q802"
     let scope = try #require(PersonScope(kind: kind, role: role))
     let request = try #require(scope.search("同名测试"))
     let people = try JSONDecoder().decode(

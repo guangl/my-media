@@ -75,12 +75,13 @@ def browser_test(address):
         page.route("**/*", local_only)
         page.goto(address + "/subscriptions")
         button("添加订阅").click()
+        expect(button("AV 番号")).to_have_count(0)
         for kind, title, season in [
             ("电影", "海岸测试", None), ("电视剧", "海岸测试", 1),
-            ("电视剧", "海岸测试", 2), ("AV 番号", "TEST-123", None),
+            ("电视剧", "海岸测试", 2),
         ]:
             button(kind).click()
-            page.get_by_label("番号" if kind == "AV 番号" else "作品名称", exact=True).fill(title)
+            page.get_by_label("作品名称", exact=True).fill(title)
             if season:
                 page.get_by_label("季号", exact=True).fill(str(season))
             button("搜索").click()
@@ -98,14 +99,13 @@ def browser_test(address):
         for key, show in checked["shows"].items():
             status = checked["status"][key]
             assert status["matches"] == ([1, 2] if show["kind"] == "series" else [1])
-            if show["kind"] == "av":
-                assert status["decisions"] == []
+            assert show["kind"] in {"movie", "series"}
         page.get_by_text("海岸测试 · 第 2 季", exact=True).click()
         expect(page.get_by_role("dialog")).to_contain_text("模拟匹配到 2 集，未提交下载。")
         button("暂停订阅").click()
         expect(page.locator(".subRow .subState", has_text="已暂停")).to_have_count(1)
         result = state(address)
-        assert len(result["items"]) == 4 and not result["jobs"]
+        assert len(result["items"]) == 3 and not result["jobs"]
         paused = [(s["kind"], s["season"]) for s in result["shows"].values() if not s["enabled"]]
         assert paused == [("series", 2)]
         check_people_subscriptions(page, lambda: state(address, compact=True))
@@ -127,7 +127,7 @@ def main():
         ):
             initial = state(api.base)
             assert initial["preview"] and not initial["live"] and not initial["shows"]
-            assert set(initial["kinds"]) >= {"anime", "series", "movie", "av"}
+            assert set(initial["kinds"]) == {"anime", "series", "movie"}
             if args.apple:
                 report = root / "subscriptions.xml"
                 case = "subscriptionGatewayRoundTripOnEmptyLocalPreview"

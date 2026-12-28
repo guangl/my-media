@@ -101,6 +101,7 @@ export type PersonRule = Pick<Person, "ref" | "name"> & {
 };
 
 export type Snapshot = {
+  pendingMigration?: number;
   downloader?: { connected: boolean } | null;
   anibt?: {
     connected: boolean;

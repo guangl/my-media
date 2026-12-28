@@ -100,6 +100,7 @@ struct SubscriptionSnapshot: Decodable, Sendable {
     }
   }
   let kinds: [String]
+  let pendingMigration: Int?
   let canPrepare: Bool?
   let people: [PersonRule]?
   let sources: [String: String]?

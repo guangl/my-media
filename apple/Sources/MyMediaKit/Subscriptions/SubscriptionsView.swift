@@ -208,6 +208,9 @@ struct SubscriptionContent: View {
 extension SubscriptionContent {
   @ViewBuilder private func subscriptions(_ library: SubscriptionLibrary) -> some View {
     overview(library.data)
+    if let count = library.data.pendingMigration, count > 0 {
+      MediaNotice("\(count) 项旧订阅已暂停并保留待迁移。请在电影中按片名或人物重新搜索，核对后再订阅。").subscriptionRow()
+    }
     PersonRuleList(rules: library.data.visiblePeople, service: service, refresh: { await reload() })
     let visible = library.matching(type: kind, status: status, text: filter)
     let total = library.data.items.count

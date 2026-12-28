@@ -126,6 +126,12 @@ export function Subscriptions() {
         )}
       </div>
       <Stack>
+        {!kind && !!data.pendingMigration && (
+          <Notice kind="info">
+            {data.pendingMigration}{" "}
+            项旧订阅已暂停并保留待迁移。请在电影中按片名或人物重新搜索，核对后再订阅。
+          </Notice>
+        )}
         {feedback && !kind && (
           <Notice kind="success">
             {feedback}{" "}

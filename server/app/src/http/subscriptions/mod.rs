@@ -74,6 +74,16 @@ async fn forward(
     Path(action): Path<String>,
     Json(payload): Json<Value>,
 ) -> Response {
+    if payload["kind"] == "av"
+        || payload["show"]["kind"] == "av"
+        || payload.get("avSource").is_some()
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"detail":"旧订阅已保留待迁移，请按电影名称重新搜索"})),
+        )
+            .into_response();
+    }
     if action == "details"
         && prefetch::enabled()
         && let Some(pool) = database.configured()
@@ -133,15 +143,6 @@ async fn relay(
         return failure("无法创建订阅连接");
     };
     scrub(&mut payload);
-    if action == "save"
-        && payload["show"]["kind"] == "av"
-        && prefetch::enabled()
-        && let Some(pool) = database.configured()
-        && let Some(details) = subscriptions::prepare::details(pool, &payload["show"]).await
-        && details["upcoming"].is_boolean()
-    {
-        payload["show"]["releaseDate"] = details["date"].clone();
-    }
     let pool = database
         .configured()
         .filter(|_| action == "state" && payload.is_object());

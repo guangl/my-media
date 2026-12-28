@@ -16,7 +16,7 @@ import psycopg
 from harness import server, url, wait_for, wait_for_idle_library
 from subscriptions_readiness import check, identity, service
 
-FOLDERS = {"movie": "movie", "series": "series", "av": ".private-video"}
+FOLDERS = {"movie": "movie", "series": "series"}
 
 
 def prepare(api, db, media):
@@ -99,7 +99,7 @@ def exercise(project, db, root):
             assert video == Path(item["path"]) and item["videoHeight"] == 1080, item
             if kind == "series":
                 assert (item.get("season"), item.get("episode")) == ("2", "1"), item
-            folder = video.parent if kind == "av" else video.parent / "Subs"
+            folder = video.parent / "Subs"
             subtitle = folder / (video.stem + ".chs.srt")
             assert subtitle.is_file() and item.get("chineseSubtitles") == "track", item
             check_session(api, item, video, subtitle)

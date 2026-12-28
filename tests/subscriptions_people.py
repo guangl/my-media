@@ -29,11 +29,11 @@ def check_people_subscriptions(page, snapshot):
     button("添加订阅").click()
     for media, role, title in [
         ("电影", "导演", "北岸来信"), ("电影", "演员", "北岸来信"),
-        ("电视剧", "演员", "归途"), ("AV 番号", "女优", "DEMO-101"),
+        ("电视剧", "演员", "归途"),
     ]:
         button(media).click()
         button("按" + role).click()
-        name = "星岛" if role == "女优" else "林泽"
+        name = "林泽"
         field = page.get_by_label(role + "姓名", exact=True)
         expect(field).to_have_value("")
         field.fill(name)
@@ -42,13 +42,8 @@ def check_people_subscriptions(page, snapshot):
         expect(candidates).to_have_count(2)
         if role == "导演":
             capture("namesakes")
-        if role == "女优":
-            expect(candidates.locator("img")).to_have_count(0)
-            assert field.get_attribute("autocomplete") == "off"
         # Select the second namesake by its credit, never by the display name alone.
         button("查看作品", candidates.filter(has_text=title)).click()
-        if role == "女优":
-            button("全部（含多人和合集）").click()
         subscribe = button("订阅 " + title)
         if role == "演员" and media == "电影":
             expect(button("取消订阅 " + title)).to_be_visible()
@@ -58,18 +53,15 @@ def check_people_subscriptions(page, snapshot):
             capture("works")
             subscribe.click()
             expect(button("取消订阅 " + title)).to_be_visible()
-        if role == "女优":
-            expect(page.locator(".personRow img, .subVideoRow img")).to_have_count(0)
-            assert "?" not in page.url and "#" not in page.url
         mutate(button("订阅新作"))
         expect(button("已订阅新作")).to_be_disabled()
     button("返回订阅").click()
     page.reload()
-    expect(page.locator(".personRow")).to_have_count(4)
+    expect(page.locator(".personRow")).to_have_count(3)
     followed = snapshot()
     assert {(p["kind"], p["role"], p["ref"]) for p in followed["people"]} == {
         ("movie", "director", "wikidata:Q701"), ("movie", "actor", "wikidata:Q701"),
-        ("series", "actor", "tvmaze:701"), ("av", "actress", "javdb:star2"),
+        ("series", "actor", "tvmaze:701"),
     }
     # Following starts at today's credits. Only the explicitly saved film was added.
     assert len(followed["shows"]) == len(initial["shows"]) + 1
@@ -85,15 +77,14 @@ def check_people_subscriptions(page, snapshot):
     page.reload()
     updated = snapshot()
     assert all(p["enabled"] and not p["error"] for p in updated["people"])
-    assert sum(p["added"] for p in updated["people"]) == 3
+    assert sum(p["added"] for p in updated["people"]) == 2
     added = [show for key, show in updated["shows"].items() if key not in initial["shows"]]
-    assert len(added) == 4 and not updated["jobs"]
+    assert len(added) == 3 and not updated["jobs"]
     assert {(s["kind"], s["ref"], s["season"]) for s in added} == {
         ("movie", "wikidata:Q801", 1), ("movie", "wikidata:Q802", 1),
-        ("series", "tvmaze:801", 2), ("av", "av:DEMO-102", 1),
+        ("series", "tvmaze:801", 2),
     }
     expect(page.get_by_text("归途 · 第 2 季", exact=True)).to_be_visible()
-    expect(page.get_by_text("DEMO-102", exact=True)).to_be_visible()
     capture("rules-mobile")
     page.set_viewport_size({"width": 1366, "height": 900})
     capture("rules")
@@ -101,4 +92,4 @@ def check_people_subscriptions(page, snapshot):
     mutate(button("确认取消"))
     expect(director).to_have_count(0)
     final = snapshot()
-    assert len(final["people"]) == 3 and final["shows"] == updated["shows"]
+    assert len(final["people"]) == 2 and final["shows"] == updated["shows"]
