@@ -10,6 +10,7 @@ use tokio::sync::mpsc::Sender;
 #[derive(Deserialize)]
 pub(super) struct Evidence {
     pub(super) index: usize,
+    poster: Option<String>,
     path: String,
     fingerprint: String,
     kind: String,
@@ -32,6 +33,16 @@ pub(super) fn pending(stage: &'static str, reason: &'static str) -> Value {
 }
 
 impl Evidence {
+    pub(super) fn movie_poster(&self, job: &Delivery) -> Option<&str> {
+        if self.available && self.kind == job.kind && matches!(self.kind.as_str(), "movie" | "av") {
+            return self
+                .poster
+                .as_deref()
+                .filter(|url| crate::poster::is_poster(url));
+        }
+        None
+    }
+
     // Receipt matching deliberately tolerates renames. Playback requires the
     // full current version. Only report changes for the unique catalogue path,
     // never for a path supplied by the subscription service or a caller.

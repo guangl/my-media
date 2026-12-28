@@ -1,4 +1,4 @@
-//! Prepare candidates independently of transfer progress. Only library workers
+//! Prepare metadata on subscription and subtitle candidates during transfers. Only library workers
 //! can promote a candidate after identifying the actual delivered file.
 use crate::{
     db::{self, Database, Db, TextRow},
@@ -15,7 +15,7 @@ use reqwest::{Client, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     env,
     path::Path,
     sync::{Arc, LazyLock, Mutex},
@@ -35,6 +35,12 @@ static REPORTS: LazyLock<Mutex<HashMap<String, Report>>> = LazyLock::new(Mutex::
 struct Report {
     identity: String,
     result: Value,
+    due: Instant,
+    tracks: BTreeMap<u64, Track>,
+}
+struct Track {
+    tag: String,
+    status: &'static str,
     due: Instant,
 }
 #[derive(Deserialize)]
@@ -73,13 +79,8 @@ fn work(show: &Value, libs: &[Library]) -> Option<Work> {
         return None;
     }
     let lib = libs.iter().find(|l| {
-        let private = l.root.ends_with("/.private-video");
         (l.provider == "auto" || l.provider == provider)
-            && if kind == "av" {
-                private && l.kind == "movie"
-            } else {
-                !private && l.kind == kind
-            }
+            && l.kind == if kind == "av" { "movie" } else { kind }
     })?;
     let season = if matches!(kind, "anime" | "series") {
         show["season"].as_u64().unwrap_or(1)
@@ -109,14 +110,7 @@ async fn libraries(pool: &Db) -> Vec<Library> {
     drop(conn);
     rows.into_iter()
         .filter_map(|row| serde_json::from_str::<Library>(&row.data).ok())
-        .filter(|l| {
-            library::subscription_root(Path::new(&l.root))
-                || (l.root.ends_with("/.private-video")
-                    && Path::new(&l.root)
-                        .join(".media-subscriptions-root")
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.is_file()))
-        })
+        .filter(|l| library::subscription_root(Path::new(&l.root)))
         .collect()
 }
 
@@ -266,6 +260,9 @@ pub(crate) fn annotate(state: &mut Value) {
         return;
     }
     state["canPrepare"] = json!(true);
+    if state["live"] != true {
+        return;
+    }
     let reports = REPORTS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(map) = state.as_object_mut() else {
         return;
@@ -280,6 +277,7 @@ pub(crate) fn annotate(state: &mut Value) {
         .filter(|(_, show)| show["enabled"] == true)
         .map(|(k, s)| (k.clone(), identity(s)))
         .collect();
+    let downloads = downloads(map.get("jobs").unwrap_or(&Value::Null));
     if let Some(items) = map.get_mut("items").and_then(Value::as_array_mut) {
         for item in items {
             let Some(key) = item["id"].as_str() else {
@@ -288,7 +286,7 @@ pub(crate) fn annotate(state: &mut Value) {
             if let Some(r) = reports.get(key)
                 && active.get(key) == Some(&r.identity)
             {
-                item["preparation"] = r.result.clone();
+                item["preparation"] = r.visible(downloads.get(key));
             }
         }
     }
@@ -337,7 +335,71 @@ fn report(key: &str, field: &str, value: Value) {
     }
 }
 
-async fn fetch(pool: &Db, key: &str, w: Work, episode: u64) {
+// Compact snapshots omit anime episode numbers. Match by transfer tag there,
+// and use the full worker snapshot as the only source of episode numbers.
+type Downloads = BTreeMap<String, Option<u64>>;
+
+fn downloads(jobs: &Value) -> HashMap<String, Downloads> {
+    let mut result = HashMap::new();
+    for (tag, job) in jobs.as_object().into_iter().flatten() {
+        if matches!(
+            job["state"].as_str(),
+            Some("downloading" | "forcedDL" | "下载中")
+        ) && job["progress"].as_f64().is_none_or(|p| p < 1.0)
+            && let Some(key) = job["key"].as_str()
+        {
+            result
+                .entry(key.to_owned())
+                .or_insert_with(Downloads::new)
+                .insert(tag.clone(), job["n"].as_u64());
+        }
+    }
+    result
+}
+
+fn targets(kind: &str, active: Option<&Downloads>) -> BTreeMap<u64, String> {
+    active
+        .into_iter()
+        .flatten()
+        .filter_map(|(tag, n)| {
+            let episode = match kind {
+                "movie" | "av" => 0,
+                _ => n.filter(|n| *n > 0)?,
+            };
+            Some((episode, tag.clone()))
+        })
+        .collect()
+}
+
+impl Report {
+    fn visible(&self, active: Option<&Downloads>) -> Value {
+        let mut result = self.result.clone();
+        let tracks: Vec<_> = self
+            .tracks
+            .iter()
+            .filter(|(_, t)| active.is_some_and(|jobs| jobs.contains_key(&t.tag)))
+            .collect();
+        match tracks.as_slice() {
+            [] => {}
+            [(episode, track)] => {
+                result["episode"] = json!(episode);
+                result["subtitles"] = json!(track.status);
+            }
+            _ => {
+                result["subtitles"] = json!(
+                    tracks
+                        .iter()
+                        .map(|(n, t)| format!("第 {n} 集 · {}", t.status))
+                        .collect::<Vec<_>>()
+                        .join("；")
+                );
+            }
+        }
+        result
+    }
+}
+
+async fn fetch(pool: &Db, key: &str, w: Work, episodes: Vec<u64>) {
     let Ok(_permit) = SLOTS.acquire().await else {
         return;
     };
@@ -353,45 +415,41 @@ async fn fetch(pool: &Db, key: &str, w: Work, episode: u64) {
             }),
         );
         if let Some(fields) = &fields {
-            report(key, "details", view(fields));
+            let details = view(fields);
+            if w.kind == "av" && details["upcoming"] == true {
+                exchange(
+                    "credit",
+                    json!({"key":key, "ref":format!("av:{}", w.id), "date":details["date"]}),
+                )
+                .await;
+            }
+            report(key, "details", details);
         }
         fields
     };
-    let tracks = async {
-        let result = subtitles::prepare(&w, None, 0).await;
-        report(key, "subtitles", json!(result));
+    let numbered = w.kind == "av";
+    let w = &w;
+    let tracks = |fields: Option<Value>| async move {
+        for episode in episodes {
+            let status = subtitles::prepare(w, fields.as_ref(), episode).await;
+            if let Some(track) = REPORTS
+                .lock()
+                .unwrap()
+                .get_mut(key)
+                .and_then(|r| r.tracks.get_mut(&episode))
+            {
+                track.status = status;
+                if status.starts_with("已缓存") {
+                    track.due = Instant::now() + Duration::from_secs(6 * 3600);
+                }
+            }
+        }
     };
-    if w.kind == "av" {
-        tokio::join!(meta, tracks);
+    if numbered {
+        tokio::join!(meta, tracks(None));
     } else {
-        let fields = meta.await;
-        report(
-            key,
-            "subtitles",
-            json!(subtitles::prepare(&w, fields.as_ref(), episode).await),
-        );
+        tracks(meta.await).await;
     }
-}
-fn next_episode(state: &Value, key: &str) -> u64 {
-    let show = &state["shows"][key];
-    let episode = state["jobs"]
-        .as_object()
-        .into_iter()
-        .flat_map(|m| m.values())
-        .find(|j| j["key"] == key && !matches!(j["state"].as_str(), Some("完成" | "取消")))
-        .and_then(|j| j["n"].as_u64());
-    let info = &state["status"][key];
-    let present = info["have"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_u64)
-        .max()
-        .unwrap_or_default();
-    episode
-        .or_else(|| info["gaps"].as_array()?.first()?.as_u64())
-        .or_else(|| show["episode"].as_u64().filter(|n| *n > present))
-        .unwrap_or_else(|| present.saturating_add(1))
 }
 
 async fn run(pool: &Db, state: Value) {
@@ -403,58 +461,69 @@ async fn run(pool: &Db, state: Value) {
         return;
     }
     let libs = libraries(pool).await;
+    let active = downloads(&state["jobs"]);
     let mut jobs = vec![];
+    let now = Instant::now();
     {
         let mut records = REPORTS.lock().unwrap_or_else(|e| e.into_inner());
-        records.retain(|key, _| {
-            shows
-                .get(key)
-                .is_some_and(|s| s["enabled"] == true && work(s, &libs).is_some())
+        records.retain(|key, r| {
+            shows.get(key).is_some_and(|s| {
+                s["enabled"] == true && identity(s) == r.identity && work(s, &libs).is_some()
+            })
         });
         for (key, show) in shows {
             if show["enabled"] != true {
                 continue;
             }
             let Some(w) = work(show, &libs) else { continue };
-            let episode = next_episode(&state, key);
-            let id = identity(show);
-            if records.get(key).is_some_and(|r| {
-                r.identity == id && r.due > Instant::now() && r.result["episode"] == episode
-            }) {
-                continue;
+            let mut pending = targets(&w.kind, active.get(key));
+            if let Some(r) = records.get_mut(key) {
+                r.tracks.retain(|n, t| pending.get(n) == Some(&t.tag));
+                pending.retain(|n, _| r.tracks.get(n).is_none_or(|t| t.due <= now));
+                if pending.is_empty() && r.due > now {
+                    continue;
+                }
             }
-            jobs.push((key.clone(), id, w, episode));
+            jobs.push((key.clone(), identity(show), w, pending));
         }
     }
-    jobs.sort_by_key(|(_, _, w, _)| w.kind != "av");
+    jobs.sort_by_key(|(_, _, w, pending)| (pending.is_empty(), w.kind != "av"));
     let mut batch = tokio::task::JoinSet::new();
-    for (key, id, w, episode) in jobs.into_iter().take(2) {
+    for (key, id, w, pending) in jobs.into_iter().take(2) {
         let pool = pool.clone();
-        REPORTS.lock().unwrap().insert(
-            key.clone(),
-            Report {
+        let due = now + Duration::from_secs(900);
+        let episodes = pending.keys().copied().collect();
+        {
+            let mut records = REPORTS.lock().unwrap();
+            let r = records.entry(key.clone()).or_insert_with(|| Report {
                 identity: id,
-                result: json!({"metadata":"获取中","subtitles":"查询中","episode":episode}),
-                due: Instant::now() + Duration::from_secs(900),
-            },
-        );
+                result: json!({"metadata":"获取中"}),
+                due,
+                tracks: BTreeMap::new(),
+            });
+            r.due = due;
+            for (n, tag) in pending {
+                r.tracks.insert(
+                    n,
+                    Track {
+                        tag,
+                        status: "查询中",
+                        due,
+                    },
+                );
+            }
+        }
         batch.spawn(async move {
-            let done = timeout(Duration::from_secs(180), fetch(&pool, &key, w, episode))
+            if timeout(Duration::from_secs(180), fetch(&pool, &key, w, episodes))
                 .await
-                .is_ok();
-            if let Some(r) = REPORTS.lock().unwrap().get_mut(&key) {
-                if !done {
-                    for k in ["metadata", "subtitles"] {
-                        if matches!(r.result[k].as_str(), Some("获取中" | "查询中")) {
-                            r.result[k] = json!("请求超时，稍后重试");
-                        }
-                    }
-                } else if r.result["metadata"] == "已获取"
-                    && r.result["subtitles"]
-                        .as_str()
-                        .is_some_and(|s| s.starts_with("已缓存"))
-                {
-                    r.due = Instant::now() + Duration::from_secs(6 * 3600);
+                .is_err()
+                && let Some(r) = REPORTS.lock().unwrap().get_mut(&key)
+            {
+                if r.result["metadata"] == "获取中" {
+                    r.result["metadata"] = json!("请求超时，稍后重试");
+                }
+                for track in r.tracks.values_mut().filter(|t| t.status == "查询中") {
+                    track.status = "请求超时，稍后重试";
                 }
             }
         });

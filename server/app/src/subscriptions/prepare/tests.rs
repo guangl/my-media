@@ -1,9 +1,10 @@
-use super::{Library, apply_details, next_episode, view, work};
+use super::{Library, Report, Track, apply_details, downloads, targets, view, work};
 use serde_json::json;
+use std::time::Instant;
 
 #[test]
-fn private_details_require_a_private_library_and_exact_id() {
-    let mut libs = [Library {
+fn numbered_titles_use_any_movie_library_and_exact_id() {
+    let libs = [Library {
         id: "lib".into(),
         provider: "auto".into(),
         kind: "movie".into(),
@@ -11,8 +12,6 @@ fn private_details_require_a_private_library_and_exact_id() {
         root: "/library".into(),
     }];
     let mut s = json!({"kind":"av","ref":"av:ZZZ-001"});
-    assert!(work(&s, &libs).is_none());
-    libs[0].root = "/media/.private-video".into();
     assert_eq!(work(&s, &libs).unwrap().id, "ZZZ-001");
     for invalid in [
         "av:../ZZZ-001",
@@ -35,17 +34,74 @@ fn never_send_raw_provider_urls_or_internal_fields() {
 }
 
 #[test]
-fn subtitles_follow_active_transfer_then_gaps_then_next_episode() {
-    let mut state = json!({
-        "shows":{"work":{"kind":"anime"}},
-        "status":{"work":{"have":[1,3],"gaps":[2]}},
-        "jobs":{"a":{"key":"other","n":9},"b":{"key":"work","state":"downloading","n":5}}
-    });
-    assert_eq!(next_episode(&state, "work"), 5);
-    state["jobs"]["b"]["state"] = json!("完成");
-    assert_eq!(next_episode(&state, "work"), 2);
-    state["status"]["work"]["gaps"] = json!([]);
-    assert_eq!(next_episode(&state, "work"), 4);
+fn subtitles_only_follow_active_transfers() {
+    for state in [
+        "完成",
+        "取消",
+        "异常",
+        "stoppedDL",
+        "pausedDL",
+        "queuedDL",
+        "uploading",
+        "等待入库",
+        "stalledDL",
+    ] {
+        let jobs = json!({"a":{"key":"work","state":state,"n":3}});
+        assert!(downloads(&jobs).is_empty());
+    }
+    let active = downloads(&json!({
+        "a":{"key":"work","state":"downloading","n":5},
+        "b":{"key":"work","state":"forcedDL","n":2},
+        "c":{"key":"work","state":"downloading","n":6,"progress":1},
+        "d":{"key":"work","state":"downloading"},
+        "e":{"key":"other","state":"downloading","n":9}
+    }));
+    assert_eq!(
+        targets("anime", active.get("work"))
+            .into_keys()
+            .collect::<Vec<_>>(),
+        [2, 5]
+    );
+    assert!(targets("series", None).is_empty());
+    assert_eq!(targets("movie", active.get("work")).len(), 1);
+    assert!(targets("av", None).is_empty());
+}
+
+#[test]
+fn compact_snapshot_hides_finished_subtitle_queries_but_keeps_metadata() {
+    let due = Instant::now();
+    let report = Report {
+        identity: String::new(),
+        result: json!({"metadata":"已获取"}),
+        due,
+        tracks: [(
+            5,
+            Track {
+                tag: "a".into(),
+                status: "查询中",
+                due,
+            },
+        )]
+        .into(),
+    };
+    let active = downloads(&json!({"a":{"key":"work","state":"downloading"}}));
+    assert_eq!(report.visible(active.get("work"))["episode"], 5);
+    assert_eq!(report.visible(None), json!({"metadata":"已获取"}));
+}
+
+#[test]
+fn private_credit_classification_keeps_unverified_cast_unknown() {
+    let solo = view(&json!({"performerCount":1, "date":"2099/01/26"}));
+    assert_eq!(solo["solo"], true);
+    assert_eq!(solo["date"], "2099-01-26");
+    assert_eq!(solo["upcoming"], true);
+    assert_eq!(view(&json!({"performerCount":14}))["solo"], false);
+    assert_eq!(
+        view(&json!({"performerCount":1,"tags":"総集編"}))["solo"],
+        false
+    );
+    let partial = view(&json!({"actors":"甲","date":"2026-02-30"}));
+    assert!(partial.get("solo").is_none() && partial.get("upcoming").is_none());
 }
 
 #[test]
@@ -63,19 +119,4 @@ fn search_retains_identity_and_only_adds_compatible_public_details() {
     assert_eq!(row["details"], view(&fields));
     assert!(row["details"].get("_credits").is_none());
     assert!(row["details"].get("_movieLinks").is_none());
-}
-
-#[test]
-fn private_credit_classification_keeps_unverified_cast_unknown() {
-    let solo = view(&json!({"performerCount":1, "date":"2099/01/26"}));
-    assert_eq!(solo["solo"], true);
-    assert_eq!(solo["date"], "2099-01-26");
-    assert_eq!(solo["upcoming"], true);
-    assert_eq!(view(&json!({"performerCount":14}))["solo"], false);
-    assert_eq!(
-        view(&json!({"performerCount":1,"tags":"総集編"}))["solo"],
-        false
-    );
-    let partial = view(&json!({"actors":"甲","date":"2026-02-30"}));
-    assert!(partial.get("solo").is_none() && partial.get("upcoming").is_none());
 }

@@ -38,6 +38,7 @@ fn allowed(action: &str) -> bool {
             | "delete"
             | "toggle"
             | "refresh"
+            | "backfill"
             | "interval"
             | "template"
             | "import"

@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 #[test]
 fn limits_subscriptions_requests_to_client_actions() {
     assert!(allowed("preview"));
+    assert!(allowed("backfill"));
     assert!(allowed("anibt"));
     assert!(allowed("people"));
     assert!(!allowed("people/search"));

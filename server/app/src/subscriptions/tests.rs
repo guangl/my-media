@@ -296,3 +296,28 @@ fn missing_and_ambiguous_matches_never_adopt_another_file_or_overwrite_delivery(
         assert_eq!(state["jobs"][tag]["readiness"]["stage"], "unavailable");
     }
 }
+
+#[test]
+fn uses_local_movie_artwork_only_for_a_unique_matching_delivery() {
+    let mut state = snapshot();
+    state["items"] = json!([{"id":"three","image":""},{"id":"one","image":"original"}]);
+    let jobs = [delivery(&state, "private", &receipt()).unwrap()];
+    let mut row = facts();
+    row["kind"] = json!("av");
+    row["poster"] = json!("https://example.invalid/art");
+    apply(&mut state, &jobs, Some(&[vec![evidence(row.clone())]]));
+    assert_eq!(state["items"][0]["image"], "");
+    row["poster"] = json!(format!(
+        "/images/posters/{}-1440-q90-v1.webp",
+        "a".repeat(64)
+    ));
+    apply(
+        &mut state,
+        &jobs,
+        Some(&[vec![evidence(row.clone()), evidence(row.clone())]]),
+    );
+    assert_eq!(state["items"][0]["image"], "");
+    apply(&mut state, &jobs, Some(&[vec![evidence(row.clone())]]));
+    assert_eq!(state["items"][0]["image"], row["poster"]);
+    assert_eq!(state["items"][1]["image"], "original");
+}

@@ -9,7 +9,7 @@ use diesel::{
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use readiness::{Evidence, pending};
 use serde_json::Value;
-use std::{path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 use tokio::{
     sync::{Semaphore, SemaphorePermit, mpsc::Sender},
     task::spawn_blocking,
@@ -179,13 +179,28 @@ pub(crate) async fn annotate(
 }
 
 fn apply(state: &mut Value, jobs: &[Delivery], matches: Option<&[Vec<Evidence>]>) {
+    let mut posters = HashMap::new();
     for (index, job) in jobs.iter().enumerate() {
         let result = match matches.map(|all| all[index].as_slice()) {
             None => pending("unavailable", "暂时无法核对媒体库"),
             Some([]) => pending("awaiting_catalog", "已交付，等待媒体库扫描确认"),
-            Some([item]) => item.check(job),
+            Some([item]) => {
+                if let Some(poster) = item.movie_poster(job)
+                    && let Some(key) = state["jobs"][&job.tag]["key"].as_str()
+                {
+                    posters.insert(key.to_owned(), poster);
+                }
+                item.check(job)
+            }
             Some(_) => pending("awaiting_catalog", "匹配到多个媒体条目，需核对"),
         };
         state["jobs"][&job.tag]["readiness"] = result;
+    }
+    if let Some(items) = state.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items {
+            if let Some(poster) = item["id"].as_str().and_then(|key| posters.get(key)) {
+                item["image"] = Value::String((*poster).to_owned());
+            }
+        }
     }
 }

@@ -1,9 +1,9 @@
 -- Each probe uses catalog_subscription_identity. Two rows suffice to reject
 -- ambiguous hard links, even when the same file is visible via several roots.
 SELECT json_build_object(
- 'index', q.ord-1,
+ 'index', q.ord-1, 'poster', c.fields->>'poster',
  'path', c.path, 'fingerprint', c.fingerprint,
- 'kind', CASE WHEN c.provider='av' OR l.provider='av' OR c.root LIKE '%/.private-video'
+ 'kind', CASE WHEN c.provider='av' OR l.provider='av'
               THEN 'av' ELSE l.kind END,
  'season', c.season, 'episode', c.episode,
  'available', NOT l.retired AND NOT c.held AND c.problem='' AND c.missing_since IS NULL
