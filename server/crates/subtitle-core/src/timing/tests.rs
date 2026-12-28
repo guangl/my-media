@@ -1,6 +1,6 @@
 use super::{
-    Alignment, Sample, compare,
-    speech::{Clip, Script, Word},
+    Alignment, Sample, compare, japanese,
+    speech::{Clip, SECONDS, Script, Word},
     within,
 };
 use crate::{Cue, align, parse, render, render_text};
@@ -198,6 +198,58 @@ fn compares_separated_lines_before_applying_a_global_shift() {
 }
 
 #[test]
+fn rejects_a_different_cut_without_applying_a_large_correction() {
+    let cues = phrases();
+    let script = Script::new(&cues);
+    let mut clips = recognized([-300, -180]);
+    for clip in &mut clips {
+        clip.start += 90;
+    }
+    // Five independent prompts across both clips. The missing line in
+    // the second clip would be insufficient evidence to change timestamps.
+    clips[1].words.truncate(8);
+    assert_eq!(script.compare(&clips), Alignment::Conflict);
+    clips[1].words[0].confidence = f64::NAN;
+    assert_eq!(script.compare(&clips), Alignment::Inconclusive);
+    clips[1].words[0].confidence = 0.95;
+    clips[1].start += 2;
+    assert_eq!(script.compare(&clips), Alignment::Inconclusive);
+    clips[1].start -= 2;
+    clips[0].words.truncate(8);
+    assert_eq!(script.compare(&clips), Alignment::Inconclusive);
+
+    let mut later = phrases();
+    for line in &mut later {
+        line.start += 90_000;
+        line.end += 90_000;
+    }
+    let clips = recognized([80, 100]);
+    assert_eq!(Script::new(&later).compare(&clips), Alignment::Conflict);
+    later[3].text = later[0].text.clone();
+    assert_eq!(Script::new(&later).compare(&clips), Alignment::Inconclusive);
+}
+
+#[test]
+fn distant_matches_need_two_clear_independent_regions() {
+    let cues = phrases();
+    let script = Script::new(&cues);
+    let mut clips = recognized([0, 0]);
+    for clip in &mut clips {
+        clip.start += 90;
+    }
+    clips[1].words.truncate(4);
+    assert_eq!(script.compare(&clips), Alignment::Inconclusive);
+    let mut clips = recognized([0, 0]);
+    for clip in &mut clips {
+        clip.start += 90;
+        for word in &mut clip.words {
+            word.confidence = 0.3;
+        }
+    }
+    assert_eq!(script.compare(&clips), Alignment::Inconclusive);
+}
+
+#[test]
 fn ignores_ambiguous_low_confidence_or_inconsistent_phrases() {
     let mut cues = phrases();
     let script = Script::new(&cues);
@@ -222,4 +274,380 @@ fn ignores_ambiguous_low_confidence_or_inconsistent_phrases() {
         Script::new(&cues).compare(&recognized([0, 0])),
         Alignment::Inconclusive
     );
+}
+
+// A 35-character line contributes at most 30 letters to the window. Use the
+// second line to exercise the 50-letter threshold and the one-second margins.
+fn japanese_window(index: u32, tail: usize) -> [Cue; 2] {
+    let start = i64::from(index * SECONDS) * 1000;
+    let end = start + i64::from(SECONDS) * 1000;
+    [
+        Cue {
+            text: "風が吹いた".repeat(7),
+            ..cue(start + 1000, start + 4000)
+        },
+        Cue {
+            text: format!("{} [123!]", "ア".repeat(tail)),
+            ..cue(end - 4000, end - 1000)
+        },
+    ]
+}
+
+#[test]
+fn japanese_windows_require_complete_samples_and_interior_dialogue() {
+    let span = f64::from(SECONDS);
+    let mut cues: Vec<_> = (0..4).flat_map(|i| japanese_window(i, 20)).collect();
+    cues[0].start -= 1;
+    cues[3].end += 1;
+    assert_eq!(
+        japanese::windows(&cues, 4. * span),
+        [2 * SECONDS, 3 * SECONDS]
+    );
+    assert_eq!(japanese::windows(&cues, 4. * span - 0.001), [2 * SECONDS]);
+    let first = japanese_window(0, 20);
+    for duration in [3. * span - 0.001, 21600.001, f64::NAN, f64::INFINITY] {
+        assert!(japanese::windows(&first, duration).is_empty());
+    }
+    for duration in [3. * span, 21600.] {
+        assert_eq!(japanese::windows(&first, duration), [0]);
+    }
+}
+
+#[test]
+fn japanese_windows_prefer_density_then_the_earliest_sample_in_each_region() {
+    // Exactly two complete windows per region. The last has only 49 letters.
+    let cues: Vec<_> = [20, 21, 24, 24, 19]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(i, tail)| japanese_window(i as u32, tail))
+        .collect();
+    assert_eq!(
+        japanese::windows(&cues, 20. * f64::from(SECONDS)),
+        [SECONDS, 2 * SECONDS]
+    );
+}
+
+const JAPANESE_DURATION: f64 = (24 * SECONDS) as f64;
+
+fn japanese_dialogue() -> (Vec<Cue>, Vec<Clip>) {
+    let mut cues = Vec::new();
+    let mut clips = Vec::new();
+    for start in [0, 4 * SECONDS, 8 * SECONDS, 12 * SECONDS] {
+        let mut words = Vec::new();
+        for (onset, text, heard) in [
+            (
+                4000,
+                "青い空だ。今日は少し遠くまで歩いてみよう。",
+                "青い空だ",
+            ),
+            (
+                11000,
+                "橋を渡る前に、公園の時計を確かめてください。",
+                "橋を渡る",
+            ),
+            (
+                18000,
+                "夕焼け雲が消えた頃、港の明かりを探そう。",
+                "夕焼け雲",
+            ),
+        ] {
+            let at = i64::from(start) * 1000 + onset;
+            cues.push(Cue {
+                text: text.into(),
+                ..cue(at, at + 2000)
+            });
+            words.push(Word {
+                text: heard.into(),
+                onset,
+                confidence: 0.95,
+            });
+        }
+        clips.push(Clip { start, words });
+    }
+    (cues, clips)
+}
+
+fn japanese_result(cues: &[Cue], clips: &[Clip]) -> Alignment {
+    japanese::compare(cues, JAPANESE_DURATION, clips)
+}
+
+#[test]
+fn japanese_alignment_needs_seven_lines_in_three_well_separated_samples() {
+    let (cues, mut clips) = japanese_dialogue();
+    let duration = JAPANESE_DURATION;
+    assert_eq!(
+        japanese::windows(&cues, duration),
+        clips.iter().map(|c| c.start).collect::<Vec<_>>()
+    );
+    clips.truncate(3);
+    clips[1].words.truncate(2);
+    clips[2].words.truncate(2);
+    // Exactly seven lines, with the first and last samples a third of a film apart.
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+    assert_eq!(
+        japanese::compare(&cues, duration + 0.001, &clips),
+        Alignment::Inconclusive
+    );
+    clips[0].words.truncate(2);
+    // Many overlapping four-letter phrases in one line are still only one vote.
+    clips[0].words[0].text = cues[0].text.clone();
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Inconclusive);
+}
+
+#[test]
+fn japanese_alignment_rejects_reused_or_truncated_audio_even_with_enough_hits() {
+    let (cues, mut clips) = japanese_dialogue();
+    let adjacent = clips[2].start + SECONDS;
+    let last = JAPANESE_DURATION as u32 - SECONDS;
+    for start in [adjacent, last] {
+        clips[3].start = start;
+        assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+    }
+    for start in [clips[0].start, adjacent - 1, last + 1] {
+        clips[3].start = start;
+        assert_eq!(japanese_result(&cues, &clips), Alignment::Inconclusive);
+    }
+    clips.truncate(3);
+    clips.extend((0..8).map(|index| Clip {
+        start: adjacent + index * SECONDS,
+        words: Vec::new(),
+    }));
+    assert_eq!(
+        japanese_result(&cues, &clips[..10]),
+        Alignment::Consistent(0)
+    );
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Inconclusive);
+}
+
+#[test]
+fn japanese_alignment_requires_distinct_phrases_on_both_sides() {
+    let (mut cues, mut clips) = japanese_dialogue();
+    let clips = &mut clips[..3];
+    clips[2].words.truncate(2);
+    assert_eq!(japanese_result(&cues, clips), Alignment::Consistent(0));
+    cues[6].text.push_str("青い空だ");
+    assert_eq!(japanese_result(&cues, clips), Alignment::Inconclusive);
+    cues[6].text = "青い空だ".into();
+    clips[2].words[0].text = "青い空だ、青い空だ".into();
+    assert_eq!(japanese_result(&cues, clips), Alignment::Inconclusive);
+    for text in ["青い空", "はいはい"] {
+        cues[6].text = text.into();
+        clips[2].words[0].text = text.into();
+        assert_eq!(japanese_result(&cues, clips), Alignment::Inconclusive);
+    }
+}
+
+#[test]
+fn japanese_alignment_filters_unreliable_words_before_counting_regions() {
+    let (cues, mut clips) = japanese_dialogue();
+    let clips = &mut clips[..3];
+    clips[2].words.truncate(2);
+    for confidence in [0.2, 1.] {
+        clips[2].words[0].confidence = confidence;
+        assert_eq!(japanese_result(&cues, clips), Alignment::Consistent(0));
+    }
+    for confidence in [0.199, 1.001, f64::NAN] {
+        clips[2].words[0].confidence = confidence;
+        assert_eq!(japanese_result(&cues, clips), Alignment::Inconclusive);
+    }
+}
+
+// The last region needs both lines. Only a legitimate join of the two
+// recognized halves of 青い空だ can establish the first line there.
+fn japanese_split_phrase(gap: i64, interruption: Option<(i64, f64)>) -> Alignment {
+    let (cues, mut clips) = japanese_dialogue();
+    let words = &mut clips[2].words;
+    words.truncate(2);
+    let onset = words[0].onset;
+    words[0].text = "空だ".into();
+    if let Some((onset, confidence)) = interruption {
+        words.insert(
+            0,
+            Word {
+                text: "違う".into(),
+                onset,
+                confidence,
+            },
+        );
+    }
+    words.insert(
+        0,
+        Word {
+            text: "青い".into(),
+            onset: onset - gap,
+            confidence: 0.95,
+        },
+    );
+    japanese_result(&cues, &clips[..3])
+}
+
+#[test]
+fn japanese_phrases_allow_adjacent_subwords_but_not_long_pauses_or_reversed_time() {
+    for gap in [0, 150, 1500] {
+        assert_eq!(
+            japanese_split_phrase(gap, None),
+            Alignment::Consistent(0),
+            "{gap} ms"
+        );
+    }
+    for gap in [-1, 1501, 4000] {
+        assert_eq!(
+            japanese_split_phrase(gap, None),
+            Alignment::Inconclusive,
+            "{gap} ms"
+        );
+    }
+}
+
+#[test]
+fn japanese_phrases_cannot_bridge_discarded_words() {
+    // The two recognized halves are only 200 ms apart. Filtering the middle
+    // word out must not turn previously separated text into a new phrase.
+    assert_eq!(japanese_split_phrase(200, None), Alignment::Consistent(0));
+    for interruption in [
+        (3900, 0.1),
+        (3900, f64::NAN),
+        (-1, 0.95),
+        (i64::from(SECONDS) * 1000 + 1, 0.95),
+    ] {
+        assert_eq!(
+            japanese_split_phrase(200, Some(interruption)),
+            Alignment::Inconclusive,
+            "{interruption:?}"
+        );
+    }
+}
+
+#[test]
+fn japanese_alignment_counts_only_onsets_within_the_cue_margin() {
+    let (cues, mut clips) = japanese_dialogue();
+    let clips = &mut clips[..3];
+    clips[2].words.truncate(2);
+    let start = cues[6].start - i64::from(clips[2].start) * 1000;
+    let end = cues[6].end - i64::from(clips[2].start) * 1000;
+    for onset in [start - 750, end + 750] {
+        clips[2].words[0].onset = onset;
+        assert_eq!(japanese_result(&cues, clips), Alignment::Consistent(0));
+    }
+    for onset in [start - 751, end + 751] {
+        clips[2].words[0].onset = onset;
+        assert_eq!(japanese_result(&cues, clips), Alignment::Inconclusive);
+    }
+}
+
+#[test]
+fn japanese_alignment_rejects_a_late_cut_despite_three_consistent_samples() {
+    let (cues, mut clips) = japanese_dialogue();
+    for word in &mut clips[3].words {
+        word.onset += 2000 + 1500;
+    }
+    // A 1.5-second gap is ambiguous. Two stronger misses still cannot veto
+    // an otherwise corroborated timeline, but the third establishes a conflict.
+    for i in 0..3 {
+        assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+        clips[3].words[i].onset += 1;
+    }
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Conflict);
+}
+
+#[test]
+fn japanese_adjacent_clips_share_one_vote_for_a_boundary_cue() {
+    let (mut cues, mut clips) = japanese_dialogue();
+    let boundary = i64::from(SECONDS) * 1000;
+    let word = |text: &str, onset| Word {
+        text: text.into(),
+        onset,
+        confidence: 0.95,
+    };
+    clips[0].words.truncate(2);
+    clips[0].words.push(word("旅の記憶", boundary - 500));
+    clips[1] = Clip {
+        start: SECONDS,
+        words: vec![
+            word("旅の記憶", 500),
+            word("月の光だ", 7000),
+            word("星が瞬く", 14000),
+        ],
+    };
+    for (cue, token) in cues[3..6].iter_mut().zip(&clips[1].words) {
+        cue.start = boundary + token.onset;
+        cue.end = cue.start + 2000;
+        cue.text.clone_from(&token.text);
+    }
+    cues[3].start = boundary - 500;
+    clips[2].words.truncate(2);
+    // Eight observations, seven different lines over three clips.
+    assert_eq!(
+        japanese_result(&cues, &clips[..3]),
+        Alignment::Consistent(0)
+    );
+    clips[0].words.remove(1);
+    assert_eq!(japanese_result(&cues, &clips[..3]), Alignment::Inconclusive);
+    // Even with ample evidence elsewhere, one hit at the start cannot
+    // stretch the qualifying span past the required third of the film.
+    clips[0].words.remove(0);
+    assert_eq!(
+        japanese::compare(&cues, 36. * f64::from(SECONDS), &clips),
+        Alignment::Inconclusive
+    );
+    // The weak sample must leave the boundary cue available to its neighbor.
+    clips[1].words.truncate(2);
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+}
+
+#[test]
+fn japanese_alignment_vetoes_only_corroborated_large_cut_offsets() {
+    for shift in [-25, 25] {
+        let (cues, mut clips) = japanese_dialogue();
+        clips[3].start = clips[3].start.checked_add_signed(shift).unwrap();
+        assert_eq!(japanese_result(&cues, &clips), Alignment::Conflict);
+        clips[3].words.truncate(2);
+        // Additional phrases from one cue cannot turn two matches into three.
+        clips[3].words[0].text = cues[9].text.clone();
+        assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+    }
+    let (mut cues, mut clips) = japanese_dialogue();
+    clips[3].start += 25;
+    clips[3].words[2].onset += 2000;
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+    clips[3].words[2].onset -= 2000;
+    // The third phrase now points to an opposite, earlier offset.
+    cues[11].start += 50000;
+    cues[11].end += 50000;
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+}
+
+#[test]
+fn japanese_extended_search_preserves_local_matches_and_rejects_ambiguous_vetoes() {
+    let (mut cues, mut clips) = japanese_dialogue();
+    clips[0].words.truncate(2);
+    // The distant duplicate falls outside the original local lookup.
+    cues.insert(
+        3,
+        Cue {
+            text: cues[0].text.clone(),
+            ..cue(49000, 51000)
+        },
+    );
+    assert_eq!(
+        japanese_result(&cues, &clips[..3]),
+        Alignment::Consistent(0)
+    );
+    // A repeat before the matching sample must not appear to be a negative shift.
+    clips[2].start = clips[3].start - SECONDS;
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+
+    let (mut cues, mut clips) = japanese_dialogue();
+    clips[3].start += 25;
+    let repeated = cues[9].start - 3000;
+    cues.insert(
+        9,
+        Cue {
+            text: cues[9].text.clone(),
+            ..cue(repeated, repeated + 2000)
+        },
+    );
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Consistent(0));
+    clips[2].words.truncate(1);
+    assert_eq!(japanese_result(&cues, &clips), Alignment::Inconclusive);
 }

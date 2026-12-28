@@ -29,6 +29,7 @@ media-probe-core = { path = "../crates/media-probe-core" }
 metadata-core = { path = "../crates/metadata-core" }
 mymedia-core = { path = "../crates/core" }
 notify = "9.0.1"
+percent-encoding = "2.3.2"
 pinyin = { version = "0.11.0", default-features = false, features = ["plain"] }
 redis = { version = "1.8.5", default-features = false, features = ["tokio-comp"] }
 regex.workspace = true

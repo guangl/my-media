@@ -196,3 +196,35 @@ async fn seeks_three_regions_and_reuses_evidence_across_candidates() {
         assert_eq!(!inspector.version.is_empty(), seconds >= 90);
     }
 }
+
+#[test]
+fn japanese_tokens_keep_independent_onsets_and_ignore_broken_utf8_fragments() {
+    let mut report = json!({"transcription":[{"tokens":[
+        {"text":"今日は","id":123,"p":0.93,"t_dtw":19},
+        {"text":"x","id":124,"p":0.65,"t_dtw":30},
+        {"text":"晴れ","id":125,"p":0.81,"t_dtw":48}
+    ]}]})
+    .to_string()
+    .into_bytes();
+    let fragment = report.windows(3).position(|v| v == b"\"x\"").unwrap() + 1;
+    report[fragment] = 0xe3;
+    assert!(whisper::words(&report).is_none());
+    let result = whisper::japanese_words(&report).unwrap();
+    assert_eq!(result.len(), 3);
+    assert!(result[1].text.is_empty() && result[1].confidence == 0.);
+    assert_eq!((result[0].text.as_str(), result[0].onset), ("今日は", 190));
+    assert_eq!((result[2].text.as_str(), result[2].onset), ("晴れ", 480));
+    assert_eq!(result[2].confidence, 0.81);
+    for invalid in [-0.1, 1.1] {
+        let report = json!({"transcription":[{"tokens":[{"text":"晴れ","id":122,"p":invalid,"t_dtw":123}]}]});
+        assert!(whisper::japanese_words(report.to_string().as_bytes()).is_none());
+    }
+}
+
+#[test]
+fn short_fragments_cannot_consume_the_sampling_budget_for_a_later_edition() {
+    let verifier = whisper::Japanese::default();
+    assert!(verifier.additional(vec![0, 58, 116], 900.).is_empty());
+    assert!(verifier.additional(vec![0, 580], 900.).is_empty());
+    assert_eq!(verifier.additional(vec![0, 145, 580], 900.), [0, 145, 580]);
+}

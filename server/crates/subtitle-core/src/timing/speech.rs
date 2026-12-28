@@ -3,7 +3,10 @@
 //! and the recognizer's coarse segment boundaries are both poor anchors.
 use super::{Alignment, within};
 use crate::Cue;
-use std::{cmp::Reverse, collections::HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
 
 pub const SECONDS: u32 = 29;
 const TOLERANCE: i64 = 500;
@@ -17,6 +20,16 @@ pub struct Word {
 pub struct Clip {
     pub start: u32,
     pub words: Vec<Word>,
+}
+
+impl Clip {
+    fn valid(&self) -> bool {
+        self.words.len() <= 512
+            && self.words.iter().all(|word| {
+                (0..=i64::from(SECONDS) * 1000).contains(&word.onset)
+                    && (0. ..=1.).contains(&word.confidence)
+            })
+    }
 }
 
 pub struct Script<'a> {
@@ -88,12 +101,6 @@ impl<'a> Script<'a> {
     }
 
     fn delay(&self, clip: &Clip) -> Option<i64> {
-        if clip.words.iter().any(|word| {
-            !(0..=i64::from(SECONDS) * 1000).contains(&word.onset)
-                || !(0. ..=1.).contains(&word.confidence)
-        }) {
-            return None;
-        }
         let start = i64::from(clip.start) * 1000;
         let end = start + i64::from(SECONDS) * 1000;
         let mut votes = Vec::new();
@@ -137,14 +144,74 @@ impl<'a> Script<'a> {
         Some((votes[(n - 1) / 2].1 + votes[n / 2].1) / 2)
     }
 
+    // A different edit can put the entire dialogue outside both local windows.
+    // Only use distant matches to reject a cut, never to shift or approve it.
+    fn different_cut(&self, clips: [&Clip; 2]) -> bool {
+        let mut unique = HashMap::new();
+        for (index, line) in self.lines.iter().enumerate() {
+            let [a, b, c, d, ..] = line.as_slice() else {
+                continue;
+            };
+            unique
+                .entry([a, b, c, d])
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(index));
+        }
+        let mut earliest = i64::MAX;
+        let mut latest = i64::MIN;
+        let mut total = 0;
+        for clip in clips {
+            let mut first = None;
+            let mut last = 0;
+            let mut end = 0;
+            for (pos, words) in clip.words.windows(4).enumerate() {
+                if pos < end {
+                    continue;
+                }
+                let key = [
+                    &words[0].text,
+                    &words[1].text,
+                    &words[2].text,
+                    &words[3].text,
+                ];
+                let Some(&Some(i)) = unique.get(&key) else {
+                    continue;
+                };
+                let cue = &self.cues[i];
+                let Some((onset, n)) = phrase(&self.lines[i], cue.end - cue.start, &clip.words)
+                else {
+                    continue;
+                };
+                let offset = i64::from(clip.start) * 1000 + onset - cue.start;
+                earliest = earliest.min(offset);
+                latest = latest.max(offset);
+                if offset.abs() <= 10_000 || latest - earliest > TOLERANCE {
+                    return false;
+                }
+                first.get_or_insert(onset);
+                last = onset;
+                end = pos + n;
+                total += 1;
+            }
+            // At least two independent lines in each region, five in total.
+            if first.is_none_or(|onset| last - onset < 4000) {
+                return false;
+            }
+        }
+        total >= 5
+    }
+
     pub fn compare(&self, clips: &[Clip]) -> Alignment {
         let [first, second] = clips else {
             return Alignment::Inconclusive;
         };
-        if first.start.abs_diff(second.start) < 60 {
+        if first.start.abs_diff(second.start) < 60 || !first.valid() || !second.valid() {
             return Alignment::Inconclusive;
         }
         let (Some(a), Some(b)) = (self.delay(first), self.delay(second)) else {
+            if self.different_cut([first, second]) {
+                return Alignment::Conflict;
+            }
             return Alignment::Inconclusive;
         };
         if a.abs() > 10000 || b.abs() > 10000 || (a - b).abs() > TOLERANCE {

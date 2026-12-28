@@ -2006,6 +2006,7 @@ dependencies = [
  "metadata-core",
  "mymedia-core",
  "notify",
+ "percent-encoding",
  "pinyin",
  "redis",
  "regex",

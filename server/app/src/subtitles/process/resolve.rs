@@ -6,7 +6,7 @@ use super::{
 use crate::{
     db, library,
     media::{captions, language, subtitle_text},
-    subtitles::{Task, opensubtitles, providers, setting},
+    subtitles::{Task, opensubtitles, providers, setting, subtitlecat},
 };
 use std::path::Path;
 use subtitle_core::{self as srt, Cue, Work};
@@ -143,6 +143,68 @@ async fn fingerprint(
     }
 }
 
+async fn private_release(
+    pool: &db::Db,
+    t: &Task,
+    inspector: &mut timing::Inspector,
+) -> Work<Option<Track>> {
+    if !subtitlecat::opt_in(t) || !timing::can_verify_japanese().await {
+        return Ok(None);
+    }
+    t.stage(pool, "按番号查找并核对字幕").await?;
+    let mut search = match subtitlecat::Search::new(t).await {
+        Ok(Some(search)) => search,
+        Ok(None) => return Ok(None),
+        Err(reason) => {
+            skipped(inspector, reason);
+            return Ok(None);
+        }
+    };
+    let mut fallback = None;
+    let mut checked = 0;
+    while search.has_next() {
+        t.stage(pool, "下载并验收备选字幕").await?;
+        checked += 1;
+        let edition = match search.next(t).await {
+            Ok(candidate) => candidate,
+            Err(reason) => {
+                skipped(inspector, reason);
+                continue;
+            }
+        };
+        t.stage(pool, "读取同版日语字幕").await?;
+        let original = match search.original(t, &edition).await {
+            Ok(original) => original,
+            Err(reason) => {
+                skipped(inspector, reason);
+                continue;
+            }
+        };
+        t.stage(pool, "核对日语字幕与多段原声").await?;
+        let Some(check) = inspector.japanese(t, &original).await? else {
+            tracing::info!(checked, "字幕与原声未确认匹配，继续查找其他版本");
+            continue;
+        };
+        t.stage(pool, "核对同版目标语言字幕").await?;
+        let localized = search.localized(t, edition, &original).await;
+        let matched = localized.is_some() || language::tag(&t.language) == "ja";
+        let cues = localized.unwrap_or(original);
+        let track = Track {
+            cues,
+            check,
+            matched,
+        };
+        if matched {
+            tracing::info!(checked, "已核对原声并选中目标语言字幕");
+            return Ok(Some(track));
+        }
+        if fallback.is_none() {
+            fallback = Some(track);
+        }
+    }
+    Ok(fallback)
+}
+
 async fn resolve(
     pool: &db::Db,
     t: &Task,
@@ -164,6 +226,14 @@ async fn resolve(
     let labels = target_labels(&t.language);
     if let Some(track) = named(pool, t, &labels, true, &mut sources, inspector).await? {
         return Ok((track, "匹配同名字幕"));
+    }
+    if let Some(track) = private_release(pool, t, inspector).await? {
+        let source = if track.matched {
+            "按番号下载匹配字幕"
+        } else {
+            "按番号下载日语字幕并翻译"
+        };
+        return Ok((track, source));
     }
     if let Some(track) = fingerprint(pool, t, local.is_none(), inspector).await? {
         let source = if track.matched {

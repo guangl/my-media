@@ -69,6 +69,7 @@ fn foreign(word: &str) -> &'static str {
         "es" | "spa" | "spanish" | "español" | "西班牙语" => "es",
         "it" | "ita" | "italian" | "italiano" | "意大利语" => "it",
         "pt" | "por" | "pob" | "portuguese" | "português" | "葡萄牙语" => "pt",
+        "ro" | "ron" | "rum" => "ro",
         "ru" | "rus" | "russian" | "русский" | "俄语" => "ru",
         "th" | "tha" | "thai" | "ไทย" | "泰语" => "th",
         "hi" | "hin" | "hindi" | "हिन्दी" | "印地语" => "hi",

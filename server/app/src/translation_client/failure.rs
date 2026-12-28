@@ -14,11 +14,19 @@ pub(crate) struct Failure {
     index: Option<u64>,
     pub(crate) message: &'static str,
     pub(crate) retryable: bool,
+    #[serde(skip)]
+    pub(super) split_batch: bool,
 }
 
 impl Failure {
     pub(crate) fn can_switch(&self) -> bool {
         self.retryable || self.code == "connect"
+    }
+
+    pub(crate) fn can_split_batch(&self) -> bool {
+        // A response truncated at the HTTP error size limit vetoes retry
+        // after construction. Never override that decision.
+        self.split_batch && (self.status.is_none() || self.retryable)
     }
 
     pub(super) fn local(code: &str, message: &'static str) -> Self {
@@ -29,6 +37,7 @@ impl Failure {
             index: None,
             message,
             retryable: false,
+            split_batch: code == "unexpected_translation_count",
         }
     }
 
@@ -69,9 +78,22 @@ impl Failure {
         // resubmission after authentication, quota or other permanent failures.
         let retryable = transient
             && matches!(status, 429 | 502 | 503)
-            && error
-                .get("retryable")
-                .is_none_or(|value| value.as_bool() == Some(true));
+            && [error, &data].iter().all(|object| {
+                object
+                    .get("retryable")
+                    .is_none_or(|value| value.as_bool() == Some(true))
+            });
+        // A legacy gateway may return a bare 502. Structured errors must
+        // explicitly describe an output defect, never quota or moderation.
+        let split_batch = status == 502
+            && (body.trim_ascii().is_empty()
+                || matches!(
+                    code,
+                    "output_count"
+                        | "output_invalid_json"
+                        | "output_invalid_text"
+                        | "output_markup"
+                ));
         Self {
             status: Some(status),
             code: code.into(),
@@ -79,6 +101,7 @@ impl Failure {
             index: error["index"].as_u64().filter(|index| *index < 24),
             message,
             retryable,
+            split_batch,
         }
     }
 }

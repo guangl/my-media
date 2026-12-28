@@ -77,7 +77,15 @@ impl Endpoint {
                 check()
                     .await
                     .map_err(|message| Failure::local("stale", message))?;
-                let result = second.send_once(client, request).await;
+                let mut result = second.send_once(client, request).await;
+                // Smaller requests would also be sent to the first endpoint.
+                // A rate limit or outage there must veto that extra work.
+                if !error.can_split_batch() {
+                    match &mut result {
+                        Ok(reply) => reply.retryable = Some(false),
+                        Err(next) => next.split_batch = false,
+                    }
+                }
                 if result.is_ok() {
                     if let Ok(mut until) = standby.retry_primary.lock() {
                         *until = (!cooling).then(|| Instant::now() + Duration::from_secs(60));

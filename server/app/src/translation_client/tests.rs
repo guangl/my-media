@@ -7,10 +7,72 @@ use axum::{
 use reqwest::{Client, Method, header::AUTHORIZATION};
 use serde_json::{Value, json};
 use std::{
+    net::SocketAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::net::TcpListener;
+
+impl Endpoint {
+    pub(crate) fn test_loopback(address: SocketAddr) -> Self {
+        assert!(address.ip().is_loopback());
+        Self::from_base(&format!("http://{address}"), "test".into()).unwrap()
+    }
+}
+
+#[test]
+fn splits_only_explicit_gateway_and_model_output_failures() {
+    let mut bare = Failure::http(502, b"");
+    assert!(bare.can_split_batch());
+    bare.retryable = false;
+    assert!(!bare.can_split_batch());
+    for code in [
+        "output_count",
+        "output_markup",
+        "output_invalid_json",
+        "output_invalid_text",
+    ] {
+        let body = json!({"error":{"code":code,"retryable":true}}).to_string();
+        assert!(Failure::http(502, body.as_bytes()).can_split_batch());
+        for status in [403, 429, 503, 504] {
+            assert!(!Failure::http(status, body.as_bytes()).can_split_batch());
+        }
+    }
+    for error in [
+        json!({"error":{"code":"output_count","retryable":false}}),
+        json!({"error":{"code":"output_count"},"retryable":false}),
+        json!({"error":{"code":"provider_content_filtered"}}),
+        json!({"error":{"code":"provider_quota"}}),
+        json!({"error":{"code":"provider_auth"}}),
+        json!({"error":{"code":"provider_rate_limit"}}),
+        json!({"error":{"code":"provider_timeout"}}),
+        json!({"error":{"code":"provider_read"}}),
+        json!({"error":{"code":"provider_unavailable"}}),
+        json!({"error":{"code":"unknown"}}),
+    ] {
+        assert!(!Failure::http(502, error.to_string().as_bytes()).can_split_batch());
+    }
+    for code in ["interrupted", "timeout", "connect", "invalid_json", "stale"] {
+        assert!(!Failure::local(code, "test").can_split_batch());
+    }
+    let request = Request {
+        texts: vec!["a".into(), "b".into()],
+        subtitle: true,
+        ..Request::default()
+    };
+    let count = Reply::<String>::decode(br#"{"translations":["a"]}"#, &request).unwrap_err();
+    assert!(count.can_split_batch());
+    for body in [
+        r#"{"translations":[],"retryable":false}"#,
+        r#"{"translations":[],"error":{"retryable":false}}"#,
+        r#"{"translations":[],"error":{"code":"provider_content_filtered"}}"#,
+        r#"{"translations":["a","b"],"error":{"retryable":false}}"#,
+        r#"{"translations":["a""#,
+    ] {
+        let error = Reply::<String>::decode(body.as_bytes(), &request).unwrap_err();
+        assert!(!error.can_split_batch());
+    }
+}
 
 #[test]
 fn metadata_override_is_all_or_nothing() {
@@ -115,6 +177,11 @@ async fn standby_obeys_vetoes_rechecks_the_lease_and_switches_back() {
                     "quota" => (502, json!({"error":{"code":"provider_quota"}})),
                     "count" => (200, json!({"translations":[]})),
                     "stale" | "both" => (503, json!({})),
+                    "mixed" if !backup => (429, json!({})),
+                    "mixed" | "split" => (
+                        502,
+                        json!({"error":{"code":"output_count","retryable":true}}),
+                    ),
                     "outage" if !backup => (503, json!({})),
                     "return" if backup => (429, json!({})),
                     _ => (200, json!({"translations":["成功"]})),
@@ -163,6 +230,14 @@ async fn standby_obeys_vetoes_rechecks_the_lease_and_switches_back() {
             .retryable
     );
     verify("both", &[false, true]);
+    for (text, can_split) in [("mixed", false), ("split", true)] {
+        let failure = endpoint
+            .send::<String>(&client, &request(text))
+            .await
+            .unwrap_err();
+        assert_eq!(failure.can_split_batch(), can_split);
+        verify(text, &[false, true]);
+    }
     for (text, order) in [
         ("outage", &[false, true][..]),
         ("next", &[true]),

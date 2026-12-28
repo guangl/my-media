@@ -1,5 +1,33 @@
-use super::{BATCH, Delivery, apply, delivery, latest, readiness::Evidence};
+use super::{BATCH, Delivery, apply, delivery, latest, read_permit, readiness::Evidence};
+use crate::media;
 use serde_json::{Value, json};
+use std::fs;
+use tempfile::tempdir;
+use tokio::sync::{Semaphore, mpsc};
+
+#[tokio::test]
+async fn concurrent_polls_wait_for_one_read_slot() {
+    let reads = Semaphore::new(1);
+    let first = reads.acquire().await.unwrap();
+    let (next, ()) = tokio::join!(
+        biased;
+        read_permit(&reads),
+        async { drop(first) },
+    );
+    let next = next.expect("a concurrent poll should acquire the released slot");
+    assert!(reads.try_acquire().is_err());
+    drop(next);
+    assert_eq!(reads.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn stalled_poll_does_not_queue_followers_indefinitely() {
+    let reads = Semaphore::new(1);
+    let first = reads.acquire().await.unwrap();
+    assert!(read_permit(&reads).await.is_none());
+    drop(first);
+    assert!(read_permit(&reads).await.is_some());
+}
 
 fn snapshot() -> Value {
     json!({"jobs":{
@@ -37,11 +65,50 @@ fn bounds_large_history_queries_to_the_most_recent_completed_transfers() {
 
 fn facts() -> Value {
     json!({
+        "path":"/private/path","fingerprint":"1:2:3:4:5:6:7:0",
         "index":0,"kind":"series","season":"02","episode":"3","available":true,
         "organizing":false,"video":true,"audio":true,"scrape":"done",
         "language":"en-GB","labels":{"title":"Coast","summary":"A voyage"},"target":true,
         "subtitles":"done","translating":false
     })
+}
+
+#[test]
+fn stale_catalogue_file_notifies_the_monitor_without_leaking_paths() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("private.mkv");
+    fs::write(&path, b"release").unwrap();
+    let (changes, mut events) = mpsc::channel(1);
+    let job = delivery(&snapshot(), "tv", &receipt()).unwrap();
+    let mut values = facts();
+    values["path"] = json!(path);
+    values["fingerprint"] = json!(format!("{}:0", media::version(&path.metadata().unwrap())));
+    let mut row = evidence(values.clone());
+    row.verify_file(Some(&changes));
+    assert_eq!(row.check(&job)["ready"], true);
+    assert!(events.try_recv().is_err());
+
+    // Device, inode, length and modification time still match the receipt.
+    let mut stale = values["fingerprint"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .collect::<Vec<_>>();
+    stale[5] = "-1";
+    values["fingerprint"] = json!(stale.join(":"));
+    let mut row = evidence(values.clone());
+    row.verify_file(Some(&changes));
+    let status = row.check(&job);
+    assert_eq!(status["stage"], "media");
+    assert!(!status.to_string().contains("private.mkv"));
+    // The same check must fail closed with a full queue or no active watcher.
+    for queue in [Some(&changes), None] {
+        let mut row = evidence(values.clone());
+        row.verify_file(queue);
+        assert_eq!(row.check(&job)["ready"], false);
+    }
+    assert_eq!(events.try_recv().unwrap(), path);
+    assert!(events.try_recv().is_err());
 }
 
 fn evidence(facts: Value) -> Evidence {

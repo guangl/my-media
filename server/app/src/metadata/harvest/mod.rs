@@ -15,7 +15,10 @@ use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
 use metadata_core::{CAST_FIELDS, OutputOptions};
 pub(super) use private::private_movie;
-pub(crate) use private::{private_flat_stem, private_intake_stem, private_organized_stem};
+pub(crate) use private::{
+    private_flat_number, private_flat_stem, private_intake_stem, private_number_matches,
+    private_organized_stem,
+};
 use providers::media::{MediaKind, MediaProvider};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};

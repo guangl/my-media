@@ -46,6 +46,27 @@ fn import_keeps_ambiguous_italian_labels_in_place() {
     );
 }
 
+#[test]
+fn romanian_subtitles_need_a_complete_language_label_to_be_archived() {
+    for code in ["ro", "RON", "rum"] {
+        assert_eq!(language::tag(code), "ro");
+        assert!(language::matches(&format!("full.{code}.srt"), "ro-RO"));
+        assert!(!language::matches(&format!("{code}.srt"), "ru-RU"));
+        assert_eq!(chinese(&format!("{code}.srt")), "no");
+        assert_eq!(chinese(&format!("full.{code}.srt")), "no");
+    }
+    assert_eq!(chinese("ro-RO.srt"), "no");
+    assert_eq!(chinese("rum.chs.srt"), "yes");
+    for suffix in [
+        "notes.rum.srt",
+        "rum.bak.srt",
+        "full.rom.srt",
+        "Rum (2010).srt",
+    ] {
+        assert_eq!(chinese(suffix), "unknown", "{suffix}");
+    }
+}
+
 #[tokio::test]
 async fn subtitle_discovery_separates_bitmap_tracks_and_longer_video_names() {
     let dir = tempdir().unwrap();

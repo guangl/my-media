@@ -1,14 +1,17 @@
 use super::{Delivery, localization::localized};
-use crate::media::language;
+use crate::media::{self, language};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
+use tokio::sync::mpsc::Sender;
 
 // The query returns only readiness evidence. Keep all reasons on an allowlist:
 // catalogue notes, worker failures, paths and subtitle contents are private.
 #[derive(Deserialize)]
 pub(super) struct Evidence {
     pub(super) index: usize,
+    path: String,
+    fingerprint: String,
     kind: String,
     season: String,
     episode: String,
@@ -29,6 +32,23 @@ pub(super) fn pending(stage: &'static str, reason: &'static str) -> Value {
 }
 
 impl Evidence {
+    // Receipt matching deliberately tolerates renames. Playback requires the
+    // full current version. Only report changes for the unique catalogue path,
+    // never for a path supplied by the subscription service or a caller.
+    pub(super) fn verify_file(&mut self, changes: Option<&Sender<PathBuf>>) {
+        if !self.available || self.organizing || self.scrape != "done" || !self.target {
+            return;
+        }
+        if !media::same(&self.path, &self.fingerprint) {
+            self.available = false;
+            if let Some(changes) = changes {
+                // Coalescing, watch settings and periodic reconciliation all
+                // belong to the scanner. A full queue must not block playback.
+                let _ = changes.try_send(PathBuf::from(&self.path));
+            }
+        }
+    }
+
     pub(super) fn verify_text(&mut self) {
         let locale = language::tag(&self.language);
         if self.scrape == "done"

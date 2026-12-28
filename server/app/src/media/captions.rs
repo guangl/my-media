@@ -138,14 +138,14 @@ pub(crate) fn chinese(name: &str) -> &'static str {
 pub(crate) fn foreign_track(tags: &str) -> bool {
     let language = tags.strip_prefix("full.").unwrap_or(tags);
     // This is also the allowlist for moving sidecars during file organization.
-    matches!(language, "it" | "ita" | "hi" | "hin")
-        || foreign_tag(language)
+    // Keep Romanian codes out of the free-text matcher: "Rum" can be a title.
+    let code = |tag: &str| foreign_tag(tag) || matches!(tag, "it" | "hi" | "ro" | "ron" | "rum");
+    language == "ita"
+        || code(language)
         || language
             .split_once(['-', '_'])
             .is_some_and(|(base, region)| {
-                region.len() == 2
-                    && region.bytes().all(|b| b.is_ascii_alphabetic())
-                    && (foreign_tag(base) || matches!(base, "it" | "hi"))
+                region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic()) && code(base)
             })
 }
 

@@ -1,9 +1,13 @@
 use super::Database;
 use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection};
 use futures_util::StreamExt;
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{
-    sync::Notify,
+    sync::{Notify, mpsc::Sender},
     time::{sleep, timeout},
 };
 
@@ -12,6 +16,7 @@ pub(crate) struct Wake {
     pub(crate) index: Notify,
     pub(crate) notices: Notify,
     pub(crate) roots: Notify,
+    pub(crate) file_changes: OnceLock<Sender<PathBuf>>,
 }
 
 impl Wake {

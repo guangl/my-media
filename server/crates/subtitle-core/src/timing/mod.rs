@@ -1,6 +1,7 @@
 //! Check cue bounds and compare activity against independent audio windows.
 use super::Cue;
 
+pub mod japanese;
 pub mod speech;
 #[cfg(test)]
 mod tests;

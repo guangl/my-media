@@ -637,6 +637,63 @@ fn intake_moves_full_language_tracks_without_expanding_source_deletion() {
 }
 
 #[test]
+fn intake_keeps_romanian_subtitles_with_the_movie_for_archiving() {
+    in_library(|root| {
+        fs::write(root.join(".media-subscriptions-root"), "").unwrap();
+        let video = "片名 (2010)/片名 (2010).mp4";
+        let subs = root.join("片名 (2010)/Subs");
+        fs::create_dir_all(&subs).unwrap();
+        fs::write(root.join(video), "video").unwrap();
+        let original = "1\n00:00:01,000 --> 00:00:03,000\nBună dimineața!\n";
+        let source = subs.join("片名 (2010).rum.srt");
+        let unknown = subs.join("片名 (2010).notes.rum.srt");
+        fs::write(&source, original).unwrap();
+        fs::write(&unknown, "unrelated").unwrap();
+        let movie = || {
+            let mut item = film(root, video);
+            item.title = "片名".into();
+            item.year = "2010".into();
+            item.episode.clear();
+            item.season.clear();
+            item
+        };
+        let delete = preview(movie(), Action::Delete);
+        assert_eq!(delete.files.len(), 1);
+        assert_eq!(delete.files[0].path, root.join(video));
+        let batch = Plan {
+            action: Action::Move,
+            roots: movie().roots,
+            files: intake(vec![movie()], 0).unwrap(),
+        };
+        check_plan(&batch, &[]).unwrap();
+        for file in &batch.files {
+            apply(&batch, file, &[], ".mymedia-move", None).unwrap();
+        }
+        assert_eq!(fs::read(root.join("片名.mp4")).unwrap(), b"video");
+        assert_eq!(fs::read_to_string(unknown).unwrap(), "unrelated");
+        assert!(!source.exists());
+        let sidecar = root.join("片名.rum.srt");
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), original);
+        let video = media::files::File {
+            path: root.join("片名.mp4").to_str().unwrap().into(),
+            bytes: 5,
+            version: String::new(),
+        };
+        let mut imports = vec![];
+        let inventory = media::captions::index(
+            std::slice::from_ref(&video),
+            vec![sidecar.clone()],
+            &mut imports,
+            "zh-CN",
+            true,
+        );
+        assert!(!inventory[&video.path].target);
+        assert!(inventory[&video.path].pending.is_empty());
+        assert_eq!(imports, [(video.path, sidecar, "rum.srt".into())]);
+    });
+}
+
+#[test]
 fn intake_keeps_database_hints_out_of_destinations() {
     in_library(|root| {
         fs::create_dir(root.join("Lake [tmdbid=73]")).unwrap();

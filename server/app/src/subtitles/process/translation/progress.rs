@@ -1,4 +1,4 @@
-//! For a busy translator, retain only an already validated prefix in memory.
+//! For a busy translator or interrupted task, retain only a validated prefix.
 //! Reuse requires the exact file, language, endpoint, credentials and full cue
 //! list (including following context). Nothing is added to the media or DB.
 use blake3::{Hash, Hasher};

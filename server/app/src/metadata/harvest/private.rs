@@ -40,6 +40,21 @@ pub(crate) fn private_flat_stem(stem: &str) -> &str {
     }
 }
 
+/// A lookup outside the library may use only a standalone catalogue number.
+/// Never fall back to the directory, a title or a partially parsed filename.
+pub(crate) fn private_flat_number(stem: &str) -> Option<String> {
+    if stem.starts_with('@') {
+        return None;
+    }
+    let plain = private_flat_stem(stem);
+    let code = folder::private_number(plain).ok()??;
+    plain.eq_ignore_ascii_case(&code).then_some(code)
+}
+
+pub(crate) fn private_number_matches(stem: &str, code: &str) -> bool {
+    matches!(folder::private_number(stem), Ok(Some(number)) if number == code)
+}
+
 pub(super) fn private_code(path: &Path) -> Option<String> {
     folder::private_number(path.file_stem()?.to_str()?)
         .ok()?
@@ -178,7 +193,10 @@ pub(in crate::metadata) async fn private_movie(
         data["title"] = json!(title);
     }
     if language.starts_with("zh") || language.starts_with("ja") {
-        let summary = private_summary(language, localized_summary.as_deref(), fields, old);
+        let mut summary = private_summary(language, localized_summary.as_deref(), fields, old);
+        if summary.is_none() {
+            summary = providers::av::s1::summary(&CLIENT, &code, &result.record).await;
+        }
         data["summary"] = json!(summary);
     }
     let previous = string(&old["poster"]);

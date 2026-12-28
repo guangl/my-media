@@ -36,6 +36,7 @@ pub(super) fn native(cues: &[Cue], duration: f64) -> Option<Check> {
 pub(super) struct Inspector {
     samples: Vec<Sample>,
     speech: whisper::Evidence,
+    japanese: whisper::Japanese,
     version: String,
     rejected: bool,
     refused: HashSet<blake3::Hash>,
@@ -54,6 +55,10 @@ fn identity(cues: &[Cue]) -> blake3::Hash {
         hash.update(&[0]);
     }
     hash.finalize()
+}
+
+pub(super) async fn can_verify_japanese() -> bool {
+    whisper::available().await
 }
 
 impl Inspector {
@@ -86,6 +91,28 @@ impl Inspector {
         self.refused.insert(identity(cues));
     }
 
+    pub(super) async fn japanese(&mut self, t: &Task, cues: &[Cue]) -> Work<Option<Check>> {
+        if !t.valid() || !t.auto_enabled() {
+            return Err("任务已失效");
+        }
+        if self.refused.contains(&identity(cues)) || !within(cues, t.duration, 0) {
+            return Ok(None);
+        }
+        let alignment = self.japanese.verify(t, cues).await;
+        if !t.valid() || !t.auto_enabled() {
+            return Err("任务已失效");
+        }
+        if alignment != Some(Alignment::Consistent(0)) {
+            self.reject_timeline(cues);
+            self.conflict |= alignment == Some(Alignment::Conflict);
+            return Ok(None);
+        }
+        Ok(Some(Check {
+            offset: 0,
+            detail: "已核对多段日语原声对白，时间一致",
+        }))
+    }
+
     pub(super) async fn inspect(&mut self, t: &Task, cues: &[Cue]) -> Work<Option<Check>> {
         if !t.valid() || (!self.version.is_empty() && self.version != t.version) {
             return Err("核对字幕时影片已变化");
@@ -116,7 +143,7 @@ impl Inspector {
             && enough
             && self.samples.iter().any(Sample::audible)
         {
-            self.speech.compare(t, cues).await
+            self.speech.compare(t, cues, self.conflict).await
         } else {
             None
         };

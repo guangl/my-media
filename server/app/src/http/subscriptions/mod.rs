@@ -164,7 +164,7 @@ async fn relay(
     if status.is_success()
         && let (Some(pool), Some(proofs)) = (pool, deliveries)
     {
-        subscriptions::annotate(pool, &mut body, &proofs).await;
+        subscriptions::annotate(pool, database.wake.file_changes.get(), &mut body, &proofs).await;
     }
     // Even a duplicate property hidden by JSON map decoding must not leak
     // receipts. Keep ordinary responses byte-for-byte when no key can match.

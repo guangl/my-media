@@ -2,6 +2,7 @@
 -- ambiguous hard links, even when the same file is visible via several roots.
 SELECT json_build_object(
  'index', q.ord-1,
+ 'path', c.path, 'fingerprint', c.fingerprint,
  'kind', CASE WHEN c.provider='av' OR l.provider='av' OR c.root LIKE '%/.private-video'
               THEN 'av' ELSE l.kind END,
  'season', c.season, 'episode', c.episode,

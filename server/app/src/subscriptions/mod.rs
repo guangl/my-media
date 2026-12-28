@@ -9,9 +9,9 @@ use diesel::{
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
 use readiness::{Evidence, pending};
 use serde_json::Value;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 use tokio::{
-    sync::{Semaphore, SemaphorePermit},
+    sync::{Semaphore, SemaphorePermit, mpsc::Sender},
     task::spawn_blocking,
     time::timeout,
 };
@@ -23,6 +23,8 @@ mod tests;
 
 // Leave pool capacity for playback even during simultaneous dashboard polls.
 static READS: Semaphore = Semaphore::const_new(1);
+const READ_BUDGET: Duration = Duration::from_millis(250);
+const QUEUE_BUDGET: Duration = Duration::from_millis(50);
 const BATCH: usize = 256;
 
 struct Delivery {
@@ -81,6 +83,7 @@ fn delivery(state: &Value, tag: &str, receipt: &Value) -> Option<Delivery> {
 async fn lookup(
     pool: &Db,
     jobs: &[Delivery],
+    changes: Option<&Sender<PathBuf>>,
     permit: SemaphorePermit<'static>,
 ) -> db::Result<Vec<Vec<Evidence>>> {
     let mut conn = db::connection(pool).await?;
@@ -108,6 +111,7 @@ async fn lookup(
         .map_err(db::offline)?;
     drop(conn);
     let count = jobs.len();
+    let changes = changes.cloned();
     // Release the database connection before language detection. Keep the
     // permit with the worker even if the dashboard request times out.
     spawn_blocking(move || {
@@ -120,6 +124,7 @@ async fn lookup(
         for group in &mut matches {
             if let [item] = group.as_mut_slice() {
                 item.verify_text();
+                item.verify_file(changes.as_ref());
             }
         }
         Ok(matches)
@@ -145,19 +150,29 @@ fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
     jobs
 }
 
-pub(crate) async fn annotate(pool: &Db, state: &mut Value, receipts: &Value) {
+// Simultaneous clients can arrive within a few milliseconds of each other.
+// Wait briefly for the same slot, charging that time to the original deadline.
+async fn read_permit(reads: &Semaphore) -> Option<SemaphorePermit<'_>> {
+    timeout(QUEUE_BUDGET, reads.acquire()).await.ok()?.ok()
+}
+
+pub(crate) async fn annotate(
+    pool: &Db,
+    changes: Option<&Sender<PathBuf>>,
+    state: &mut Value,
+    receipts: &Value,
+) {
     let jobs = latest(state, receipts);
     if jobs.is_empty() {
         return;
     }
-    let matches = if let Ok(permit) = READS.try_acquire() {
-        timeout(Duration::from_millis(250), lookup(pool, &jobs, permit))
-            .await
-            .ok()
-            .and_then(Result::ok)
-    } else {
-        None
-    };
+    let matches = timeout(READ_BUDGET, async {
+        let permit = read_permit(&READS).await?;
+        lookup(pool, &jobs, changes, permit).await.ok()
+    })
+    .await
+    .ok()
+    .flatten();
     apply(state, &jobs, matches.as_deref());
 }
 

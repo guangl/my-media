@@ -91,6 +91,7 @@ async fn download_text(
         Some("r18.dev") => "R18.dev",
         Some("www.javdatabase.com") => "JAVDatabase",
         Some("javdb.com") => "JavDB",
+        Some("s1s1s1.com") => "S1",
         _ => "metadata_source",
     };
     let unavailable = |error: reqwest::Error| {

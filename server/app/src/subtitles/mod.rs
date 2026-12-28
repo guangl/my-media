@@ -14,13 +14,22 @@ use diesel::{
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{env, path::Path, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 use subtitle_core::Work;
 use tokio::time::{sleep, timeout};
 
 mod opensubtitles;
 mod process;
 mod providers;
+mod subtitlecat;
 
 #[cfg(test)]
 mod tests;
@@ -117,6 +126,7 @@ pub(crate) async fn list(
 }
 
 const STALE: &str = "任务已失效";
+const YIELD: &str = "等待媒体目录在线且有空闲资源";
 
 #[derive(Deserialize)]
 struct Task {
@@ -140,8 +150,35 @@ struct Task {
     lease: String,
     digest: Option<String>,
     duration: f64,
+    // Keep an in-flight automatic translation alive on a playback yield.
+    // Cancellation and lease loss still stop the job unconditionally.
+    #[serde(skip)]
+    translating: AtomicBool,
+    #[serde(skip)]
+    yield_translation: AtomicBool,
 }
 impl Task {
+    async fn heartbeat(&self, pool: &db::Db) -> Result<Option<bool>> {
+        let check = || background::heartbeat(pool, "subtitle", &self.lease, 0.);
+        match check().await {
+            Err(_) if self.translating.load(Ordering::Relaxed) => {
+                // Retrying the heartbeat is safe. Cancelling a billed POST and
+                // assuming it was never delivered is not.
+                sleep(Duration::from_millis(250)).await;
+                check().await
+            }
+            result => result,
+        }
+    }
+
+    fn defer_translation(&self) -> bool {
+        if !self.translating.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.yield_translation.store(true, Ordering::Relaxed);
+        true
+    }
+
     fn auto_enabled(&self) -> bool {
         setting("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref() == Some("1")
             && if self.private {
@@ -298,13 +335,15 @@ async fn tick(pool: &db::Db) -> Result<()> {
             result=&mut work=>break match result {
                 Ok(Ok((message, hard)))=>("done",message,hard),
                 Ok(Err(STALE))=>return Ok(()),
+                Ok(Err(YIELD))=>("queued",YIELD.into(),false),
                 Ok(Err(message))=>("failed",message.to_owned(),false),
                 _=>("failed","处理超时".into(),false),
             },
             _=sleep(Duration::from_secs(3))=>{
-                match background::heartbeat(pool,"subtitle",&task.lease,0.).await? {
+                match task.heartbeat(pool).await? {
                     None=>return Ok(()),
-                    Some(false)=>break ("queued","等待媒体目录在线且有空闲资源".into(),false),
+                    Some(false) if task.defer_translation()=>{},
+                    Some(false)=>break ("queued",YIELD.into(),false),
                     Some(true)=>{}
                 }
             }
