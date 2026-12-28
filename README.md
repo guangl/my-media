@@ -311,6 +311,12 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 docker-compose -f deploy/compose.yaml config --quiet
 ```
 
+在 Mac 上验证完整 Release 测试包时，运行以下命令。仅本次构建为 `@testable import` 开启测试支持，保留 Release 优化。测试包会链接并渲染演职人员筛选表单，可检查 SwiftUI 选择器跨模块链接是否正常。
+
+```sh
+(cd apple && DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcrun swift test --disable-automatic-resolution -c release -Xswiftc -enable-testing)
+```
+
 使用 Docker、Chrome 和 uv 可复测并自动回收临时数据库。下列命令在仓库根目录执行，第一步需要已经构建的 Web 静态资源和 Rust 调试程序。镜像自检无需外部数据库。
 
 ```sh
