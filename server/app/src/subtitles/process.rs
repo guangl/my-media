@@ -1,4 +1,4 @@
-use super::{Task, providers, setting};
+use super::{Task, opensubtitles, providers, setting};
 use crate::{
     db,
     media::{self, sidecars},
@@ -114,79 +114,182 @@ async fn transcribe(path: &Path) -> Work<Vec<Cue>> {
     srt::parse(&providers::local(&temp.path().join("transcript.srt")).await?)
 }
 
-async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
+// Original sidecars may already have moved out of the library by the time OCR finishes.
+async fn archived(id: &str) -> Option<Vec<Cue>> {
+    let root = db::data()
+        .canonicalize()
+        .ok()?
+        .join("shared/subtitles/original");
+    let dir = media::captions::managed_dir(&root, id, false)?;
+    if dir.canonicalize().ok()? != dir {
+        return None;
+    }
+    let mut files = tokio::fs::read_dir(dir).await.ok()?;
+    let mut candidates = Vec::new();
+    while let Some(file) = files.next_entry().await.ok()? {
+        let path = file.path();
+        if file.file_type().await.ok()?.is_file()
+            && Subtitle::path(&path).is_some_and(Subtitle::text)
+            && media::captions::chinese(&file.file_name().to_string_lossy()) == "no"
+        {
+            candidates.push(path);
+            if candidates.len() >= 32 {
+                break;
+            }
+        }
+    }
+    candidates.sort();
+    for path in candidates {
+        if let Ok(cues) = existing(&path, 0).await {
+            return Some(cues);
+        }
+    }
+    None
+}
+
+fn valid_timing(cues: &[Cue], duration: f64) -> bool {
+    !cues.is_empty()
+        && cues
+            .iter()
+            .all(|cue| cue.end <= (duration * 1000.).round() as i64 + 250)
+}
+
+async fn local_tracks(t: &Task) -> Work<Option<Vec<Cue>>> {
     let path = Path::new(&t.path);
-    t.stage(pool, "查找同名中文字幕").await?;
-    let (cues, source) = if let Some(cues) = providers::search(path).await? {
-        (cues, "同名中文字幕")
-    } else {
-        t.stage(pool, "检查外语字幕").await?;
-        let mut tracks = None;
-        let managed = media::captions::managed_root(false)
-            .and_then(|root| media::captions::managed_dir(&root, &t.file_id, false));
-        for sidecar in sidecars::discover(&t.path, &t.file_id).await {
-            if !t.valid() {
-                return Err("文件已变化");
+    let mut tracks = None;
+    let managed = media::captions::managed_root(false)
+        .and_then(|root| media::captions::managed_dir(&root, &t.file_id, false));
+    for sidecar in sidecars::discover(&t.path, &t.file_id).await {
+        if !t.valid() {
+            return Err("文件已变化");
+        }
+        let Some(suffix) = sidecar.file_name().and_then(|n| n.to_str()).and_then(|n| {
+            if sidecar.parent() == managed.as_deref() {
+                Some(n)
+            } else {
+                n.strip_prefix(path.file_stem()?.to_str()?)
             }
-            let Some(suffix) = sidecar.file_name().and_then(|n| n.to_str()).and_then(|n| {
-                if sidecar.parent() == managed.as_deref() {
-                    Some(n)
-                } else {
-                    n.strip_prefix(path.file_stem()?.to_str()?)
-                }
-            }) else {
-                continue;
-            };
-            if media::captions::chinese(suffix) != "no"
-                || !sidecar.canonicalize().is_ok_and(|p| p == sidecar)
+        }) else {
+            continue;
+        };
+        if media::captions::chinese(suffix) != "no"
+            || !sidecar.canonicalize().is_ok_and(|p| p == sidecar)
+        {
+            continue;
+        }
+        if let Ok(cues) = existing(&sidecar, 0).await
+            && valid_timing(&cues, t.duration)
+        {
+            tracks = Some(cues);
+            break;
+        }
+    }
+    if tracks.is_none() {
+        tracks = archived(&t.file_id).await;
+    }
+    if tracks.is_none() {
+        let probe = media::probe::inspect(&t.path).await.ok_or("轨道探测失败")?;
+        let info: Value = serde_json::from_slice(&probe.stdout).map_err(|_| "轨道信息异常")?;
+        for (index, stream) in info["streams"]
+            .as_array()
+            .ok_or("轨道信息异常")?
+            .iter()
+            .filter(|s| s["codec_type"] == "subtitle")
+            .enumerate()
+            .take(32)
+        {
+            if stream["codec_name"]
+                .as_str()
+                .and_then(Subtitle::codec)
+                .is_some_and(Subtitle::text)
+                && let Ok(cues) = existing(path, index).await
+                && valid_timing(&cues, t.duration)
             {
-                continue;
-            }
-            if let Ok(cues) = existing(&sidecar, 0).await {
                 tracks = Some(cues);
                 break;
             }
         }
-        if tracks.is_none() {
-            let probe = media::probe::inspect(&t.path).await.ok_or("轨道探测失败")?;
-            let info: Value = serde_json::from_slice(&probe.stdout).map_err(|_| "轨道信息异常")?;
-            for (index, stream) in info["streams"]
-                .as_array()
-                .ok_or("轨道信息异常")?
-                .iter()
-                .filter(|s| s["codec_type"] == "subtitle")
-                .enumerate()
-                .take(32)
-            {
-                if stream["codec_name"]
-                    .as_str()
-                    .and_then(Subtitle::codec)
-                    .is_some_and(Subtitle::text)
-                    && let Ok(cues) = existing(path, index).await
-                {
-                    tracks = Some(cues);
-                    break;
-                }
-            }
+    }
+    Ok(tracks)
+}
+
+enum Source {
+    Chinese,
+    Local,
+    Foreign,
+    Audio,
+}
+
+async fn lookup(t: &Task, language: &str) -> Option<Vec<Cue>> {
+    match providers::search(Path::new(&t.path), language).await {
+        Ok(Some(cues)) if valid_timing(&cues, t.duration) => Some(cues),
+        Err(message) => {
+            tracing::warn!(language, message, "subtitle lookup failed");
+            None
         }
-        let (mut cues, source) = if let Some(cues) = tracks {
-            (cues, "字幕翻译")
-        } else {
-            t.stage(pool, "本地音轨转写").await?;
-            (transcribe(path).await?, "转写翻译")
-        };
+        _ => None,
+    }
+}
+
+async fn resolve(pool: &db::Db, t: &Task) -> Work<(Vec<Cue>, Source)> {
+    t.stage(pool, "查找同名中文字幕").await?;
+    if let Some(cues) = lookup(t, "zh").await {
+        return Ok((cues, Source::Chinese));
+    }
+    t.stage(pool, "检查外语字幕").await?;
+    if let Some(cues) = local_tracks(t).await? {
+        return Ok((cues, Source::Local));
+    }
+    t.stage(pool, "查找日语及其他外语字幕").await?;
+    for language in ["ja", "en", "ko", "fr", "es", "de"] {
+        if !t.valid() {
+            return Err("文件已变化");
+        }
+        if let Some(cues) = lookup(t, language).await {
+            return Ok((cues, Source::Foreign));
+        }
+    }
+    let path = Path::new(&t.path);
+    if !t.root.ends_with("/.private-video") {
+        match opensubtitles::download(path).await {
+            Ok(Some((cues, chinese))) if valid_timing(&cues, t.duration) => {
+                return Ok((
+                    cues,
+                    if chinese {
+                        Source::Chinese
+                    } else {
+                        Source::Foreign
+                    },
+                ));
+            }
+            Err(message) => tracing::warn!(message, "subtitle provider unavailable"),
+            _ => {}
+        }
+    }
+    t.stage(pool, "本地音轨转写").await?;
+    Ok((transcribe(path).await?, Source::Audio))
+}
+
+async fn produce(pool: &db::Db, t: &Task) -> Work<(String, String)> {
+    let (mut cues, source) = resolve(pool, t).await?;
+    if !matches!(source, Source::Chinese) {
         if !t.valid() {
             return Err("文件已变化");
         }
         t.stage(pool, "翻译字幕").await?;
         providers::translate(&mut cues).await?;
-        (cues, source)
-    };
+    }
     t.stage(pool, "校时与质量检查").await?;
-    let offset = if source == "同名中文字幕" {
-        audio_offset(path, &cues).await?
+    let offset = if matches!(source, Source::Chinese | Source::Foreign) {
+        audio_offset(Path::new(&t.path), &cues).await?
     } else {
         0
+    };
+    let source = match source {
+        Source::Chinese => "匹配中文字幕",
+        Source::Local => "字幕翻译",
+        Source::Foreign => "外语字幕下载翻译",
+        Source::Audio => "转写翻译",
     };
     let content = srt::render(&cues, t.duration, offset)?;
     Ok((
@@ -237,7 +340,8 @@ pub(super) async fn run(pool: &db::Db, t: &Task) -> Work<(String, bool)> {
         let digest = blake3::hash(content.as_bytes()).to_hex().to_string();
         let n=sql_query("UPDATE mymedia.subtitle_job j SET stage='写入独立外挂',digest=$2,updated=now()
             FROM mymedia.review_file f WHERE j.lease=$1::uuid AND j.item_id=f.id AND j.version=f.fingerprint AND f.path=$3
-            AND f.media_info->>'captionReview'='missing' AND coalesce(f.media_info->>'sidecar','no')='no'
+            AND (CASE WHEN j.auto_fill THEN f.media_info->>'captionReview' IS NULL
+                 ELSE f.media_info->>'captionReview'='missing' END) AND coalesce(f.media_info->>'sidecar','no')='no'
             AND coalesce(f.media_info->>'chinese','')<>'yes'")
             .bind::<Text,_>(&t.lease).bind::<Text,_>(digest).bind::<Text,_>(&t.path)
             .execute(&mut db::connection(pool).await.map_err(|_|db_error)?).await.map_err(|_|db_error)?;

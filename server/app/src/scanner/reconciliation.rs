@@ -98,16 +98,22 @@ pub(super) async fn flush(
                 return Err(diesel::result::Error::RollbackTransaction);
             }
             if std::env::var("MYMEDIA_AUTO_CAPTION_REVIEW").as_deref()==Ok("1") {
-                sql_query("INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
-                  SELECT f.id,f.fingerprint,'queued',true FROM jsonb_to_recordset($2::jsonb) b(path text)
+                sql_query("INSERT INTO mymedia.subtitle_job(item_id,version,status,review,auto_fill)
+                  SELECT f.id,f.fingerprint,'queued',true,
+                    $3 AND f.root NOT LIKE '%/.private-video'
+                    AND EXISTS (SELECT FROM mymedia.scan sc JOIN mymedia.library lib ON lib.id=sc.library_id
+                      WHERE sc.id=$4::uuid AND sc.trigger_kind IN ('event','reconcile','cron')
+                      AND lib.provider<>'av' AND lib.kind IN ('movie','series','anime','documentary'))
+                  FROM jsonb_to_recordset($2::jsonb) b(path text)
                   JOIN mymedia.review_file f ON f.library_id=$1::uuid AND f.path=b.path
                   WHERE f.problem='' AND f.media_info->>'captionReview' IS NULL
                   AND coalesce(f.media_info->>'chinese','')<>'yes'
                   AND coalesce(f.media_info->>'sidecar','no')<>'yes'
-                  ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',review=true,
+                  ORDER BY f.id ON CONFLICT(item_id) DO UPDATE SET status='queued',review=true,auto_fill=excluded.auto_fill,retry_at=NULL,failures=0,
                    version=excluded.version,updated=now(),lease=NULL,stage='',detail='',digest=NULL,attempt=0
                   WHERE mymedia.subtitle_job.version<>excluded.version")
-                   .bind::<Text,_>(&l.library).bind::<Text,_>(&batch).execute(conn).await?;
+                   .bind::<Text,_>(&l.library).bind::<Text,_>(&batch)
+                   .bind::<Bool,_>(crate::library::auto_import()).bind::<Text,_>(&l.id).execute(conn).await?;
             }
             Ok(n)
         })

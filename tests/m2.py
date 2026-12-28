@@ -408,7 +408,7 @@ with (
         assert probes(api) == 1
         endpoint = api.base + "/manage/episodes/" + lib
         summary = json.load(urlopen(api.base + "/manage/summary"))
-        assert summary["runtime"]["schema"] == 22 and summary["upgrades"][0]["target"] == 22
+        assert summary["runtime"]["schema"] == 23 and summary["upgrades"][0]["target"] == 23
         assert summary["libraries"][0]["episodes"] == 1 and summary["libraries"][0]["bytes"] > 0
 
         def report():

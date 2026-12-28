@@ -12,7 +12,7 @@ WITH selected AS (
 )
 INSERT INTO mymedia.subtitle_job(item_id,version,status,review)
 SELECT id,fingerprint,'queued',$4 FROM eligible ORDER BY id
-ON CONFLICT(item_id) DO UPDATE SET status='queued',version=excluded.version,review=excluded.review,
+ON CONFLICT(item_id) DO UPDATE SET status='queued',auto_fill=false,version=excluded.version,review=excluded.review,
  updated=now(),lease=NULL,stage='',detail='',digest=NULL
 WHERE mymedia.subtitle_job.status NOT IN ('queued','running','paused')
  OR mymedia.subtitle_job.version<>excluded.version

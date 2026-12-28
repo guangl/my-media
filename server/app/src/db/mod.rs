@@ -54,6 +54,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0020_work_memory.sql"),
     include_str!("../../../migrations/0021_annual_episodes.sql"),
     include_str!("../../../migrations/0022_worker_wakeups.sql"),
+    include_str!("../../../migrations/0023_caption_fill.sql"),
 ];
 pub const CURRENT: i32 = MIGRATIONS.len() as i32;
 pub type Db = Pool<AsyncPgConnection>;
