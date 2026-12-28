@@ -16,6 +16,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        MYMEDIA_WHISPER_AVX2: ${MYMEDIA_WHISPER_AVX2:-OFF}
     ports:
       - "${MYMEDIA_HOST_IP:-127.0.0.1}:8787:8787"
     environment:

@@ -12,6 +12,55 @@ import psycopg
 from harness import SCHEMA, server, url, wait_for, wait_for_idle_library
 
 
+def check_sidecar_inventory(db, item, script):
+    # Use the same statement for the first scan after an upgrade and subsequent
+    # scans. A file absent from the new inventory may have lost its sidecar.
+    with db.transaction(force_rollback=True), psycopg.ClientCursor(db) as cur:
+        lib, root, path = cur.execute("""UPDATE mymedia.catalog SET media_info='{}'
+            WHERE id=%s RETURNING library_id,root,path""", (item,)).fetchone()
+        version, language = cur.execute("""UPDATE mymedia.library SET retired=false,roots=ARRAY[%s]
+            WHERE id=%s RETURNING rules_version,language""", (root, lib)).fetchone()
+        scan, token = cur.execute("""INSERT INTO mymedia.scan(library_id,trigger_kind,status,lease,expires)
+            VALUES(%s,'event','running',gen_random_uuid(),now()+interval '1 minute') RETURNING id,lease""",
+                                  (lib,)).fetchone()
+        cur.execute("PREPARE refresh_inventory(text,text,text,text,text,bigint) AS " + script)
+
+        def refresh(labels, rules=version):
+            result = cur.execute("EXECUTE refresh_inventory(%s,%s,%s,%s,%s,%s)",
+                                 (str(scan), str(token), str(lib), root, json.dumps(labels), rules))
+            return json.loads(result.fetchone()[0])
+
+        def current():
+            return cur.execute("SELECT media_info,revision FROM mymedia.catalog WHERE id=%s",
+                               (item,)).fetchone()
+
+        for mode in ("force_generic_plan", "force_custom_plan"):
+            with db.transaction(force_rollback=True):
+                cur.execute("SET LOCAL plan_cache_mode=" + mode)
+                inventory = {f"{path}.{n}": {"sidecar": "yes", "target": True} for n in range(512)}
+                old = current()
+                assert refresh(inventory, version + 1) == [] and current() == old
+                assert refresh(inventory) == []  # Legacy marker initialization.
+                assert current() == ({"subtitleTarget": ""}, old[1] + 1)
+                inventory[path] = {"sidecar": None, "target": True}
+                assert refresh(inventory) == [{"path": path}]
+                covered = current()
+                assert covered[0] == {"subtitleTarget": language}
+                assert refresh(inventory) == [] and current() == covered
+                inventory[path] = {"sidecar": "yes", "target": False}
+                assert refresh(inventory) == [{"path": path}]
+                assert current()[0] == {"sidecar": "yes", "subtitleTarget": ""}
+                assert refresh({}) == [{"path": path}]
+                assert current()[0] == {"subtitleTarget": ""}
+                cur.execute("""UPDATE mymedia.subtitle_job SET auto_fill=true,language='zh-CN'
+                    WHERE item_id=%s""", (item,))
+                assert refresh({}) == [{"path": path}]  # Language-only recheck.
+                assert refresh(inventory) == [{"path": path}]  # Both branches agree.
+                cur.execute("UPDATE mymedia.scan SET expires=now()-interval '1 second' WHERE id=%s", (scan,))
+                last = current()
+                assert refresh({}) == [] and current() == last
+
+
 def check_subtitle_ownership(db, item, script):
     # Run the production statement while both servers are stopped.
     with db.transaction(force_rollback=True), psycopg.ClientCursor(db) as cur:
@@ -386,6 +435,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [(i, i + 1) for i in range(SCHEMA)]
     assert db.execute("""SELECT version,status,digest,language,timing_source,archive_identity,reserved_rejections FROM mymedia.subtitle_job
         WHERE item_id=%s""", (legacy,)).fetchone() == ("legacy", "done", "receipt", "en-US", None, None, None)
+    check_sidecar_inventory(db, legacy, (baseline.parents[1] / "app/src/scanner/sidecars.sql").read_text())
     check_subtitle_ownership(db, legacy, (baseline.parents[1] / "app/src/scanner/subtitles.sql").read_text())
     check_subtitle_batches(db, legacy, baseline.parents[1] / "app/src/subtitles")
     for info, language, automatic, resume, expected in [

@@ -1,25 +1,31 @@
 -- Refresh sidecar availability without probing unchanged video files. Keep
 -- Chinese statistics separate from the target language selected by the library.
--- Parse the inventory once per scan, even with a generic prepared plan.
+-- Keep the full inventory out of the catalog join. A hash join that carries
+-- a copy per video can spill gigabytes even when no subtitle has changed.
 WITH active AS MATERIALIZED (
-    SELECT l.language,$5::jsonb AS inventory FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
+    SELECT l.language FROM mymedia.scan s JOIN mymedia.library l ON l.id=s.library_id
     WHERE s.id=$1::uuid AND s.lease=$2::uuid AND s.status='running' AND s.expires>now()
       AND l.rules_version=$6 AND s.library_id=$3::uuid FOR UPDATE OF s FOR SHARE OF l
+), inventory AS MATERIALIZED (
+    SELECT key AS path,value->>'sidecar' AS sidecar,(value->>'target')::boolean AS target
+    FROM jsonb_each($5::jsonb)
 ), observed AS (
     SELECT c.id,c.path,c.media_info->>'sidecar' AS previous,
            c.media_info->>'subtitleTarget' AS prior_target,
-           active.inventory->c.path->>'sidecar' AS sidecar,
-           CASE WHEN (active.inventory->c.path->>'target')::boolean THEN active.language ELSE '' END AS target
+           i.sidecar,CASE WHEN i.target THEN active.language ELSE '' END AS target
     FROM mymedia.catalog c CROSS JOIN active
+    LEFT JOIN inventory i ON i.path=c.path
     WHERE c.library_id=$3::uuid AND c.root=$4 AND NOT c.removed AND c.media_info IS NOT NULL
+), changes AS MATERIALIZED (
+    SELECT * FROM observed
+    WHERE previous IS DISTINCT FROM sidecar OR prior_target IS DISTINCT FROM target
 ), updated AS (
     UPDATE mymedia.catalog c SET
         revision=revision+1,
         media_info=(CASE WHEN o.sidecar IS NULL THEN c.media_info-'sidecar'
                     ELSE c.media_info||jsonb_build_object('sidecar',o.sidecar) END)
                     ||jsonb_build_object('subtitleTarget',o.target)
-    FROM observed o WHERE c.id=o.id
-      AND (o.previous IS DISTINCT FROM o.sidecar OR o.prior_target IS DISTINCT FROM o.target)
+    FROM changes o WHERE c.id=o.id
       -- A scan may see a new managed file between persist and record, even
       -- after a crash. Only the reservation owner can accept its identity.
       AND NOT EXISTS (

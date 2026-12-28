@@ -1,9 +1,15 @@
 FROM debian:bookworm-slim AS speech
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates cmake g++ make curl
 RUN curl -fsSL --retry 3 https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.3 -o /tmp/whisper.tar.gz
+# Enable only for a known x86-64-v3 playback server. Release images stay portable.
+ARG MYMEDIA_WHISPER_AVX2=OFF
 RUN echo '870ba21409cdf66697dc4db15ebdb13bc67037d76c7cc63756c81471d8f1731a  /tmp/whisper.tar.gz' | sha256sum -c - \
+    && { test "$MYMEDIA_WHISPER_AVX2" = OFF || test "$MYMEDIA_WHISPER_AVX2-$(dpkg --print-architecture)" = ON-amd64; } \
     && mkdir /src && tar xf /tmp/whisper.tar.gz -C /src --strip-components=1 \
-    && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
+    && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF \
+       -DGGML_AVX="$MYMEDIA_WHISPER_AVX2" -DGGML_AVX2="$MYMEDIA_WHISPER_AVX2" \
+       -DGGML_FMA="$MYMEDIA_WHISPER_AVX2" -DGGML_F16C="$MYMEDIA_WHISPER_AVX2" -DGGML_BMI2="$MYMEDIA_WHISPER_AVX2" \
+       -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF \
     && cmake --build /build -j3 --target whisper-cli
 
 FROM debian:bookworm-slim AS optical
