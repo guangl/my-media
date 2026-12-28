@@ -29,7 +29,7 @@
 
 - **单人使用**。在可信局域网内手动填写服务器地址，无账号和配对流程。首版支持 Mac 和 iPhone，界面使用简体中文。暂缓 iPad、Apple TV、公网访问和 iCloud。
 - **独立建库**。开放电影、电视剧、番剧和纪录片四类媒体库。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
-- **入库与追番**。首版通过目录接收已下载的文件。外部搜索、订阅和质量升级留待后续开发。保留既有的影视服务连接配置。
+- **入库与订阅**。媒体库通过目录接收已下载的文件。可选的独立订阅服务由 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用。[订阅设置](web/src/features/subscriptions/SubscriptionSettings.tsx)管理检查间隔、AniBT 个人订阅和备份。配置 `MYMEDIA_SUBSCRIPTIONS_URL` 和 `MYMEDIA_SUBSCRIPTIONS_TOKEN` 后，[片屿网关](server/app/src/http/subscriptions) 只转发支持的客户端操作。启用后能够访问片屿的用户都能管理订阅，请仅在可信网络使用。
 - **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由服务端合并记录。
 
 ### 预留的媒体类型
@@ -95,7 +95,7 @@
 - 服务端的 [media](server/app/src/media) 负责文件、轨道、原盘和 [Range 读取](server/app/src/media/range.rs)。扫描、播放和文件管理共用这些实现。[resources](server/app/src/resources) 协调后台进程与播放优先级，[telemetry](server/app/src/telemetry) 记录计数，[metrics](server/app/src/metrics) 汇总报告。
 - [System](server/app/src/system/mod.rs) 在启动时组装服务。HTTP 和 RPC 处理器按需读取共享状态，后台任务直接接收[数据库](server/app/src/db/database.rs)。[扫描队列](server/app/src/jobs/worker)负责并发限制和唤醒，[任务订阅](server/app/src/jobs/mod.rs)负责广播快照和关闭通知。
 - [数据库限额](server/app/src/db/limits.rs)在连接就绪后初始化。[搜索任务](server/app/src/jobs/index.rs)负责重试并传入播放状态。RPC 向[读取缓存](server/app/src/cache/reads)传入目录和片单查询函数。
-- Web 的[共享组件](web/src/features/common)、[媒体库规则](web/src/features/libraries)和[配置表单](web/src/features/configuration)供多个页面复用。作品字段和季号的解析在 [fields.ts](web/src/features/libraries/fields.ts)。管理接口通过 [management.ts](web/src/api/management.ts) 发起 HTTP 请求，Connect RPC 使用 [client.ts](web/src/api/client.ts)。
+- Web 的[共享组件](web/src/features/common)、[媒体库规则](web/src/features/libraries)和[配置表单](web/src/features/configuration)供多个页面复用。[带前后切换按钮的选择器](web/src/features/common/StepSelect.tsx)统一使用表单按钮和下拉框样式。作品字段和季号的解析在 [fields.ts](web/src/features/libraries/fields.ts)。管理接口通过 [management.ts](web/src/api/management.ts) 发起 HTTP 请求，Connect RPC 使用 [client.ts](web/src/api/client.ts)。
 - Apple 的 [MyMediaTransport](apple/Sources/MyMediaTransport) 是独立的 SwiftPM target，处理 Connect 请求、流式响应和并发读取合并。[MyMediaAPI](apple/Sources/MyMediaAPI) 包含生成的 Protobuf 类型和 [SystemRPC](apple/Sources/MyMediaAPI/SystemRPC.swift)，通过 Swift 的 package 访问级别供应用与测试使用。[SwiftData 分页](apple/Sources/MyMediaKit/Library/LibraryCard.swift)和[媒体库统计](apple/Sources/MyMediaKit/Library/LibraryCounts.swift)分开编译，分页验收可单独运行。
 
 Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以目录下的 `mod.rs` 为入口，内部实现按职责分文件，单元测试放在同目录的 `tests.rs`。导入集中在文件顶部，显式列出用到的符号。
@@ -265,9 +265,9 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 暂停、租约过期和自动重试时复用任务 ID 和已完成目录的计数，从未完成目录开头继续。默认至少等待 10、20、40 秒再重试，实际启动还受队列影响。手动重试失败任务时从头计数。
 - 设置 `MYMEDIA_AUTO_IMPORT=1` 后，启用以下写入操作。只在允许自动整理的服务器上开启。
   - 沿用旧目录模板的电影库中，`.private-video` 根目录内，已采集的散放番号影片入库满两分钟后，从文件名中提取唯一番号，文件名无番号时再检查父目录。按原文件名创建子目录并移动，识别到番号时移除开头的 `[域名]@`，保留清晰度和分段标记。已有跨目录整理规则优先。使用原文件操作检查、日志和撤销机制。
+  - 同时启用 `MYMEDIA_AUTO_CAPTION_REVIEW=1` 时，目录事件、补扫和计划扫描发现的新视频在硬字幕核查后自动补全中文字幕。详见[字幕来源和翻译](docs/服务端管理.md#补全已确认缺失的字幕)。
   - 视频库扫描将匹配唯一、已稳定的外挂字幕原件校验归档至 `data/shared/subtitles/original/<文件 ID>/`。简体和可转换的 UTF-8 中文文本、明确标记为简体的 SUP 进入 `data/shared/subtitles/active/<文件 ID>/`，其他已辨认的外语字幕只保留归档。语言或归属不明、冲突和下载中的文件保留原位。系统生成的中文字幕也转为简体。不会改写视频内封轨道。
   - 后台在没有播放时逐步补齐旧影片的轨道缓存，新影片扫描时写入。文件版本变化后重新探测。
-  - 同时启用 `MYMEDIA_AUTO_CAPTION_REVIEW=1` 时，目录事件、补扫和计划扫描发现的新视频在硬字幕核查后自动补全中文字幕。详见[字幕来源和翻译](docs/服务端管理.md#补全已确认缺失的字幕)。
 - 在 Apple 客户端的作品详情中选择「更多 → 删除源文件」，先核对清单中的完整路径和关联附件。删除「整部作品」时，客户端会用完整分集列表核对清单。如果路径中的 TMDB 编号和详情页的作品分组导致删除范围不一致，客户端会停止操作。此时可用「批量选择版本」按路径逐个勾选，确认后永久删除。
 - 在 Web 视频库文件列表勾选文件后，点「文件操作」可预览复制、移动、建立硬链接或永久删除。未勾选时仍可查看近期记录和预览撤销。「本集所有版本」遵循手动拆分和合并结果。删除前请分别核对源文件和附件的完整路径。
 - 「整部作品」删除要求作品列表与详情页的分组一致。服务端在预览和执行时都会检查。若提示范围不一致，请核对路径中的 TMDB 编号、剧名和年份，或按路径勾选文件并使用「仅所选版本」。

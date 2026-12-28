@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   LibraryBig,
   Clapperboard,
+  CalendarDays,
   ListChecks,
   Server,
   Settings,
@@ -14,6 +15,7 @@ const links = [
   ["/", "概览", LayoutDashboard],
   ["/setup", "媒体库", LibraryBig],
   ["/catalog", "入库", Clapperboard],
+  ["/subscriptions", "订阅", CalendarDays],
   ["/tasks", "任务", ListChecks],
   ["/settings", "设置", Settings],
 ] as const;

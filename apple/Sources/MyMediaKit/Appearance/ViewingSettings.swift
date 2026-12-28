@@ -9,6 +9,7 @@ enum ViewingPage: String, CaseIterable, Identifiable {
   case theme = "外观与主题"
   case home = "首页与媒体库"
   case playback = "播放"
+  case subscriptions = "订阅"
   case devices = "设备与连接"
   case controls = "操作与快捷键"
   var id: Self { self }
@@ -21,6 +22,7 @@ enum ViewingPage: String, CaseIterable, Identifiable {
     case .theme: "paintpalette"
     case .home: "square.grid.2x2"
     case .playback: "play.circle"
+    case .subscriptions: "calendar"
     case .devices: "server.rack"
     case .controls: "keyboard"
     }
@@ -128,7 +130,7 @@ struct ViewingSettings: View {
             Text("没有匹配的设置分类").foregroundStyle(.secondary).padding(8)
           }
           group("界面", [.theme, .home])
-          group("观看", [.playback])
+          group("观看", [.playback, .subscriptions])
           group("设备", [.devices, .controls])
         }.padding(10)
       }.frame(width: 200)
@@ -168,6 +170,7 @@ struct ViewingSettings: View {
                 Form {
                   switch page {
                   case .playback: playback
+                  case .subscriptions: SubscriptionSettings(address: client.address)
                   case .controls: controls
                   case .home:
                     homeButton
@@ -201,6 +204,11 @@ struct ViewingSettings: View {
           }
         }
         Section("浏览") {
+          NavigationLink {
+            Form { SubscriptionSettings(address: client.address) }.navigationTitle("订阅")
+          } label: {
+            row(ViewingPage.subscriptions.rawValue, ViewingPage.subscriptions.icon)
+          }
           Toggle("在 Spotlight 中搜索片库", isOn: $indexSpotlight)
           themeButton
         }
