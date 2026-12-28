@@ -886,6 +886,38 @@ fn resource_monitor_observes_companion_files_until_session_closes() {
 }
 
 #[test]
+fn apple_uses_compatible_hevc_tags_and_fragmented_audio() {
+    for (container, codec, tag, audio, expected) in [
+        (Container::Matroska, "hevc", "", "mp3", "audio"),
+        (Container::Matroska, "h264", "", "mp3", "remux"),
+        (Container::Mp4, "hevc", "hev1", "aac", "remux"),
+        (Container::Mp4, "hevc", "hev1", "mp3", "audio"),
+        (Container::Mp4, "hevc", "hvc1", "aac", "direct"),
+        (Container::Mp4, "hevc", "hvc1", "mp3", "direct"),
+    ] {
+        let streams = [
+            json!({"codec_type":"video","codec_name":codec,"codec_tag_string":tag}),
+            json!({"codec_type":"audio","codec_name":audio}),
+        ];
+        let mut request = PlaybackRequest {
+            player: "apple".into(),
+            mode: "auto".into(),
+            ..Default::default()
+        };
+        let select =
+            |r: &PlaybackRequest| plan::select(r, container, &streams, &[], false).unwrap();
+        assert_eq!(select(&request).mode, expected);
+        if tag == "hev1" {
+            request.download = true;
+            assert!(select(&request).prepare);
+            request.download = false;
+        }
+        request.player = "mpv".into();
+        assert_eq!(select(&request).mode, "direct");
+    }
+}
+
+#[test]
 fn plans_by_actual_video_and_audio_ignoring_cover_art() {
     let mut r = PlaybackRequest {
         player: "apple".into(),

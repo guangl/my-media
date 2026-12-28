@@ -5,6 +5,36 @@ import MediaPlayerCore
 import Observation
 import SwiftUI
 
+#if os(iOS)
+  import UIKit
+
+  // Session negotiation can outlive the foreground grace period, before
+  // AVPlayer has an item that can keep playback alive.
+  @MainActor final class PlaybackOpeningTask {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+    private let end: (UIBackgroundTaskIdentifier) -> Void
+
+    init(
+      begin: (@escaping @MainActor @Sendable () -> Void) -> UIBackgroundTaskIdentifier = {
+        UIApplication.shared.beginBackgroundTask(withName: "Open playback", expirationHandler: $0)
+      },
+      end: @escaping (UIBackgroundTaskIdentifier) -> Void = {
+        UIApplication.shared.endBackgroundTask($0)
+      }
+    ) {
+      self.end = end
+      identifier = begin { [weak self] in self?.finish() }
+    }
+
+    func finish() {
+      guard identifier != .invalid else { return }
+      let task = identifier
+      identifier = .invalid
+      end(task)
+    }
+  }
+#endif
+
 @MainActor @Observable
 final class PlayerModel {
   let client: PlaybackClient
@@ -90,6 +120,8 @@ final class PlayerModel {
     skips = SkipState()
     do {
       let start = ContinuousClock.now
+      if !preload { await downloads?.refreshCopy(client.address, item: clip.id) }
+      guard !Task.isCancelled, !finished else { return }
       if let local = OfflinePlayback(
         store: downloads, client: client, clip: clip, native: engine == "apple")
       {
@@ -104,6 +136,10 @@ final class PlayerModel {
         if engine == "apple", Int(audio) != nil { selectLocalAudio(audio) }
         return
       }
+      #if os(iOS)
+        let opening = PlaybackOpeningTask()
+        defer { opening.finish() }
+      #endif
       await ProgressJournal.shared.flush(client)
       let result = try await negotiate(clip, mode: mode, preferences: preferences)
       applyCachePolicy(result, preload: preload)
@@ -144,10 +180,7 @@ extension PlayerModel {
     #if os(iOS)
       native.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
       if !UIApplication.shared.isProtectedDataAvailable { paused = true }
-      if !paused {
-        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setSupportsMultichannelContent(true)
-      }
+      if !paused { try preparePlaybackAudio() }
     #endif
     directBuffer?.stop()
     directBuffer = nil
@@ -173,10 +206,30 @@ extension PlayerModel {
     native.rate = effectiveRate
   }
 
+  #if os(iOS)
+    private func preparePlaybackAudio() throws {
+      let session = AVAudioSession.sharedInstance()
+      if session.category != .playback || session.mode != .moviePlayback {
+        try session.setCategory(.playback, mode: .moviePlayback)
+      }
+      try? session.setSupportsMultichannelContent(true)
+    }
+  #endif
+
   func pause(_ value: Bool, remote: Bool = false) {
     #if os(iOS)
       if !value && !UIApplication.shared.isProtectedDataAvailable {
         guard remote, ready, !finished, !ended, reviewAt == nil else { return }
+      }
+      // A preloaded item skips audio setup in load(). Configure it before the first
+      // nonzero rate, including when the next episode starts in the background.
+      if !value && paused && !finished && native.currentItem != nil {
+        do {
+          try preparePlaybackAudio()
+        } catch {
+          self.error = error.localizedDescription
+          return
+        }
       }
     #endif
     if !value && ended { seek(0) }

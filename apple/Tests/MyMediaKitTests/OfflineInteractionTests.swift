@@ -198,3 +198,69 @@ private func offlineEpisode(_ number: Int) -> Clip {
   #expect(playback.externalIndex("1") == 0)
   #expect(playback.externalIndex("2") == nil)
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_DOWNLOAD_CAPTION_ITEM"] != nil))
+@MainActor func downloadedChineseCaptionPlaysWithoutServer() async throws {
+  let environment = ProcessInfo.processInfo.environment
+  let client = PlaybackClient(address: try #require(environment["MYMEDIA_PLAYBACK_URL"]))
+  var clip = offlineEpisode(1)
+  clip.id = try #require(environment["MYMEDIA_DOWNLOAD_CAPTION_ITEM"])
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let copy = try store.entry(client.address, clip: clip)
+  try await store.transfer(copy)
+  let local = try #require(
+    OfflinePlayback(store: store, client: client, clip: clip, native: true))
+  defer { local.finish() }
+  let index = try #require(local.externalIndex(local.session.selectedSubtitle()))
+  let window = try local.subtitleWindow(index)
+  #expect(!window.cues.isEmpty)
+  #expect(local.session.url.isEmpty)
+}
+
+@Test @MainActor func offlinePlaybackRestoresExportedChineseTrackFromExistingCopy() throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let client = PlaybackClient(address: "file:///offline")
+  let clip = offlineEpisode(4)
+  let copy = try store.entry(client.address, clip: clip)
+  var info = SessionInfo()
+  info.session = "download"
+  info.duration = 120
+  info.subtitleMode = "zh"
+  info.subtitle = "2"
+  info.tracks = ["audio · aac", "subtitle · ass chi · cht", "subtitle · ass chi · chs"]
+  info.sidecars = ["other.en.srt", "track-1.chi.ass", "track-2.chi.ass"]
+  copy.playback = try info.serializedData()
+  copy.size = 1
+  copy.received = 1
+  try Data([0]).write(to: copy.file(in: root))
+  let text = "[Events]\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,本地简体字幕\n"
+  try Data(text.utf8).write(to: store.sidecar(copy, index: 2))
+  let local = try #require(
+    OfflinePlayback(store: store, client: client, clip: clip, native: true))
+  defer { local.finish() }
+  let index = try #require(local.externalIndex(local.session.selectedSubtitle()))
+  #expect(index == 2)
+  #expect(try local.subtitleWindow(index).text(at: 2) == "本地简体字幕")
+}
+
+@Test func offlineSubtitleMappingRespectsDisabledMissingAndExternalTracks() {
+  var info = SessionInfo()
+  info.subtitleMode = "zh"
+  info.tracks = ["subtitle · dvd_subtitle", "subtitle · webvtt", "subtitle · hdmv_pgs_subtitle"]
+  info.sidecars = ["zh.srt", "track-1.und.srt", "track-2.chi.sup"]
+  info.subtitle = "3"
+  #expect(info.downloadedSubtitleIndex() == 2)
+  info.subtitle = "1"
+  #expect(info.downloadedSubtitleIndex() == nil)
+  info.subtitle = "2"
+  info.sidecars.removeLast()
+  #expect(info.downloadedSubtitleIndex() == nil)
+  info.subtitle = info.sidecarKey(0)
+  #expect(info.downloadedSubtitleIndex() == 0)
+  info.subtitleMode = "off"
+  #expect(info.downloadedSubtitleIndex() == nil)
+}

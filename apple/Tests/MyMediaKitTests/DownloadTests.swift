@@ -3,6 +3,7 @@ import Foundation
 import MediaPlayerCore
 import MediaTransferCore
 import MyMediaAPI
+import MyMediaTransport
 import SwiftData
 import SwiftProtobuf
 import Testing
@@ -59,6 +60,50 @@ import Testing
 }
 
 #if os(macOS)
+  // Requires a disposable NAS library and a clip large enough for multiple ranges.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_TEST_PAUSED_COPY"] == "1"))
+  @MainActor func quickResumeKeepsPreparedDownload() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_PROBE_URL"])
+    let id = try #require(env["MYMEDIA_PROBE_ITEM"])
+    let clip = try #require(try await PlaybackClient(address: address).clips([id]).first)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try DownloadStore(directory: directory)
+    let row = try store.entry(address, clip: clip)
+    defer { if store.running(row) { store.pause(row) } }
+    store.enqueue([clip], server: address)
+    let deadline = ContinuousClock.now + .seconds(240)
+    var lastProblem = ""
+    while row.received == 0 && row.queued && ContinuousClock.now < deadline {
+      if lastProblem != row.problem {
+        lastProblem = row.problem
+        print("Queue state", lastProblem)
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(row.received > 0 && !row.ready, "Download did not start. \(row.problem)")
+    let session = try #require(row.info?.session)
+    store.pause(row)
+    while store.running(row) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let offset = row.received
+    try #require(!row.queued && !store.running(row) && !row.ready)
+    let expired = env["MYMEDIA_TEST_EXPIRE_SESSION"] == "1"
+    if expired { await PlaybackClient(address: address).close(session) }
+    let start = ContinuousClock.now
+    store.enqueue([clip], server: address)
+    while store.running(row) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    print("Resumed at", offset, "of", row.size, "in", start.duration(to: .now))
+    let resumed = try #require(row.info?.session)
+    #expect((resumed != session) == expired)
+    #expect(row.problem.isEmpty && row.ready && !row.queued)
+    #expect(store.localFile(row) != nil)
+  }
+
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PLAYBACK_URL"] != nil))
   @MainActor func downloadResumeAndOfflinePlayback() async throws {
     let env = ProcessInfo.processInfo.environment
@@ -229,6 +274,12 @@ import Testing
   store.pause(other)
   for _ in 0..<40 where store.active != nil { try await Task.sleep(for: .milliseconds(10)) }
   #expect(!waiting.queued && !other.queued)
+}
+
+@Test @MainActor func conversionCapacityCanRecoverWithoutRetryingBadItems() {
+  let busy = ConnectError(code: .invalidArgument, message: "兼容转换繁忙，请稍后重试")
+  #expect(DownloadStore.transient(busy))
+  #expect(!DownloadStore.transient(ConnectError(code: .invalidArgument, message: "条目不可播放")))
 }
 
 @Test @MainActor func downloadRenewsInvalidatedSessionOnlyOnce() async throws {

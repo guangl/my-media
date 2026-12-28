@@ -3,6 +3,42 @@ import Foundation
 import MediaPlayerCore
 import SwiftUI
 
+extension CaptionFormat {
+  // Match the formats exported by the server's Apple download encoder.
+  fileprivate var downloadExtension: String? {
+    switch self {
+    case .styled: "ass"
+    case .pgs: "sup"
+    case .plain, .subRip, .webVTT: "srt"
+    case .vobSub, .matroska: nil
+    }
+  }
+}
+
+extension SessionInfo {
+  // Apple downloads append exported embedded subtitles after the original sidecars.
+  // The server can select an original track by number when only its title says 简体.
+  func downloadedSubtitleIndex() -> Int? {
+    guard subtitleMode != "off" else { return nil }
+    if let index = onlineIndex(subtitle) { return index }
+    guard let number = Int(subtitle), number > 0 else { return nil }
+    let rows = tracks.filter { $0.hasPrefix("subtitle") }
+    guard number <= rows.count else { return nil }
+    let exports = rows.enumerated().compactMap { index, row in
+      SubtitleWindow.format(of: row)?.downloadExtension.map { (number: index + 1, ext: $0) }
+    }
+    let start = sidecars.count - exports.count
+    guard start >= 0 else { return nil }
+    // A missing export must not shift the selection onto an unrelated file.
+    for (offset, track) in exports.enumerated() {
+      let slot = start + offset
+      let name = sidecars[slot]
+      guard name.hasPrefix("track-\(slot)."), name.hasSuffix(".\(track.ext)") else { return nil }
+    }
+    return exports.firstIndex { $0.number == number }.map { start + $0 }
+  }
+}
+
 @MainActor
 final class OfflinePlayback {
   let store: DownloadStore
@@ -27,6 +63,7 @@ final class OfflinePlayback {
     let audio = info.externalAudio.indices.map { store.localAudio(row, index: $0) }
     companionAudio = !native && audio.allSatisfy { Self.regular($0, limit: 16 << 30) } ? audio : []
     if companionAudio.isEmpty { info.externalAudio = [] }
+    let selection = native ? info.downloadedSubtitleIndex() : info.onlineIndex(info.subtitle)
     if native { info.tracks.removeAll { $0.hasPrefix("subtitle") } }
     info.tracks += info.sidecars.map { name in
       let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
@@ -34,11 +71,13 @@ final class OfflinePlayback {
         + name
     }
     let embedded = info.tracks.filter { $0.hasPrefix("subtitle") }.count - info.sidecars.count
-    if let index = info.onlineIndex(info.subtitle) {
+    if info.subtitleMode == "off" {
+      info.subtitle = "no"
+    } else if let index = selection {
       info.subtitle = String(embedded + index + 1)
     } else if info.subtitleMode.isEmpty {
       info.subtitle = info.sidecars.isEmpty ? "auto" : String(embedded + 1)
-    } else if native || info.subtitleMode == "off" {
+    } else if native {
       info.subtitle = "no"
     }
     session = info
