@@ -63,6 +63,10 @@ impl Acquisition {
         let (mut service, rx) = Self::open(path, String::new(), false, false)?;
         let engine = Arc::get_mut(&mut service).unwrap();
         engine.relocated = Box::new(relocated);
+        let mut state = engine.read();
+        if migration::restore(&mut state) {
+            engine.commit(&state)?;
+        }
         Ok((service, rx))
     }
 
@@ -121,11 +125,11 @@ impl Acquisition {
                     return Err("订阅记录无效");
                 }
                 migration::park(&mut state)?;
-                for show in state["shows"].as_object_mut().unwrap().values_mut() {
+                for (key, show) in state["shows"].as_object_mut().unwrap() {
                     if show["kind"] == "anime" {
                         model::normalize_feeds(show)?;
                     }
-                    model::validate(show)?;
+                    migration::validate(key, show)?;
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

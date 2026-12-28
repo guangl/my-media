@@ -166,11 +166,16 @@ pub(super) fn receipt(st: &Value, tag: &str, j: &Value) -> Option<[u64; 4]> {
     let owner = &st["shows"][key]["kind"];
     let kind = s(&j["kind"]);
     let r = &st["history"][key][j["n"].to_string()];
+    if !matches!(kind, "movie" | "series") || j["kind"] != *owner {
+        return None;
+    }
+    proof(tag, j, r)
+}
+
+pub(super) fn proof(tag: &str, j: &Value, r: &Value) -> Option<[u64; 4]> {
     let parts = rows(&r["identity"]);
     if j["state"] == "完成"
         && j["tag"] == tag
-        && matches!(kind, "movie" | "series")
-        && j["kind"] == *owner
         && !s(&r["path"]).is_empty()
         && j["path"] == r["path"]
         && !s(&r["url"]).is_empty()
@@ -328,6 +333,9 @@ impl Acquisition {
             );
             if kind == "av" || owner == "av" {
                 continue;
+            } else if j["_legacyShow"].is_object() {
+                job = project(j, &["key", "tag", "at", "progress", "state", "kind"]);
+                job["title"] = st["shows"][key]["title"].clone();
             } else if compact {
                 for k in ["title", "path", "n"] {
                     if j.get(k).is_some() && (k != "n" || kind == "series") {

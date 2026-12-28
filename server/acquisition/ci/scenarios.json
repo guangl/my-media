@@ -1,5 +1,6 @@
 {
   "service": [
+    "migration::tests::restores_only_verified_private_deliveries_once_without_disclosing_identifiers",
     "commands::tests::seasons_and_receipt_queries_handle_missing_proofs_and_repeat_requests",
     "scheduler::tests::delayed_offers_require_the_same_status_and_show_and_capacity",
     "downloads::tests::offline_and_rejected_requests_are_distinct_from_unknown_submissions",

@@ -62,7 +62,7 @@ impl Acquisition {
             }
             st["anibtIgnored"] = json!(ignored)
         }
-        if show["kind"] == "av" {
+        if show["kind"] == "av" || crate::migration::local(&show) {
             remove(&mut st["history"], key);
             st["jobs"]
                 .as_object_mut()
@@ -399,6 +399,12 @@ fn toggle(st: &mut Value, b: &Value) -> Result<()> {
         let k = s(k);
         if st["shows"][k].is_null() {
             return Err("订阅不存在");
+        }
+        if crate::migration::local(&st["shows"][k]) {
+            if enabled {
+                return Err("已入库的私密影片不能通过普通电影来源重新订阅");
+            }
+            continue;
         }
         st["shows"][k]["enabled"] = json!(enabled);
         reset(st, k);
