@@ -318,35 +318,22 @@ private func skipReport() throws -> EpisodeSkips {
   #expect(state.shouldSkip(marker, defaults: defaults))
 }
 
-@Test func unmarkedEndingRequiresManualActionAndStopsAtNextChapter() throws {
-  var state = SkipState()
-  #expect(state.manualEnding(at: 1200, duration: 1440, chapters: []) == nil)
-  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: [1410, 1380]) == 1380)
-  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: []) == 1440)
-  #expect(state.automaticTarget(at: 1320) == nil)
-  state.plan = EpisodeSkips(
-    revision: 1, duration: 1440,
+@Test func missingEmptyAndDisabledMarkersNeverOfferOrTriggerSkips() {
+  let empty = EpisodeSkips(revision: 6, duration: 4095.062, segments: [])
+  let disabled = EpisodeSkips(
+    revision: 6, duration: 4095.062,
     segments: [
-      .init(kind: "ed", start: 1300, end: 1390, action: "off")
+      .init(kind: "op", start: 0, end: 90, action: "off"),
+      .init(kind: "ed", start: 4000, end: 4095, action: "off"),
     ])
-  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: []) == nil)
-  #expect(state.manualEnding(at: 1410, duration: 1440, chapters: []) == nil)
-}
-
-@Test func unmarkedOpeningUsesOneManualJumpAndHonorsKnownMarkers() throws {
-  var state = SkipState()
-  #expect(state.manualOpening(at: 10, duration: 1440, chapters: []) == 90)
-  #expect(state.manualOpening(at: 52.7, duration: 1440, chapters: []) == 90)
-  #expect(state.manualOpening(at: 90, duration: 1440, chapters: []) == nil)
-  #expect(state.manualOpening(at: 81, duration: 1440, chapters: [0, 80, 120]) == nil)
-  #expect(state.manualOpening(at: 10, duration: 1440, chapters: [0, 80, 120]) == 80)
-  #expect(state.manualOpening(at: 220, duration: 1440, chapters: []) == nil)
-  #expect(state.automaticTarget(at: 10) == nil)
-  state.markOpeningSkipped()
-  #expect(state.manualOpening(at: 100, duration: 1440, chapters: []) == nil)
-  var marked = SkipState()
-  marked.plan = try skipReport()
-  #expect(marked.manualOpening(at: 0, duration: 1440, chapters: []) == nil)
+  for plan in [nil, empty, disabled] {
+    var state = SkipState()
+    state.plan = plan
+    for time in [82.0, 4050.0] {
+      #expect(state.active(at: time) == nil)
+      #expect(state.automaticTarget(at: time) == nil)
+    }
+  }
 }
 
 @Test func timelineAndSkipButtonsAgreeAfterTheOpening() {
@@ -359,22 +346,7 @@ private func skipReport() throws -> EpisodeSkips {
     ])
   #expect(state.plan?.skippable.map(\.kind) == ["ed"])
   #expect(state.active(at: 105.1) == nil)
-  #expect(state.manualOpening(at: 105.1, duration: 1419, chapters: [0, 1234, 1316]) == nil)
   #expect(state.active(at: 1234)?.end == 1316)
   #expect(state.active(at: 1316) == nil)
-  #expect(state.manualEnding(at: 1316, duration: 1419, chapters: []) == nil)
   #expect(state.active(at: 1390) == nil)
-}
-
-@Test func fallbackDoesNotCrossProtectedSegments() {
-  var state = SkipState()
-  state.plan = EpisodeSkips(
-    revision: 1, duration: 1440,
-    segments: [
-      .init(kind: "recap", start: 15, end: 45, action: "off"),
-      .init(kind: "preview", start: 1400, end: 1440, action: "manual"),
-    ])
-  #expect(state.manualOpening(at: 1, duration: 1440, chapters: []) == nil)
-  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: []) == nil)
-  #expect(state.manualEnding(at: 1320, duration: 1440, chapters: [1390]) == 1390)
 }

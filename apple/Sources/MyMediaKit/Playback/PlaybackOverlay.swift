@@ -29,22 +29,6 @@ extension PlayerScreen {
         PlayerActionButton("撤回", icon: "arrow.uturn.backward") { player.undoSkip() }
       } else if let title = player.skipMarker?.title {
         PlayerActionButton(title, icon: "forward.end.fill") { player.skipCurrentMarker() }
-      } else if visible, clip.supportsEpisodeSkips, !player.ended, player.error.isEmpty,
-        player.reviewAt == nil, let info = player.info
-      {
-        let chapters = info.chapters.map(\.seconds)
-        let opening = player.skips.manualOpening(
-          at: player.current, duration: info.duration, chapters: chapters)
-        if let end = opening
-          ?? player.skips.manualEnding(
-            at: player.current, duration: info.duration, chapters: chapters)
-        {
-          let title = opening != nil ? "跳过片头" : "跳过片尾"
-          PlayerActionButton(title, icon: "forward.end.fill") {
-            if opening != nil { player.skips.markOpeningSkipped() }
-            player.seek(end, fromMarker: true)
-          }
-        }
       }
     }
   }

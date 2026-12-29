@@ -13,11 +13,12 @@ import Testing
 #endif
 
 #if os(iOS)
-  @Test @MainActor func jumpsAndUndoShareOneTargetWhenPlaybackBarsToggle() throws {
+  @Test @MainActor func onlyMarkedSkipsAndUndoAppearWhenPlaybackBarsToggle() throws {
     let client = PlaybackClient(address: "file:///test")
     let model = PlayerModel(client: client, downloads: nil)
     defer { model.close() }
-    model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":1419}"#.utf8))
+    model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":4095.062}"#.utf8))
+    model.current = 82
     let rows = try (1...3).map { try numberedEpisode(1, $0) }
     let screen = PlayerScreen(
       client: client, clip: rows[1], episodes: rows, mode: "auto", model: model)
@@ -38,19 +39,22 @@ import Testing
         model.skips.plan = nil
         let empty = try render("baseline")
         model.reviewAt = nil
-        let jump = try render("jump")
+        let loading = try render("loading")
+        model.skips.plan = EpisodeSkips(revision: 6, duration: 4095.062, segments: [])
+        let unmarked = try render("unmarked")
+        #expect(try changedControlBounds(from: empty, to: loading).isNull)
+        #expect(try changedControlBounds(from: empty, to: unmarked).isNull)
         model.skips.plan = EpisodeSkips(
-          revision: 1, duration: 1419,
-          segments: [.init(kind: "op", start: 0, end: 90, action: "manual")])
+          revision: 6, duration: 4095.062,
+          segments: [.init(kind: "op", start: 70, end: 120, action: "manual")])
         let skip = try render("skip")
         model.skips.plan = nil
         model.undoPosition = 0
         let undo = try render("undo-skip")
         model.jumpOrigin = 0
         let undoJump = try render("undo-jump")
-        #expect(try changedControlBounds(from: jump, to: skip).isNull)
         #expect(try changedControlBounds(from: undo, to: undoJump).isNull)
-        for image in [jump, skip, undo, undoJump] {
+        for image in [skip, undo, undoJump] {
           let bounds = try changedControlBounds(from: empty, to: image)
           #expect(bounds.width > 80 && bounds.height < 60 && bounds.minX > size.width / 2)
           target = target ?? bounds

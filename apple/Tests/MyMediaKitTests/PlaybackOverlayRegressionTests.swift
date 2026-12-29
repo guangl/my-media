@@ -149,17 +149,34 @@
         #expect(!test.window.isVisible && test.model.paused)
       }
 
-      @Test func chapterAndDurationAreFallbackTargetsWhenMarkersAreMissing() async throws {
+      @Test func chaptersAndDurationAloneDoNotShowSkipActions() throws {
+        let test = try OverlayFixture()
+        defer { test.close() }
+        test.model.reviewAt = nil
+        for time in [7.0, 572.0] {
+          test.model.current = time
+          let host = NSHostingView(rootView: test.screen.skipAction)
+          #expect(host.fittingSize == .zero)
+        }
+      }
+
+      @Test func markedOpeningAndEndingJumpToTheirExactEnds() async throws {
         let test = try OverlayFixture(position: 7)
         defer { test.close() }
         test.model.reviewAt = nil
+        test.model.skips.plan = EpisodeSkips(
+          revision: 1, duration: 600,
+          segments: [
+            .init(kind: "op", start: 5, end: 35, action: "manual"),
+            .init(kind: "ed", start: 550, end: 580, action: "manual"),
+          ])
         try await test.mount(test.screen)
         try await test.click(818, 154)
-        #expect(test.model.current == 45 && test.model.skips.usedOpeningFallback)
+        #expect(test.model.current == 35)
         test.model.seek(572)
         try await test.settle()
         try await test.click(818, 154)
-        #expect(test.model.current == 600)
+        #expect(test.model.current == 580)
       }
 
       @Test func queueTemporarilyPausesOnlyWhenItWasPlaying() async throws {

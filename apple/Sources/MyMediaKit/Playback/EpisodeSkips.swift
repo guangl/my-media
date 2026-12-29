@@ -65,35 +65,6 @@ struct SkipState {
     plan?.active(at: time)
   }
 
-  private(set) var usedOpeningFallback = false
-
-  func manualOpening(at time: Double, duration: Double, chapters: [Double]) -> Double? {
-    guard !usedOpeningFallback, duration >= 300, time >= 0,
-      time < 90,
-      plan?.segments.contains(where: { $0.kind == "op" }) != true
-    else { return nil }
-    // Anchor the estimate to the file, never to the moving playhead.
-    let limit = min(90, duration / 10)
-    let end = chapters.filter { $0 > 1 && $0 <= limit }.min() ?? limit
-    guard time + 1 < end, plan?.segments.contains(where: { $0.start < end && $0.end > 0 }) != true
-    else { return nil }
-    return end
-  }
-
-  mutating func markOpeningSkipped() { usedOpeningFallback = true }
-
-  // An unmarked ending is offered only on demand and never enters automaticTarget.
-  func manualEnding(at time: Double, duration: Double, chapters: [Double]) -> Double? {
-    guard duration >= 300, time >= duration - min(150, duration / 10), time < duration - 1,
-      plan?.segments.contains(where: { $0.kind == "ed" }) != true
-    else { return nil }
-    let end = chapters.filter { $0 > time && $0 < duration }.min() ?? duration
-    guard time + 1 < end,
-      plan?.segments.contains(where: { $0.start < end && $0.end > time }) != true
-    else { return nil }
-    return end
-  }
-
   mutating func userSeek(_ time: Double) {
     lastSeek = time
   }
