@@ -269,6 +269,40 @@
 
 #if os(macOS)
   extension SubscriptionInteractionTests {
+    @Test func subscriptionCalendarSaveKeepsOtherPostersAndScrollPositionStable() async throws {
+      let fixture = SubscriptionFixture()
+      fixture.calendarCount = 10
+      let screen = SubscriptionWindow(
+        SubscriptionContent(service: fixture.service, page: .search(.anime))
+          .preferredColorScheme(.dark), width: 1040)
+      defer { screen.close() }
+      try await screen.wait("two poster rows") { screen.rows == 6 }
+      let table = try #require(screen.controls(NSTableView.self).first)
+      table.scrollRowToVisible(5)
+      try await screen.wait("last poster row") { table.visibleRect.contains(table.rect(ofRow: 5)) }
+      let view = try #require(screen.window.contentView)
+      let row = table.convert(table.rect(ofRow: 5), to: view)
+      // Sample inside the first cover while subscribing to the middle one.
+      func firstCover() throws -> NSColor {
+        let area = CGRect(x: row.minX + 80, y: row.midY, width: 4, height: 4)
+        let image = try #require(view.bitmapImageRepForCachingDisplay(in: area))
+        view.cacheDisplay(in: area, to: image)
+        return try #require(image.colorAt(x: 1, y: 1))
+      }
+      let color = try firstCover()
+      fixture.stateDelay = .milliseconds(800)
+      try screen.press(row: 5, fromStart: 510)
+      try await screen.wait("subscription refresh") { fixture.requests("state").count == 2 }
+      #expect(table.convert(table.rect(ofRow: 5), to: view) == row)
+      #expect(try firstCover() == color)
+      try screen.press(row: 5, fromStart: 510)
+      try await Task.sleep(for: .seconds(1))
+      #expect(table.convert(table.rect(ofRow: 5), to: view) == row)
+      #expect(try firstCover() == color)
+      #expect(fixture.requests("save").count == 1)
+      #expect(fixture.requests("discover").count == 1)
+    }
+
     @Test func subscriptionCalendarScrollKeepsRowsAndDoesNotRepeatDiscovery() async throws {
       let fixture = SubscriptionFixture()
       fixture.calendarCount = 82

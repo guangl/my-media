@@ -144,11 +144,13 @@ struct SubscriptionSearch: View {
         Text(
           (show.episode.map { "第 \($0) 集" } ?? (show.total > 0 ? "共 \(show.total) 集" : "集数待定"))
             + (existing == nil ? "" : existing?.enabled == false ? " · 已暂停" : " · 已订阅")
-        ).font(.caption).foregroundStyle(.secondary)
+        ).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
       }.frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-    }.buttonStyle(MediaCardButtonStyle()).disabled(saving != nil)
-      .accessibilityHint(existing == nil ? "订阅" : "管理订阅")
+    }
+    .buttonStyle(MediaCardButtonStyle(labelProvidesFeedback: true))
+    .disabled(saving != nil)
+    .accessibilityHint(existing == nil ? "订阅" : "管理订阅")
   }
 
   @ViewBuilder private func row(_ show: SubscriptionShow) -> some View {

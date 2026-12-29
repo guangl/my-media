@@ -152,23 +152,34 @@ private struct PlaybackActionSurface: ButtonStyle {
 
 package struct MediaCardButtonStyle: PrimitiveButtonStyle {
   private let mark: MediaFocusMark
-  package init() { mark = .outline(radius: 10) }
+  private var labelProvidesFeedback = false
+  package init(labelProvidesFeedback: Bool = false) {
+    mark = .outline(radius: 10)
+    self.labelProvidesFeedback = labelProvidesFeedback
+  }
   init(focus: MediaFocusMark) { mark = focus }
 
   package func makeBody(configuration: Configuration) -> some View {
-    Button(configuration).buttonStyle(MediaCardPress()).mediaKeyboardFocus(mark)
+    Button(configuration)
+      .buttonStyle(MediaCardPress(labelProvidesFeedback: labelProvidesFeedback))
+      .mediaKeyboardFocus(mark)
   }
 }
 
 private struct MediaCardPress: ButtonStyle {
+  let labelProvidesFeedback: Bool
   @Environment(\.isEnabled) private var enabled
   @Environment(\.accessibilityReduceMotion) private var reduced
   func makeBody(configuration: Configuration) -> some View {
-    let down = enabled && configuration.isPressed
-    configuration.label.contentShape(Rectangle())
-      .opacity(!enabled ? 0.45 : down ? 0.78 : 1)
-      .scaleEffect(down && !reduced ? 0.98 : 1)
-      .animation(reduced ? nil : .easeOut(duration: 0.12), value: down)
+    let label = configuration.label.contentShape(Rectangle())
+    if labelProvidesFeedback {
+      label
+    } else {
+      let down = enabled && configuration.isPressed
+      label.opacity(!enabled ? 0.45 : down ? 0.78 : 1)
+        .scaleEffect(down && !reduced ? 0.98 : 1)
+        .animation(reduced ? nil : .easeOut(duration: 0.12), value: down)
+    }
   }
 }
 
