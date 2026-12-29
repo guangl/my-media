@@ -261,7 +261,8 @@ struct HomeTile: View {
 
       VStack(alignment: .leading, spacing: 2) {
         Text(item.workLabel.isEmpty ? item.display : item.workLabel)
-          .font(resume ? .headline : .body.weight(.semibold)).lineLimit(resume ? 2 : 1)
+          .font(resume ? .headline : .body.weight(.semibold))
+          .lineLimit(resume ? 2 : 1, reservesSpace: resume)
         let subtitle =
           resume
           ? [item.episodeLabel, item.shelfTime].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -270,7 +271,9 @@ struct HomeTile: View {
           .minimumScaleFactor(libraryWork || arrival ? 0.8 : 1)
           .foregroundStyle(.secondary).lineLimit(1, reservesSpace: true)
       }
-    }.contentShape(Rectangle())
+    }
+    .fixedSize(horizontal: false, vertical: resume)
+    .contentShape(Rectangle())
   }
 
   private func badge(_ title: String) -> some View {

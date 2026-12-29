@@ -86,6 +86,25 @@ import Testing
   #expect(second.caption == "第 2 季 · 全 12 集")
 }
 
+@Test(arguments: [CGFloat(194), 254, 320])
+@MainActor func continuingCardsReserveTwoTitleLinesAndKeepTheirCoverHeight(width: CGFloat) throws {
+  let client = PlaybackClient(address: "file:///test")
+  func height(_ title: String, proposedHeight: CGFloat? = nil) throws -> Int {
+    var item = Clip()
+    item.title = title
+    item.playable = true
+    item.progress.position = 30
+    item.progress.duration = 600
+    let renderer = ImageRenderer(content: HomeTile(item: item, client: client, resume: true))
+    renderer.proposedSize = ProposedViewSize(width: width, height: proposedHeight)
+    return try #require(renderer.cgImage).height
+  }
+  let short = try height("深海")
+  let long = String(repeating: "海洋探险纪录片", count: 8)
+  #expect(try height(long) == short)
+  #expect(try height(long, proposedHeight: CGFloat(short) - 16) == short)
+}
+
 @Test @MainActor func cinemaTitlesAndImagesRespectSource() throws {
   let client = PlaybackClient(address: "http://127.0.0.1:1/media")
   #expect(CinemaAppearance.light.scheme == .light)
