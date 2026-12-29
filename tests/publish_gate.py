@@ -141,8 +141,10 @@ assert "ci-deps.sh wait packages postgres pg-image valkey-image browser" in read
 assert all("if" not in step for step in (setup, browser, ready, integration))
 assert "bash tests/server-coverage.sh" in integration["run"]
 coverage_script = (workflow.parents[2] / "tests/server-coverage.sh").read_text()
-translator_build = "cargo build --locked --manifest-path translation/Cargo.toml"
-assert coverage_script.index(translator_build) < coverage_script.index("cargo llvm-cov show-env")
+for service in ("translation", "subtitles", "metadata"):
+    command = f"cargo build --locked --manifest-path {service}/Cargo.toml"
+    assert coverage_script.index(command) < coverage_script.index("cargo llvm-cov show-env")
+assert 'export MYMEDIA_TEST_SUBTITLES_BIN="$PWD/subtitles/target/debug/mymedia-subtitles"' in coverage_script
 for command in ("bun run vitest run --config vitest.coverage.mjs", "python3 tests/web_scenarios.py"):
     assert coverage_script.index(command) < coverage_script.index("python3 tests/check_coverage.py server-web")
 assert coverage_script.index("web_pid=$!") < coverage_script.index("cargo test --locked --workspace")

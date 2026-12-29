@@ -153,6 +153,13 @@ class ModuleBoundaries(unittest.TestCase):
         for area in ("state", "downloads", "scheduler", "delivery", "recovery", "xunlei/mod"):
             self.assertTrue((server / "acquisition/src" / f"{area}.rs").is_file())
 
+    def test_receipts_are_loaded_before_scans_and_automatic_intake_start(self):
+        main = (ROOT / "server/app/src/main.rs").read_text()
+        owner = main.index("subscriptions::host::start(")
+        for worker in ("files::auto::monitor(", "system.scans.clone().worker(", "scanner::monitor("):
+            with self.subTest(worker=worker):
+                self.assertLess(owner, main.index(worker))
+
     def test_subscriptions_cannot_write_state_or_operate_downloaders(self):
         for root in ("src", "core/src"):
             for path in (ROOT / "server/subscriptions" / root).rglob("*.rs"):

@@ -97,8 +97,8 @@ jobs:
           cargo clippy --locked --manifest-path metadata/Cargo.toml --workspace --all-targets -- -D warnings
           python3 metadata/tests/portable.py
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      # subtitles/ci/verify.sh exercises the real Lookup service. The media
-      # integration suite verifies translation and export by the host.
+      # The server-web job runs the host, subtitle and translation services
+      # together in tests/subtitle_fallback.py.
       - name: Require full coverage for the pinned service revisions
         run: |
           sudo apt-get update

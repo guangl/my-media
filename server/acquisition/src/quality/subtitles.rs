@@ -10,7 +10,6 @@ use crate::{
 use media_organizer_core::disk::delivery as disk;
 use serde_json::Value;
 use std::{path::Path, process::Command};
-use tempfile::NamedTempFile;
 
 const SYNC: &str = "未确认原字幕与新版同步";
 const REMUX: &str = "字幕或附件封装核验失败";
@@ -91,7 +90,7 @@ pub(super) fn stage(
     actual: &Value,
     job: &Value,
     automatic: bool,
-) -> Result<NamedTempFile> {
+) -> Result<disk::StagedFile> {
     let target = delivery::ext(old);
     let carry = target == "mkv"
         && num(&current["subtitleCount"]) > 0

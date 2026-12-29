@@ -10,7 +10,7 @@ use axum::{
 };
 use futures_util::stream;
 use std::{io, time::Duration};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 
 #[test]
 fn preserves_reverse_proxy_prefix_and_rejects_embedded_credentials() {
@@ -137,10 +137,12 @@ async fn distinguishes_network_outages_from_invalid_data_and_refusals() {
             .await
             .is_err()
     );
+    // A stopped listener can still have active keep-alive connections.
+    // Reserve a separate port that has never accepted a connection.
+    let offline = TcpSocket::new_v4().unwrap();
+    offline.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let refused = format!("http://{}", offline.local_addr().unwrap());
+    let reply = super::compute::<_, LookupResponse>(&refused, "/test", &input).await;
+    assert!(matches!(reply, Ok(None)), "{reply:?}");
     task.abort();
-    let _ = task.await;
-    assert!(matches!(
-        super::compute::<_, LookupResponse>(&base, "/test", &input).await,
-        Ok(None)
-    ));
 }

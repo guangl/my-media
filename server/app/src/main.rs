@@ -110,16 +110,17 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(metadata::artwork::monitor(database.clone()));
     workers.spawn(db::listen(database.clone()));
     workers.spawn(notifications::monitor(database.clone()));
-    workers.spawn(files::auto::monitor(database.clone()));
-    workers.spawn(system.scans.clone().worker(database.clone(), policy));
-    workers.spawn(system.tasks.clone().broadcast(database.clone()));
-    workers.spawn(files::duplicates::worker(database.clone()));
-    workers.spawn(background::worker(database.clone()));
+    // Load durable subscription receipts before scans or pending intake can move files.
     let acquisition = subscriptions::host::start(
         database.clone(),
         workers.clone(),
         subscription_prefetch::for_download,
     )?;
+    workers.spawn(files::auto::monitor(database.clone()));
+    workers.spawn(system.scans.clone().worker(database.clone(), policy));
+    workers.spawn(system.tasks.clone().broadcast(database.clone()));
+    workers.spawn(files::duplicates::worker(database.clone()));
+    workers.spawn(background::worker(database.clone()));
     workers.spawn(subscription_prefetch::worker(database.clone()));
     workers.spawn(subscriptions::quality::worker(database.clone()));
     workers.spawn(subtitles::worker(database.clone()));

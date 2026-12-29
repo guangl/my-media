@@ -153,14 +153,14 @@ async fn delivered(root: String, path: String, fp: String) -> Option<bool> {
 
 // Only newly inserted rows can enter this stage. A move retains the catalog ID,
 // so neither its watch notification nor undo creates another intake job.
-async fn intake(pool: &db::Db, deferred: &mut Vec<String>) -> db::Result<bool> {
+async fn intake(pool: &db::Db, deferred_roots: &mut Vec<String>) -> db::Result<bool> {
     let row = sql_query(db::projection::render(
         "SELECT c.library_id, c.id, c.revision, array_position(l.roots,c.root)-1 AS dest,c.fingerprint,c.root,c.path
       FROM mymedia.catalog_item c JOIN mymedia.library l ON c.library_id=l.id
       LEFT JOIN mymedia.organize_attempt a ON a.item_id=c.id AND a.fingerprint=c.fingerprint
       WHERE ((c.refresh_at<=now() AND c.note=@{pending_intake})
           OR (a.result=@{await_title} AND (NOT $1 OR @{intake_ready:c})))
-      AND c.claim IS NULL AND c.id<>ALL($2::uuid[])
+      AND c.claim IS NULL AND c.root<>ALL($2::text[])
       AND NOT c.removed AND NOT c.held AND NOT l.retired AND c.missing_since IS NULL
       AND c.root=ANY(l.roots) AND NOT c.root=ANY(l.unavailable)
       AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=l.id AND status='running')
@@ -169,7 +169,7 @@ async fn intake(pool: &db::Db, deferred: &mut Vec<String>) -> db::Result<bool> {
       ORDER BY c.refresh_at,c.id LIMIT 1",
     ))
     .bind::<Bool, _>(organize_new())
-    .bind::<Array<Text>, _>(&*deferred)
+    .bind::<Array<Text>, _>(&*deferred_roots)
     .get_result::<TupleRow>(&mut *db::connection(pool).await?)
     .await
     .optional()
@@ -186,11 +186,12 @@ async fn intake(pool: &db::Db, deferred: &mut Vec<String>) -> db::Result<bool> {
     ) = serde_json::from_value(row.data).map_err(db::offline)?;
     let mut reason = String::new();
     let organize = if organize_new() {
-        match delivered(mount, path, fp.clone()).await {
+        match delivered(mount.clone(), path, fp.clone()).await {
             Some(found) => !found,
             None => {
-                // Keep the durable request, but let other libraries progress this round.
-                deferred.push(id);
+                // All arrivals on this root share the same busy receipt writer.
+                // Do not spend the whole batch retrying it ahead of unrelated roots.
+                deferred_roots.push(mount);
                 return Ok(true);
             }
         }
@@ -240,9 +241,9 @@ pub(crate) async fn monitor(database: Arc<Database>) {
         let Ok(pool) = database.ready().await else {
             continue;
         };
-        let mut deferred = Vec::new();
+        let mut deferred_roots = Vec::new();
         for _ in 0..32 {
-            match intake(pool, &mut deferred).await {
+            match intake(pool, &mut deferred_roots).await {
                 Ok(true) => (),
                 Ok(false) => break,
                 Err(_) => {

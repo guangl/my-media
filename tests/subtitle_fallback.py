@@ -1,10 +1,14 @@
 """Exercise same-name subtitle fallback and recovery against isolated local providers."""
 
+import json
 import os
 import shutil
+import socket
 import struct
+import subprocess
 import tempfile
 import time
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -13,6 +17,7 @@ from urllib.request import urlopen
 import psycopg
 import translation_rpc
 from harness import server, url, wait_for, wait_for_idle_library
+from local_server import translation_binary
 from protobuf_wire import fields, integer, message, text
 from subscription_timing import (
     CHINESE,
@@ -237,14 +242,39 @@ def exercise(api, db, root, template, inbox, requested, batches, restored):
     check_automatic_choice(api, db, second["Alternate"], path("Alternate", "active"))
 
 
+def check_export(db, root, template, title, language, expected, **services):
+    area = root / "media" / title
+    area.mkdir()
+    (area / ".media-subscriptions-root").touch()
+    export = root / f"export-{title}"
+    export.mkdir()
+    with server(
+        root, 1, PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
+        MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1", MYMEDIA_AUTO_CAPTION_REVIEW="1",
+        MYMEDIA_SUBTITLE_INBOX="", MYMEDIA_SUBTITLE_MIRROR="", MYMEDIA_OPENSUBTITLES_API_KEY="",
+        MYMEDIA_SUBTITLES_EXPORT="1", MYMEDIA_SUBTITLES_TRANSLATE="1",
+        MYMEDIA_SUBTITLES_OUTPUT_DIR=str(export), MYMEDIA_VALKEY_URL="", **services,
+    ) as api:
+        lib = api("CreateLibrary", dict(name=title, kind="movie", provider="local",
+                                        language=language, roots=[str(area)]))["id"]
+        wait_for(api, "completed")
+        wait_for_idle_library(db, lib)
+        shutil.copyfile(template, area / f"{title}.mkv")
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            row = jobs(db).get(title)
+            if row and row["status"] in ("done", "failed"):
+                break
+            time.sleep(.2)
+        assert row and row["status"] == "done" and row["covered"], row
+        [copy] = export.glob("*.srt")
+        assert copy.read_bytes() == expected
+        check_playback(api, row, f"mymedia.{language.split('-')[0]}.srt", expected)
+
+
 def check_remote_lookup(db, root, template):
     """The host verifies a remote track before translating and exporting the selected result."""
     calls = []
-    area = root / "media" / "remote"
-    area.mkdir()
-    (area / ".media-subscriptions-root").touch()
-    export = root / "export"
-    export.mkdir()
 
     class Remote(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -286,31 +316,92 @@ def check_remote_lookup(db, root, template):
     with ThreadingHTTPServer(("127.0.0.1", 0), Remote) as remote:
         Thread(target=remote.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{remote.server_port}"
-        with server(
-            root, 1, MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1", MYMEDIA_AUTO_CAPTION_REVIEW="1",
-            MYMEDIA_SUBTITLE_INBOX="", MYMEDIA_SUBTITLE_MIRROR="", MYMEDIA_AUTO_SUBTITLE_SOURCES="0",
-            MYMEDIA_SUBTITLES_URL=base, MYMEDIA_SUBTITLES_EXPORT="1", MYMEDIA_SUBTITLES_TRANSLATE="1",
-            MYMEDIA_SUBTITLES_OUTPUT_DIR=str(export), MYMEDIA_OPENSUBTITLES_API_KEY="",
-            MYMEDIA_TRANSLATION_URL=base, MYMEDIA_TRANSLATION_TOKEN="host-only", MYMEDIA_VALKEY_URL="",
-        ) as api:
-            lib = api("CreateLibrary", dict(name="Remote", kind="movie", provider="local",
-                                            language="en-GB", roots=[str(area)]))["id"]
-            wait_for(api, "completed")
-            wait_for_idle_library(db, lib)
-            shutil.copyfile(template, area / "Remote.mkv")
-            deadline = time.monotonic() + 45
-            while time.monotonic() < deadline:
-                row = jobs(db).get("Remote")
-                if row and row["status"] in ("done", "failed"):
-                    break
-                time.sleep(.2)
-            assert row and row["status"] == "done" and row["covered"], (row, calls)
+        try:
+            check_export(
+                db, root, template, "Remote", "en-GB", ALIGNED,
+                MYMEDIA_AUTO_SUBTITLE_SOURCES="0", MYMEDIA_SUBTITLES_URL=base,
+                MYMEDIA_TRANSLATION_URL=base, MYMEDIA_TRANSLATION_TOKEN="host-only",
+            )
             assert calls == ["lookup", "translate", "render"], calls
-            [copy] = export.glob("*.srt")
-            assert copy.read_bytes() == ALIGNED
-            check_playback(api, row, "mymedia.en.srt", ALIGNED)
             print("Only the verified remote subtitle was translated, rendered offline and exported by the host")
-        remote.shutdown()
+        finally:
+            remote.shutdown()
+
+
+def check_services(db, root, template, binary):
+    """Exercise both debug services. Only the external source and model are fixtures."""
+    events = []
+    ticket = "https://www.shooter.cn/api/subapi.php?fetch=" + "a" * 32 + "&nonce=" + "1" * 16
+
+    class Source(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, data):
+            body = data if isinstance(data, bytes) else json.dumps(data).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            assert self.path.startswith("/shooter?fetch=") and not self.headers.get("Authorization")
+            events.append("download")
+            self.send(subtitles(ENGLISH))
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            assert b"Connected.mkv" not in body
+            if self.path == "/shooter":
+                assert b"pathinfo=video.mkv" in body and not self.headers.get("Authorization")
+                self.send([{"Delay": 0, "Files": [{"Link": ticket, "Ext": "srt"}]}] if b"lang=eng" in body else [])
+                return
+            assert self.path == "/chat/completions" and self.headers["Authorization"] == "Bearer fixture"
+            request = json.loads(json.loads(body)["messages"][1]["content"])
+            assert request["subtitle"] and list(request["texts"].values()) == [ENGLISH] * 12
+            draft = {key: CHINESE for key in request["texts"]}
+            if "drafts" in request:
+                assert request["drafts"] == draft
+                events.append("proofread")
+                result = {key: SIMPLIFIED for key in draft}
+            else:
+                events.append("translate")
+                if events.count("translate") == 1:
+                    self.send_error(503)
+                    return
+                result = draft
+            self.send({"choices": [{"message": {"content": json.dumps(result)}}]})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Source) as site, ExitStack() as children:
+        Thread(target=site.serve_forever, daemon=True).start()
+        children.callback(site.shutdown)
+        port = str(site.server_port)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            bind = f"127.0.0.1:{sock.getsockname()[1]}"
+        # Neither module inherits the host database or the other module's credentials.
+        translator = children.enter_context(subprocess.Popen(
+            [translation_binary()], cwd=root, env=dict(
+                MYMEDIA_BIND=bind, MYMEDIA_TRANSLATION_TOKEN="host-only",
+                MYMEDIA_DEEPSEEK_API_KEY="model-only", MYMEDIA_DEEPSEEK_TEST_PORT=port,
+            ),
+        ))
+        children.callback(translator.terminate)
+        provider = children.enter_context(subprocess.Popen(
+            [Path(binary).resolve(), "serve", "127.0.0.1:0"], cwd=root,
+            env=dict(MYMEDIA_TEST_SHOOTER_PORT=port), stderr=subprocess.PIPE, text=True,
+        ))
+        children.callback(provider.terminate)
+        endpoint = provider.stderr.readline().strip()
+        assert endpoint.startswith("http://127.0.0.1:"), endpoint
+        check_export(
+            db, root, template, "Connected", "zh-CN", subtitles(SIMPLIFIED, (2200,) * 3),
+            MYMEDIA_AUTO_SUBTITLE_SOURCES="1", MYMEDIA_SUBTITLES_URL=endpoint,
+            MYMEDIA_TRANSLATION_URL="http://" + bind, MYMEDIA_TRANSLATION_TOKEN="host-only",
+            MYMEDIA_TRANSLATION_RETRIES="1",
+        )
+        assert events == ["download", "translate", "translate", "proofread"], events
+        print("Host, subtitle and translation services verified with retry, proofreading, export and playback")
 
 
 def main():
@@ -438,6 +529,8 @@ def main():
                 exercise(api, db, root, template, inbox, requested, batches, restored)
             site.shutdown()
         check_remote_lookup(db, root, template)
+        if binary := os.getenv("MYMEDIA_TEST_SUBTITLES_BIN"):
+            check_services(db, root, template, binary)
     print("Subtitle source fallback, timing rejection, delayed recovery and privacy OK")
 
 

@@ -403,15 +403,20 @@ export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-meta
 在仓库根目录完成 Web 和 Rust 构建后，按以下步骤验证。联测需要 Docker、uv 和 FFmpeg，使用临时数据库和本地模拟模型，无需真实密钥。
 
 ```sh
-git submodule update --init -- server/translation
+git submodule update --init -- server/translation server/subtitles
 cargo build --locked --manifest-path server/translation/Cargo.toml --target-dir server/translation/target
+cargo build --locked --manifest-path server/subtitles/Cargo.toml --target-dir server/subtitles/target
 python3 tests/startup.py
 uv run --no-project --with 'psycopg[binary]' --with 'testcontainers>=4,<5' python tests/containers.py --suite deepseek
+MYMEDIA_TEST_SUBTITLES_BIN="$PWD/server/subtitles/target/debug/mymedia-subtitles" \
+  uv run --no-project --with 'psycopg[binary]' --with 'testcontainers>=4,<5' python tests/containers.py --suite subtitle_fallback
 ```
 
 [启动检查](tests/startup.py)验证主程序拒绝旧翻译启动参数。[翻译联测](tests/deepseek.py)启动主服务和翻译服务，核对元数据、字幕、上下文、校对及各自的模型配置。默认使用 `server/translation/target/debug/mymedia-translation`，可用 `MYMEDIA_TEST_TRANSLATION_BIN` 指定另一份调试程序。发布版禁用模拟模型。
 
-[Linux CI](.github/workflows/ci.yml)检出锁定的子模块版本。[主服务覆盖率脚本](tests/server-coverage.sh)单独构建翻译程序，统计调用端覆盖率。翻译服务的[测试与覆盖率](server/translation/ci/coverage.sh)独立运行。更新契约时，检出全部服务子模块，运行 `python3 tests/service_contracts.py --write` 生成描述文件，再运行 `python3 tests/service_contracts.py` 和上述联测。
+[字幕联测](tests/subtitle_fallback.py)检查不匹配的片源、故障恢复和私密媒体。指定 `MYMEDIA_TEST_SUBTITLES_BIN` 后，测试还会启动字幕和翻译调试程序，用本机模拟的字幕源和模型验证重试、校对、导出与播放。请使用调试版，发布版无法连接这些模拟端点。
+
+[Linux CI](.github/workflows/ci.yml)检出锁定的子模块版本。[主服务覆盖率脚本](tests/server-coverage.sh)单独构建字幕和翻译程序，运行三进程联测并统计调用端覆盖率。翻译服务的[测试与覆盖率](server/translation/ci/coverage.sh)独立运行。更新契约时，检出全部服务子模块，运行 `python3 tests/service_contracts.py --write` 生成描述文件，再运行 `python3 tests/service_contracts.py` 和上述联测。
 
 ### 完整集成测试
 

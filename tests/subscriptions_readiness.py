@@ -291,10 +291,12 @@ def check_saturated_arrivals(root, db):
         "-c:v", "mpeg4", "-threads", "1", str(delivered),
     ], check=True, timeout=20)
     shutil.copyfile(delivered, fresh)
-    pending = stage / "晚霞.mkv"
-    shutil.copyfile(delivered, pending)
+    # More than the worker's 32 items per round, all pending on one root.
+    batch = [stage / f"晚霞{index:02}.mkv" for index in range(33)]
+    for pending in batch:
+        shutil.copyfile(delivered, pending)
     proof = identity(delivered)[0]
-    known = (delivered, pending)
+    known = (delivered, *batch)
     state = Path(seed_state(stage, {p.stem: ("movie", identity(p)[0], "ready") for p in known}))
     data = json.loads(state.read_text())
     for p in known:
@@ -399,24 +401,27 @@ def check_saturated_arrivals(root, db):
 
             # The start check holds the writer until the downloader answers.
             # Deliberately omit the confirmation so the scheduler stays paused.
-            late = area / pending.name
-            def note():
+            late = area / batch[0].name
+
+            def waiting():
                 return db.execute(
-                    "SELECT note FROM mymedia.catalog_item WHERE library_id=%s AND path=%s AND NOT removed",
-                    (lib, str(late)),
-                ).fetchone()
+                    """SELECT count(*) FROM mymedia.catalog_item WHERE library_id=%s
+                       AND root=%s AND note='等待入库整理' AND NOT removed""",
+                    (lib, str(area)),
+                ).fetchone()[0]
 
             with ThreadPoolExecutor(1) as pool:
                 start = pool.submit(request, "start", b"{}")
                 try:
                     assert writing.wait(3)
-                    pending.rename(late)
+                    for pending in batch:
+                        pending.rename(area / pending.name)
                     db.execute("UPDATE mymedia.library SET dirty_at=now() WHERE id=%s", (lib,))
                     deadline = monotonic() + 9
-                    while monotonic() < deadline and not note():
+                    while monotonic() < deadline and waiting() != len(batch):
                         sleep(.05)
-                    assert note() == ("等待入库整理",), note()
-                    # An unrelated, unmarked root must progress past that deferred item.
+                    assert waiting() == len(batch), waiting()
+                    # A blocked root must not consume each round's entire budget.
                     control = ordinary / "星空.mkv"
                     shutil.copyfile(late, control)
                     db.execute("UPDATE mymedia.library SET dirty_at=now() WHERE id=%s", (lib,))
@@ -424,20 +429,23 @@ def check_saturated_arrivals(root, db):
                     moved = ordinary / "Movies" / control.name
                     while monotonic() < deadline and not moved.exists():
                         sleep(.1)
-                    assert moved.exists() and not start.done(), note()
-                    assert late.exists() and note() == ("等待入库整理",)
+                    assert moved.exists() and not start.done(), waiting()
+                    assert waiting() == len(batch)
                 finally:
                     finish.set()
                 assert start.result() == 400
             deadline = monotonic() + 15
-            while monotonic() < deadline and note() == ("等待入库整理",):
+            while monotonic() < deadline and waiting():
                 sleep(.1)
-            assert late.exists() and note() == ("",), note()
+            assert not waiting(), waiting()
+            for pending in batch:
+                key = data["jobs"][pending.stem]["key"]
+                assert identity(area / pending.name)[0][-3:] == data["history"][key]["1"]["identity"]
             wait_for_idle_library(db, lib)
             assert db.execute(
                 "SELECT count(*) FROM mymedia.file_plan WHERE library_id=%s AND plan_scope='intake'", (lib,)
             ).fetchone() == (2,)
-            print("A busy writer deferred the move until the matching receipt could be read")
+            print("A busy writer deferred 33 deliveries without starving an unrelated root")
         site.shutdown()
 
 

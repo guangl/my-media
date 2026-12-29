@@ -17,13 +17,17 @@ export MYMEDIA_WEB_DIR="$PWD/coverage/web"
 ) &
 web_pid=$!
 cd server
-# Build the translation service outside the MyMedia coverage environment.
+# Build the real debug services outside the MyMedia coverage environment.
 if [[ -z "${MYMEDIA_TEST_TRANSLATION_BIN:-}" ]]; then
   if [[ ! -f translation/Cargo.toml ]]; then
     echo 'Missing translation service. Run git submodule update --init -- server/translation from the repository root or set MYMEDIA_TEST_TRANSLATION_BIN.' >&2
     exit 1
   fi
   cargo build --locked --manifest-path translation/Cargo.toml --target-dir translation/target
+fi
+if [[ -z "${MYMEDIA_TEST_SUBTITLES_BIN:-}" ]]; then
+  cargo build --locked --manifest-path subtitles/Cargo.toml --target-dir subtitles/target
+  export MYMEDIA_TEST_SUBTITLES_BIN="$PWD/subtitles/target/debug/mymedia-subtitles"
 fi
 if [[ -z "${MYMEDIA_TEST_METADATA_BIN:-}" ]]; then
   cargo build --locked --manifest-path metadata/Cargo.toml --target-dir metadata/target
