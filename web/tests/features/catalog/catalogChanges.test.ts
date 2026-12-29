@@ -67,11 +67,25 @@ test("file facts use measured values independently of the legacy summary", () =>
   });
   expect(mediaFacts(item)).toEqual([
     ["封装格式", "MKV"],
-    ["视频 / 音频编码", "hevc / aac"],
+    ["视频 / 音频编码", "HEVC / AAC"],
     ["时长", "01:02:03"],
     ["分辨率", "1920 × 1080"],
     ["动态范围", "HDR10"],
     ["媒体参数", "旧摘要"],
   ]);
   expect(mediaFacts(original)).toEqual([]);
+});
+
+test("file summaries format probe aliases, codecs and legacy decimal seconds", () => {
+  const item = create(CatalogItemSchema, {
+    path: "电影/超辉夜姬！.mkv",
+    technical: "matroska,webm · hevc / eac3 · 8523.2 秒 · 4k",
+    videoResolution: "4k",
+  });
+  expect(mediaFacts(item)).toEqual([
+    ["分辨率", "4K"],
+    ["媒体参数", "MKV · HEVC / EAC3 · 02:22:03 · 4K"],
+  ]);
+  item.measuredSeconds = 65.9;
+  expect(mediaFacts(item)).toContainEqual(["媒体参数", "MKV · HEVC / EAC3 · 00:01:05 · 4K"]);
 });

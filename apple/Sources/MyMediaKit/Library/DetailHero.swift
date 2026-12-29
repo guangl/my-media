@@ -262,9 +262,10 @@ struct DetailTitle: View {
 
 extension Clip {
   var detailWorkTitle: String {
-    if provider != "av", !episode.isEmpty {
+    if provider != "av" {
       let name = detail("title")
       if !name.isEmpty { return name }
+      if episode.isEmpty { return workLabel }
     }
     return series.isEmpty ? title : series
   }

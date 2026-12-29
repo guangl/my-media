@@ -121,8 +121,8 @@ import Testing
   let episode = Versions.File(
     id: "b", revision: "1", path: "b.mkv", technical: "1421.0 秒 · 1080p",
     bytes: nil, mbps: 8.3, playable: true, info: .init(resolution: "1080p", video: "h264"))
-  #expect(episode.summary == "1080p · h264 · 8.3 Mbps")
-  #expect(Versions.File.properties("1421.0 秒").isEmpty)
+  #expect(episode.summary == "1080P · H264 · 8.3 Mbps")
+  #expect(MediaProperties.parts("1421.0 秒", path: "a.mp4").isEmpty)
 }
 
 #if os(macOS)

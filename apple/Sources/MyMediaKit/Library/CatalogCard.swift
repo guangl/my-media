@@ -43,7 +43,7 @@ extension CatalogBrowser {
       if layout.fields.contains(.title) {
         let workTitle =
           query.group == "work" || (query.search.isEmpty && ["anime", "series"].contains(kind))
-        Text(workTitle && !clip.series.isEmpty ? clip.series : clip.display)
+        Text(workTitle ? clip.detailWorkTitle : clip.display)
           .font(.body.weight(.semibold)).lineLimit(1)
       }
       if !embedded, layout.fields.contains(.episodes), let text = summaries[clip.id]?.posterCaption,
@@ -63,7 +63,7 @@ extension CatalogBrowser {
           embedded ? 2 : 3)
       }
       if layout.fields.contains(.technical), !clip.technical.isEmpty {
-        Text(clip.technical)
+        Text(clip.technicalSummary)
           .font(.caption).foregroundStyle(.secondary).lineLimit(2)
       }
     }

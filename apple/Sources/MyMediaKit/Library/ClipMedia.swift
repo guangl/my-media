@@ -1,7 +1,37 @@
 import Foundation
 import MyMediaAPI
 
+enum MediaProperties {
+  static func seconds(_ part: String) -> Double? {
+    guard part.hasSuffix("秒") || part.hasSuffix("s") else { return nil }
+    return Double(part.dropLast().trimmingCharacters(in: .whitespaces))
+  }
+
+  static func parts(_ text: String, path: String, measuredSeconds: Double? = nil) -> [String] {
+    text.components(separatedBy: "·").compactMap { component in
+      let part = component.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !part.isEmpty else { return nil }
+      if let raw = seconds(part) {
+        // Version rows omit the runtime already shown in the detail header.
+        guard let measuredSeconds else { return nil }
+        let duration = measuredSeconds.isFinite && measuredSeconds > 0 ? measuredSeconds : raw
+        return duration.isFinite && duration > 0 ? clockText(duration) : nil
+      }
+      if part.contains(","), !path.isEmpty, !part.contains(" ") {
+        let ext = URL(fileURLWithPath: path).pathExtension
+        if !ext.isEmpty { return ext.uppercased() }
+      }
+      return part.uppercased()
+    }
+  }
+}
+
 extension Clip {
+  var technicalSummary: String {
+    MediaProperties.parts(technical, path: path, measuredSeconds: measuredSeconds)
+      .joined(separator: " · ")
+  }
+
   // Older servers and local snapshots can have only a free-form summary.
   var qualityBadges: [String] {
     if !videoResolution.isEmpty || !dynamicRange.isEmpty || !videoCodec.isEmpty {

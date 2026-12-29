@@ -21,7 +21,7 @@ enum PosterField: String, CaseIterable, Codable {
     case .genres: return clip.detail("genres")
     case .status: return clip.detail("status")
     case .episodes: return ""
-    case .technical: return clip.technical
+    case .technical: return clip.technicalSummary
     case .progress: return ClipProgress(item: clip).label
     case .rating:
       let score = clip.detail("rating")

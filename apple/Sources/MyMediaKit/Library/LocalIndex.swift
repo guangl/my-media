@@ -15,7 +15,7 @@ struct LocalIndex: View {
   var body: some View {
     List {
       Section {
-        Text(item.technical)
+        Text(item.technicalSummary)
         if !item.summary.isEmpty { Text(item.summary) }
       }
       Section(kind == "music" ? "曲目" : kind == "comic" ? "页面" : "目录") {

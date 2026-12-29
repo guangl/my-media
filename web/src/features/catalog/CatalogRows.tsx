@@ -69,7 +69,7 @@ export function CatalogRows({
     const duration = i.measuredSeconds;
     const caption = [
       info(i, "episodeAirDate"),
-      i.videoResolution,
+      i.videoResolution.toUpperCase(),
       duration ? Math.round(duration / 60) + " 分钟" : "",
       i.state === "queued" ? "等待采集" : i.state === "running" ? "正在采集" : "",
     ]

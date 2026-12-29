@@ -22,16 +22,10 @@ struct Versions: Decodable {
 
     var info: Info?
 
-    static func properties(_ text: String) -> [String] {
-      text.components(separatedBy: "·").map {
-        $0.trimmingCharacters(in: .whitespacesAndNewlines)
-      }.filter { !$0.isEmpty && !$0.hasSuffix(" 秒") }
-    }
-
     var summary: String {
-      var parts = Self.properties(technical)
+      var parts = MediaProperties.parts(technical, path: path)
       for value in [info?.video, info?.resolution].compactMap({ $0 }) where !value.isEmpty {
-        if !technical.localizedCaseInsensitiveContains(value) { parts.append(value) }
+        if !technical.localizedCaseInsensitiveContains(value) { parts.append(value.uppercased()) }
       }
       if let bytes {
         parts.append(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
@@ -175,7 +169,7 @@ struct VersionSelector: View {
       if !clip.path.isEmpty {
         let file = report?.versions.first { $0.id == clip.id }
         let summary =
-          file?.summary ?? Versions.File.properties(clip.technical).joined(separator: " · ")
+          file?.summary ?? MediaProperties.parts(clip.technical, path: clip.path).joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
           Divider().padding(.bottom, 8)
           HStack {

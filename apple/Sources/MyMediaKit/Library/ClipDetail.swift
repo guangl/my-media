@@ -225,7 +225,8 @@ extension ClipDetail {
               if !item.path.isEmpty {
                 Text(URL(fileURLWithPath: item.path).lastPathComponent).textSelection(.enabled)
               }
-              if !item.technical.isEmpty { Text(item.technical) }
+              let summary = item.technicalSummary
+              if !summary.isEmpty { Text(summary) }
               versions
             }.font(.footnote).foregroundStyle(.secondary)
           #endif

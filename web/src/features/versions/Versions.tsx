@@ -1,4 +1,5 @@
 import { Notice } from "../ui/Notice";
+import { technicalSummary } from "../catalog/mediaFacts";
 import { postJson, readJson } from "../../api/management";
 import { Button, Card, Drawer, Group, Select, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
@@ -26,18 +27,18 @@ type Report = { versions: Version[]; preferred: string | null; recommended: stri
 
 function describe(v: Version) {
   const i = v.info;
-  const size = i?.height && i.width ? i.width + " × " + i.height : i?.resolution;
+  const size = i?.height && i.width ? i.width + " × " + i.height : i?.resolution?.toUpperCase();
   return (
     [
       size,
-      i?.video,
+      i?.video?.toUpperCase(),
       i?.hdr === "yes" ? "HDR" : i?.hdr === "no" ? "SDR" : null,
-      i?.audio?.join(" / "),
+      i?.audio?.join(" / ").toUpperCase(),
       v.mbps != null ? v.mbps.toFixed(2) + " Mbps" : null,
       v.bytes != null ? (v.bytes / 1048576).toFixed(1) + " MiB" : null,
     ]
       .filter(Boolean)
-      .join(" · ") || v.technical
+      .join(" · ") || technicalSummary(v.technical, v.path)
   );
 }
 
