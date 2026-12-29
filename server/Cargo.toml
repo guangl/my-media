@@ -4,7 +4,7 @@ exclude = ["acquisition", "subtitles", "inspector", "organizer", "translation", 
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0-rc.35"
+version = "1.0.0-rc.36"
 edition = "2024"
 license = "Apache-2.0"
 
