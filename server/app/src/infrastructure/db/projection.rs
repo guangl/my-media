@@ -68,10 +68,6 @@ fn token(key: &str) -> String {
             expr("c.meta_automatic"), expr("cardinality(c.locked)<>0"), expr("coalesce(c.meta_group_id,'')<>''"),
             match alias { "changed"=>true.into(), "linked"=>false.into(), _=>panic!("unknown refresh reason") }
         ).0,
-        "new_target" => rules::unique_target(
-            expr(&format!("n.position={}",rules::FIRST_TARGET)),
-            expr("EXISTS(SELECT FROM new_episode_target t WHERE t.bangumi_episode=n.bangumi_episode AND t.position<>n.position)")
-        ).0,
         "unique_link" => rules::unique_link(expr("bool_and(i.bangumi_episode IS NULL)"),expr("count(*)=1")).0,
         "quality_scope" => {
             let excluded = list(subscription_core::EXCLUDED_PROVIDERS);
@@ -145,7 +141,13 @@ fn token(key: &str) -> String {
                 "subject" => ("subject_target", "bangumi"),
                 _ => panic!("unknown target"),
             };
-            rules::unique_target(expr(&format!("t.position={}", rules::FIRST_TARGET)), expr(&format!("EXISTS(SELECT FROM mymedia.{table} b WHERE b.{id}=t.{id} AND b.position<>t.position)"))).0
+            // A constant also makes the selectivity of non-primary targets
+            // visible to PostgreSQL when a large batch needs reverse lookups.
+            let first = rules::FIRST_TARGET;
+            rules::unique_target(
+                expr(&format!("t.position={first}")),
+                expr(&format!("EXISTS(SELECT FROM mymedia.{table} b WHERE b.{id}=t.{id} AND b.position<>{first})")),
+            ).0
         }
         "mapped" => {
             rules::Mapping {

@@ -264,6 +264,60 @@ def until(fn, timeout=25):
     raise AssertionError(fn)
 
 
+def check_mapping_changes(db, library, root):
+    """Apply a replacement snapshot, including ambiguous and removed links."""
+    query = render_query(Path(__file__).resolve().parents[1] / "server/app/src/metadata/mapping_sync/apply.sql")
+    with db.transaction(force_rollback=True):
+        # An already linked item must never be rebound from its TMDB hint.
+        cases = [
+            ("same", 101, 1, 101, False),
+            ("changed", 102, 2, 102, True),
+            ("reparented", 103, 3, 103, True),
+            ("deleted", 104, 4, 104, True),
+            ("lost-target", 105, 5, 105, True),
+            ("new-target", 106, 6, 106, True),
+            ("manual", 102, 2, 102, False),
+            ("disappeared", None, 4, None, False),
+            ("ambiguous", None, 7, None, False),
+            ("multiple-targets", None, 8, None, False),
+            ("new-link", None, 9, 110, True),
+            ("already-linked", 101, 9, 101, False),
+        ]
+        db.execute("""INSERT INTO mymedia.anime_subject VALUES (81);
+            INSERT INTO mymedia.anime_episode SELECT n,81 FROM generate_series(101,106) n;
+            INSERT INTO mymedia.episode_target
+                SELECT n,1,'tv',8100,1,n-100 FROM generate_series(101,105) n""")
+        ids = {}
+        for name, previous, number, _, _ in cases:
+            item, = db.execute("""INSERT INTO mymedia.catalog_item
+                (library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider,
+                 meta_automatic,force_refresh)
+                VALUES (%s,%s,%s,'snapshot','Series','1',%s,'','','','tmdb',%s,false) RETURNING id""",
+                (library, str(root), str(root / (name + ".mkv")), str(number), name != "manual")).fetchone()
+            ids[name] = item
+            db.execute("""INSERT INTO mymedia.anime_identification
+                (item_id,fingerprint,bangumi_episode,air,verified_kind,verified_tmdb_id,verified_season,verified_episode)
+                VALUES (%s,'snapshot',%s,'2026-01-01','tv',8100,1,%s)""", (item, previous, number))
+        db.execute("""CREATE TEMP TABLE new_subject (LIKE mymedia.anime_subject) ON COMMIT DROP;
+            CREATE TEMP TABLE new_episode (LIKE mymedia.anime_episode) ON COMMIT DROP;
+            CREATE TEMP TABLE new_subject_target (LIKE mymedia.subject_target) ON COMMIT DROP;
+            CREATE TEMP TABLE new_episode_target (LIKE mymedia.episode_target) ON COMMIT DROP;
+            CREATE TEMP TABLE new_subject_property (LIKE mymedia.subject_target_property) ON COMMIT DROP;
+            CREATE TEMP TABLE new_episode_property (LIKE mymedia.episode_target_property) ON COMMIT DROP;
+            INSERT INTO new_subject VALUES (81),(82);
+            INSERT INTO new_episode VALUES (101,81),(102,81),(103,82),(105,81),(106,81),
+                (107,81),(108,81),(109,81),(110,81);
+            INSERT INTO new_episode_target VALUES
+                (101,1,'tv',8100,1,1),(102,1,'tv',8100,1,NULL),(103,1,'tv',8100,1,3),
+                (106,1,'tv',8100,1,6),(107,1,'tv',8100,1,7),(108,1,'tv',8100,1,7),
+                (109,1,'tv',8100,1,8),(109,2,'tv',8100,2,8),(110,1,'tv',8100,1,9)""")
+        db.execute(query)
+        for name, _, _, expected, refresh in cases:
+            actual = db.execute("""SELECT i.bangumi_episode,c.force_refresh FROM mymedia.anime_identification i
+                JOIN mymedia.catalog_item c ON i.item_id=c.id WHERE c.id=%s""", (ids[name],)).fetchone()
+            assert actual == (expected, refresh), (name, actual)
+
+
 def probes(api):
     return int(
         next(
@@ -1156,6 +1210,7 @@ with (
         """SELECT claim IS NULL,refresh_at>now(),note FROM mymedia.catalog WHERE id=%s""",
         (ident,),
     ).fetchone() == (True, True, "已采集")
+    check_mapping_changes(db, automatic, auto_dir)
     print("Metadata graceful restart OK")
     print(
         "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
