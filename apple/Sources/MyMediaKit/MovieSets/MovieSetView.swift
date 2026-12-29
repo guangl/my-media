@@ -95,21 +95,24 @@ struct MovieSetView: View {
 }
 
 struct MovieSetCaption {
-  let code, name, date, people: String
+  let code, name, date, people, help: String
 }
 
 extension MovieSet.Film {
   func caption(_ clip: Clip?) -> MovieSetCaption {
-    let code = clip?.provider == "av" ? clip?.externalID ?? "" : ""
+    let numbered = clip?.provider == "av"
+    let code = numbered ? clip?.externalID ?? "" : ""
     var name = title.isEmpty ? clip?.display ?? "" : title
     if !code.isEmpty, name.hasPrefix(code + " ") {
       name = String(name.dropFirst(code.count + 1))
     }
-    let cast = clip?.detail("actors") ?? ""
-    let directors = clip?.detail("directors") ?? ""
+    let cast = clip?.detail(numbered ? "actresses" : "actors") ?? ""
+    let directors = numbered ? "" : clip?.detail("directors") ?? ""
     let people = cast.isEmpty && !directors.isEmpty ? "导演 " + directors : cast
     let released = date.isEmpty ? clip?.detail("date") ?? "" : date
-    return MovieSetCaption(code: code, name: name, date: released, people: people)
+    let help = [title, people, directors, clip?.summary ?? ""]
+      .filter { !$0.isEmpty }.joined(separator: "\n")
+    return MovieSetCaption(code: code, name: name, date: released, people: people, help: help)
   }
 }
 
@@ -182,9 +185,7 @@ private struct MovieSetTile: View {
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle()).accessibilityElement(children: .combine)
-      .help(
-        [film.title, info.people, clip?.detail("directors") ?? "", clip?.summary ?? ""]
-          .filter { !$0.isEmpty }.joined(separator: "\n"))
+      .help(info.help)
   }
 }
 
@@ -358,7 +359,7 @@ struct MovieSetContent: View {
       VStack(alignment: .leading, spacing: 20) {
         header(queue)
         subscriptionStatus
-        Text("上映顺序").font(.title3.bold())
+        Text("上映时间（从新到旧）").font(.title3.bold())
         LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
           ForEach(Array(group.releaseOrder(clips).enumerated()), id: \.element.key) { index, film in
             let selected = film.defaultVersion.flatMap { clips[$0.id] }

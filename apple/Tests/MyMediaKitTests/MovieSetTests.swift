@@ -36,6 +36,31 @@ private func movie(_ id: String) -> Clip {
   return clip
 }
 
+private func numberedMovie(_ id: String) -> Clip {
+  var clip = movie(id)
+  clip.provider = "av"
+  clip.externalID = "ABC-001"
+  clip.fields = [
+    .with {
+      $0.key = "actors"
+      $0.value = "甲、乙、丙、丁"
+    },
+    .with {
+      $0.key = "actresses"
+      $0.value = "甲、乙"
+    },
+    .with {
+      $0.key = "directors"
+      $0.value = "戊"
+    },
+    .with {
+      $0.key = "date"
+      $0.value = "2026-01-01"
+    },
+  ]
+  return clip
+}
+
 @Test func movieSetWallPreservesIndependentFilmsAcrossPages() throws {
   let sets = try movieReport()
   #expect(sets.visible.count == 1)
@@ -58,7 +83,7 @@ private func movie(_ id: String) -> Clip {
   let clips = ["a", "a2", "c", "c2", "d"].map(movie)
   let available = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
   let queue = group.queue(available)
-  #expect(group.releaseOrder(available).map(\.key) == ["a", "b", "c"])
+  #expect(group.releaseOrder(available).map(\.key) == ["c", "b", "a"])
   #expect(queue.map(\.id) == ["a2", "c"])
   #expect(group.queue(["a2": movie("a2")]).map(\.id) == ["a2"])
   #expect(group.items.map(\.status) == ["已收录", "缺失", "已收录"])
@@ -82,7 +107,7 @@ private func movie(_ id: String) -> Clip {
         MovieSetMenu(client: client, sets: sets, key: UUID().uuidString, override: .constant(nil))
       })
     try await render(NavigationStack { MovieSetView(client: client, group: group) })
-    var watched = movie("c")
+    var watched = numberedMovie("c")
     watched.progress.watched = true
     var watching = movie("a2")
     watching.progress.position = 900
@@ -127,39 +152,41 @@ private func movie(_ id: String) -> Clip {
   #expect(group.items[1].poster == "https://image.tmdb.org/t/p/w500/demo.jpg")
   let json = #"{"key":"demo","title":"ABC-001 海岸","date":"","future":false,"versions":[]}"#
   let film = try JSONDecoder().decode(MovieSet.Film.self, from: Data(json.utf8))
-  var clip = movie("demo")
-  clip.provider = "av"
-  clip.externalID = "ABC-001"
-  clip.fields = [
-    .with {
-      $0.key = "actors"
-      $0.value = "演员甲"
-    },
-    .with {
-      $0.key = "date"
-      $0.value = "2026-01-01"
-    },
-  ]
+  var clip = numberedMovie("demo")
   let info = film.caption(clip)
   #expect(info.code == "ABC-001")
   #expect(info.name == "海岸")
   #expect(info.date == "2026-01-01")
-  #expect(info.people == "演员甲")
+  #expect(info.people == "甲、乙")
+  #expect(info.help == "ABC-001 海岸\n甲、乙")
   #expect(group.items[0].caption(clip).code == "ABC-001")
   #expect(group.items[0].caption(clip).name == "归途")
   #expect(film.caption(nil).name == "ABC-001 海岸")
+
+  clip.fields.removeAll { $0.key == "actresses" }
+  #expect(film.caption(clip).people.isEmpty)
+  #expect(film.caption(clip).help == "ABC-001 海岸")
+  clip.provider = "tmdb"
+  #expect(film.caption(clip).people == "甲、乙、丙、丁")
+  clip.fields.removeAll { $0.key == "actors" }
+  #expect(film.caption(clip).people == "导演 戊")
+  clip.provider = "av"
+  #expect(film.caption(clip).people.isEmpty)
 }
 
 @Test func movieSetUnknownDatesFollowDatedFilms() throws {
   let json = """
     {"id":"manual:1","title":"合集","poster":"","backdrop":"","summary":"",
-     "hidden":false,"custom":true,"owned":0,"missing":3,"items":[
+     "hidden":false,"custom":true,"owned":1,"missing":3,"items":[
+     {"key":"c","title":"丙","date":"","future":false,"versions":[
+       {"id":"c","path":"C.mp4","playable":true}]},
      {"key":"x","title":"未知","date":"","future":false,"versions":[]},
      {"key":"b","title":"乙","date":"2026-01-09","future":false,"versions":[]},
      {"key":"a","title":"甲","date":"2026-01-09","future":false,"versions":[]}]}
     """
   let group = try JSONDecoder().decode(MovieSet.self, from: Data(json.utf8))
-  #expect(group.releaseOrder([:]).map(\.key) == ["a", "b", "x"])
+  let clips = ["c": numberedMovie("c")]
+  #expect(group.releaseOrder(clips).map(\.key) == ["a", "b", "c", "x"])
 }
 
 @Test func movieSetSubscribesOnlySelectedMissingMovies() async throws {
