@@ -59,26 +59,41 @@ import Testing
     #expect(pressed)
   }
 
-  @Test @MainActor func phoneTimelineClipsShortProgressWithoutClippingTheThumb() throws {
+  @Test @MainActor func phoneTimelineKeepsPlayheadAboveMarksAndBuffer() throws {
+    let model = PlayerModel(client: PlaybackClient(address: "file:///test"), downloads: nil)
+    model.info = .with { $0.duration = 1419 }
+    model.current = 105
+    model.buffer = 500
+    model.skips.plan = EpisodeSkips(
+      revision: 1, duration: 1419,
+      segments: [
+        .init(kind: "op", start: 0, end: 90, action: "off"),
+        .init(kind: "ed", start: 1234, end: 1316, action: "manual"),
+      ])
     func track(_ seconds: CGFloat, dragging: Bool = false) throws -> NSBitmapImageRep {
       let renderer = ImageRenderer(
-        content: PhoneTimelineTrack(progress: 600 * seconds / 1419, dragging: dragging)
-          .frame(width: 600, height: 20))
+        content: PhoneTimelineTrack(progress: 600 * seconds / 1419, dragging: dragging) {
+          TimelineMarks(model: model)
+        }.frame(width: 600, height: 20))
       renderer.scale = 4
       return NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
     }
-    let start = try track(0)
-    let early = try track(4)
-    let end = try track(1419)
-    let dragging = try track(4, dragging: true)
-    // At 4 seconds the fill is only 1.69 points wide, inside the left cap.
-    #expect(try #require(start.colorAt(x: 3, y: 40)).alphaComponent < 0.5)
-    #expect(try #require(early.colorAt(x: 3, y: 40)).alphaComponent > 0.95)
-    #expect(try #require(early.colorAt(x: 3, y: 29)).alphaComponent < 0.05)
-    #expect(try #require(early.colorAt(x: 8, y: 40)).alphaComponent < 0.5)
-    #expect(try #require(end.colorAt(x: 2396, y: 40)).alphaComponent > 0.95)
-    #expect(try #require(end.colorAt(x: 2396, y: 29)).alphaComponent < 0.05)
-    #expect(try #require(dragging.colorAt(x: 6, y: 16)).alphaComponent > 0.95)
+    let playing = try track(105)
+    let dragging = try track(1280, dragging: true)
+    // A disabled opening stays white. Played, buffered and unbuffered are distinct.
+    let played = try #require(playing.colorAt(x: 60, y: 40))
+    let buffered = try #require(playing.colorAt(x: 500, y: 40))
+    let unbuffered = try #require(playing.colorAt(x: 1500, y: 40))
+    #expect(played.blueComponent > 0.95 && played.alphaComponent > 0.95)
+    #expect(buffered.alphaComponent < 0.6 && buffered.alphaComponent > unbuffered.alphaComponent)
+    #expect(try #require(playing.colorAt(x: 177, y: 24)).alphaComponent > 0.95)
+    #expect(try #require(playing.colorAt(x: 2165, y: 40)).blueComponent < 0.5)
+    #expect(try #require(dragging.colorAt(x: 2165, y: 40)).blueComponent > 0.95)
+    #expect(try #require(dragging.colorAt(x: 2165, y: 16)).alphaComponent > 0.95)
+    for (seconds, column) in [(0.0, 2), (4.0, 7), (1419.0, 2397)] {
+      let image = try track(seconds)
+      #expect(try #require(image.colorAt(x: column, y: 24)).alphaComponent > 0.95)
+    }
   }
 
   @Test @MainActor func openPlaybackMenuPreventsIdleDismissal() {

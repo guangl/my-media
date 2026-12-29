@@ -96,20 +96,9 @@ extension PlayerScreen {
         .frame(maxHeight: .infinity, alignment: .top)
         .zIndex(2)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showChrome)
-      #endif
-      #if os(iOS)
-        if !player.temporary && !showsPhoneControls && !choosingEpisode && phonePanel == nil
-          && !showingSpeed
-        {
-          skipAction.padding(.trailing, 20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-        }
-      #else
         skipAction
           .padding(.trailing, 20).padding(.bottom, visible ? 135 : 24)
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).zIndex(3)
-      #endif
-      #if os(macOS)
         if desktopPanel != nil {
           Color.clear.contentShape(Rectangle()).onTapGesture { setDesktopPanel(nil) }
         }
@@ -124,9 +113,9 @@ extension PlayerScreen {
             .padding(.leading, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-      #endif
-      #if os(iOS)
-        phoneControls.animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: visible)
+      #else
+        phoneControls(showBars: showsPhoneControls)
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: visible)
       #endif
     }
   }

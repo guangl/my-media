@@ -16,6 +16,9 @@ struct PlayerScreen: View {
   let mode: String
   let playlistID: String
   let movieSet: Bool
+  let lookupMovieSet: Bool
+  @State var relatedMovies: [Clip] = []
+  @State var queueItemID: String
   let initialMark: PlaybackPoint?
   let exactVersion: Bool
   let onPlaying: ((Clip) -> Void)?
@@ -35,6 +38,7 @@ struct PlayerScreen: View {
   @State var transportTap = PhoneTransportTap()
   @State var phoneFooterHeight: CGFloat = 0
   @State var scrub = PlayerScrub()
+  @GestureState var touchingTimeline = false
   var dragging: Bool { scrub.dragging }
   @State var picture = PictureSettings()
   var repeatMode: String {
@@ -134,7 +138,8 @@ struct PlayerScreen: View {
   init(
     client: PlaybackClient, clip: Clip, episodes: [Clip], mode: String, model: PlayerModel? = nil,
     initialMark: PlaybackPoint? = nil, fromStart: Bool = false, playlistID: String = "",
-    movieSet: Bool = false, exactVersion: Bool = false, paged: Bool = false,
+    movieSet: Bool = false, lookupMovieSet: Bool = false, exactVersion: Bool = false,
+    paged: Bool = false,
     onPlaying: ((Clip) -> Void)? = nil
   ) {
     self.client = client
@@ -143,6 +148,8 @@ struct PlayerScreen: View {
     self.mode = mode
     self.playlistID = playlistID
     self.movieSet = movieSet
+    self.lookupMovieSet = lookupMovieSet
+    _queueItemID = State(initialValue: clip.id)
     self.exactVersion = exactVersion || initialMark != nil
     self.onPlaying = onPlaying
     self.initialMark = initialMark
@@ -155,39 +162,6 @@ struct PlayerScreen: View {
 }
 
 extension PlayerScreen {
-  @ViewBuilder var skipAction: some View {
-    if !locked && !dragging && !playerPanelPresented {
-      if let title = player.skipMarker?.title, player.jumpOrigin != nil {
-        PlayerActionButton(title, icon: "forward.end.fill") { player.skipCurrentMarker() }
-      } else if player.canUndoSkip {
-        PlayerActionButton(
-          player.jumpOrigin == nil ? "撤销跳过" : "撤销跳转", icon: "arrow.uturn.backward"
-        ) { player.undoSkip() }
-      } else if let title = player.skipMarker?.title {
-        PlayerActionButton(title, icon: "forward.end.fill") { player.skipCurrentMarker() }
-      } else if visible, clip.supportsEpisodeSkips, !player.ended, player.error.isEmpty,
-        player.reviewAt == nil, let info = player.info
-      {
-        let chapters = info.chapters.map(\.seconds)
-        if let end = player.skips.manualOpening(
-          at: player.current, duration: info.duration, chapters: chapters)
-        {
-          let seconds = Int(ceil(end - player.current))
-          PlayerActionButton("跳过片头 · \(seconds) 秒", icon: "forward.end.fill") {
-            player.skips.markOpeningSkipped()
-            player.seek(end, fromMarker: true)
-          }
-        } else if let end = player.skips.manualEnding(
-          at: player.current, duration: info.duration, chapters: chapters)
-        {
-          PlayerActionButton("跳过片尾", icon: "forward.end.fill") {
-            player.seek(end, fromMarker: true)
-          }
-        }
-      }
-    }
-  }
-
   var body: some View {
     #if os(macOS)
       let center = NotificationCenter.default

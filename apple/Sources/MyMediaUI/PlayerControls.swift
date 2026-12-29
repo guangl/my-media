@@ -46,25 +46,31 @@ package struct PhonePlayerButtonStyle: ButtonStyle {
   }
 }
 
-package struct PhoneTimelineTrack: View {
-  package init(progress: CGFloat, dragging: Bool) {
+package struct PhoneTimelineTrack<Marks: View>: View {
+  package init(progress: CGFloat, dragging: Bool, @ViewBuilder marks: () -> Marks = { EmptyView() })
+  {
+    self.marks = marks()
     self.progress = progress
     self.dragging = dragging
   }
   let progress: CGFloat
   let dragging: Bool
+  let marks: Marks
 
   package var body: some View {
-    Rectangle().fill(.white.opacity(0.42))
+    let diameter: CGFloat = dragging ? 16 : 10
+    Rectangle().fill(.white.opacity(0.26))
       .overlay(alignment: .leading) {
         Rectangle().fill(.white).frame(width: progress)
       }
+      .overlay { marks }
       .frame(height: dragging ? 9 : 6)
       .clipShape(Capsule())
       .overlay(alignment: .leading) {
-        if dragging {
-          Circle().fill(.white).frame(width: 15, height: 15).offset(x: progress - 7.5)
-        }
+        Circle().fill(.white).frame(width: diameter, height: diameter)
+          .shadow(color: .black.opacity(0.45), radius: 1.5)
+          .offset(x: progress - diameter / 2)
+          .allowsHitTesting(false)
       }
   }
 }

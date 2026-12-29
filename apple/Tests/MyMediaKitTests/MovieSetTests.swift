@@ -217,3 +217,12 @@ private func numberedMovie(_ id: String) -> Clip {
   #expect(result.remaining(in: group).isEmpty)
   #expect(result.states["b"] == "下载中")
 }
+
+@Test func movieOpenedDirectlyKeepsItsSelectedVersionAndReleasePosition() throws {
+  let sets = try movieReport()
+  let group = try #require(sets.containing("c2"))
+  #expect(sets.containing("d") == nil)
+  #expect(sets.containing("unknown") == nil)
+  let clips = ["a2": movie("a2"), "c": movie("c")]
+  #expect(group.queue(clips, current: movie("c2")).map(\.id) == ["a2", "c2"])
+}

@@ -32,12 +32,16 @@ struct EpisodeSkips: Codable {
       && abs(duration - seconds) < 0.1
   }
 
-  func active(at time: Double) -> Marker? {
-    segments.first {
+  var skippable: [Marker] {
+    segments.filter {
       $0.title != nil && ["auto", "manual"].contains($0.action)
-        && $0.start >= 0 && $0.end <= duration && $0.end - $0.start < duration
-        && $0.contains(time)
+        && $0.start >= 0 && $0.start < $0.end && $0.end <= duration
+        && $0.end - $0.start < duration
     }
+  }
+
+  func active(at time: Double) -> Marker? {
+    skippable.first { $0.contains(time) }
   }
 }
 
@@ -65,10 +69,15 @@ struct SkipState {
 
   func manualOpening(at time: Double, duration: Double, chapters: [Double]) -> Double? {
     guard !usedOpeningFallback, duration >= 300, time >= 0,
-      time < min(180, duration / 10),
+      time < 90,
       plan?.segments.contains(where: { $0.kind == "op" }) != true
     else { return nil }
-    return chapters.filter { $0 > time + 1 && $0 <= time + 90 }.min() ?? time + 90
+    // Anchor the estimate to the file, never to the moving playhead.
+    let limit = min(90, duration / 10)
+    let end = chapters.filter { $0 > 1 && $0 <= limit }.min() ?? limit
+    guard time + 1 < end, plan?.segments.contains(where: { $0.start < end && $0.end > 0 }) != true
+    else { return nil }
+    return end
   }
 
   mutating func markOpeningSkipped() { usedOpeningFallback = true }
@@ -78,8 +87,11 @@ struct SkipState {
     guard duration >= 300, time >= duration - min(150, duration / 10), time < duration - 1,
       plan?.segments.contains(where: { $0.kind == "ed" }) != true
     else { return nil }
-    let next = chapters.filter { $0 > time && $0 < duration }.min()
-    return next ?? duration
+    let end = chapters.filter { $0 > time && $0 < duration }.min() ?? duration
+    guard time + 1 < end,
+      plan?.segments.contains(where: { $0.start < end && $0.end > time }) != true
+    else { return nil }
+    return end
   }
 
   mutating func userSeek(_ time: Double) {

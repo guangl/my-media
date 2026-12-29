@@ -79,6 +79,13 @@ private struct MediaButtonSurface: ButtonStyle {
 }
 
 package struct PlayerActionLabel: View {
+  #if os(macOS)
+    private let minimumWidth: CGFloat = 84
+  #else
+    // Keep the tap target in place when a skip changes to undo.
+    @ScaledMetric(relativeTo: .callout) private var minimumWidth: CGFloat = 160
+  #endif
+
   let title: String
   let icon: String
   package init(_ title: String, icon: String) {
@@ -95,7 +102,7 @@ package struct PlayerActionLabel: View {
       #endif
       .labelStyle(.titleAndIcon).foregroundStyle(.white)
       .lineLimit(1).padding(.horizontal, MediaMetrics.inset)
-      .frame(minWidth: 84, minHeight: MediaMetrics.actionHeight)
+      .frame(minWidth: minimumWidth, minHeight: MediaMetrics.actionHeight)
       .fixedSize().playerGlass()
   }
 }

@@ -50,7 +50,7 @@ struct GalleryPlayer: View {
       HStack {
         Spacer()
         if let previous = playback.previous {
-          PlayerActionButton("撤销跳转", icon: "arrow.uturn.backward") {
+          PlayerActionButton("撤回", icon: "arrow.uturn.backward") {
             playback.position = previous
             playback.previous = nil
           }

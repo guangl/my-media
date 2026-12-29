@@ -14,7 +14,10 @@ extension PlayerScreen {
   }
 
   var queue: [Clip] {
-    if movieSet || !playlistID.isEmpty { return episodes.filter(\.playable) }
+    if movieSet || !playlistID.isEmpty {
+      return episodes.filter(\.playable).map { $0.id == queueItemID ? clip : $0 }
+    }
+    guard clip.supportsEpisodeSkips else { return [] }
     if let folder = clip.discFolder {
       return episodes.filter {
         $0.playable && $0.discFolder == folder && $0.season == clip.season && !$0.episode.isEmpty
@@ -23,31 +26,86 @@ extension PlayerScreen {
     }
     var seen = Set<String>()
     return episodes.compactMap { row -> Clip? in
-      guard row.playable, !row.episode.isEmpty else { return nil }
+      guard row.playable, row.supportsEpisodeSkips, !row.episode.isEmpty,
+        row.libraryID == clip.libraryID, row.series == clip.series,
+        row.workKey.isEmpty || clip.workKey.isEmpty || row.workKey == clip.workKey
+      else { return nil }
       let key = row.season + "-" + row.episode
       guard seen.insert(key).inserted else { return nil }
       return key == clip.season + "-" + clip.episode ? clip : row
     }
   }
 
-  func neighbor(_ offset: Int) -> Clip? {
-    let list = queue
-    guard let index = list.firstIndex(where: { $0.id == clip.id }) else { return nil }
+  var hasQueueChoices: Bool { paged || queue.count > 1 }
+
+  func neighbor(_ offset: Int, wrap: Bool = true, skippingSpecials: Bool = false) -> Clip? {
+    var list = queue
+    if skippingSpecials, !movieSet, playlistID.isEmpty, clip.discFolder == nil,
+      Int(clip.season) != 0
+    {
+      list.removeAll { Int($0.season) == 0 }
+    }
+    guard list.count > 1, let index = list.firstIndex(where: { $0.id == clip.id }) else {
+      return nil
+    }
     let target = index + offset
-    if list.indices.contains(target) {
-      let next = list[target]
-      if playlistID.isEmpty, !movieSet, clip.discFolder == nil, clip.season == next.season,
-        let start = Int(clip.episode), let end = Int(next.episode),
+    guard list.indices.contains(target) else {
+      return wrap && repeatMode == "loop" ? (offset > 0 ? list.first : list.last) : nil
+    }
+    let next = list[target]
+    guard playlistID.isEmpty, !movieSet, clip.discFolder == nil else { return next }
+    if clip.season == next.season {
+      if let start = Int(clip.episode), let end = Int(next.episode),
         end.subtractingReportingOverflow(start).partialValue != offset
       {
         return nil
       }
-      return next
+    } else if let start = Int(clip.season), let end = Int(next.season), start > 0, end > 0 {
+      let later = offset > 0 ? next : clip
+      guard end - start == offset, Int(later.episode) == 1 else { return nil }
+      // Filtering unplayable rows must not make a penultimate episode the season finale.
+      let earlier = offset > 0 ? clip : next
+      if let number = Int(earlier.episode),
+        episodes.contains(where: {
+          $0.season == earlier.season && (Int($0.episode) ?? 0) > number
+            && $0.series == earlier.series && $0.libraryID == earlier.libraryID
+        })
+      {
+        return nil
+      }
     }
-    return repeatMode == "loop" ? (offset > 0 ? list.first : list.last) : nil
+    return next
+  }
+
+  struct Step {
+    let row: Clip
+    let label: String
+  }
+
+  func step(_ offset: Int) -> Step? {
+    let forward = offset > 0
+    if !relatedMovies.isEmpty {
+      guard
+        let index = relatedMovies.firstIndex(where: { $0.id == queueItemID || $0.id == clip.id }),
+        relatedMovies.indices.contains(index + offset)
+      else { return nil }
+      return Step(row: relatedMovies[index + offset], label: forward ? "下一部" : "上一部")
+    }
+    guard let row = neighbor(offset, wrap: false, skippingSpecials: skipSpecials) else {
+      return nil
+    }
+    if movieSet { return Step(row: row, label: forward ? "下一部" : "上一部") }
+    guard clip.supportsEpisodeSkips, row.supportsEpisodeSkips else { return nil }
+    if playlistID.isEmpty, clip.season != row.season,
+      (Int(clip.season) ?? 0) > 0, (Int(row.season) ?? 0) > 0
+    {
+      return Step(row: row, label: forward ? "下一季首集" : "上一季末集")
+    }
+    return Step(row: row, label: forward ? "下一集" : "上一集")
   }
 
   func select(_ row: Clip) {
+    let requestedID = row.id
     let local = exactVersion ? nil : DownloadStore.shared?.preferredLocal(client.address, for: row)
     let row = local ?? row
     pendingEpisode = nil
@@ -55,10 +113,12 @@ extension PlayerScreen {
       pendingEpisode = row
       return
     }
-    switchTo(row)
+    switchTo(row, requestedID: requestedID)
   }
 
-  func switchTo(_ row: Clip) {
+  func switchTo(_ row: Clip, requestedID: String? = nil) {
+    if row.id != clip.id { queueItemID = requestedID ?? row.id }
+    interaction = Date()
     autoNext = nil
     showingEnd = false
     detachedID = nil

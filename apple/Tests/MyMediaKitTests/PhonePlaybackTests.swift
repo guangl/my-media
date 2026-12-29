@@ -13,6 +13,53 @@ import Testing
 #endif
 
 #if os(iOS)
+  @Test @MainActor func jumpsAndUndoShareOneTargetWhenPlaybackBarsToggle() throws {
+    let client = PlaybackClient(address: "file:///test")
+    let model = PlayerModel(client: client, downloads: nil)
+    defer { model.close() }
+    model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":1419}"#.utf8))
+    let rows = try (1...3).map { try numberedEpisode(1, $0) }
+    let screen = PlayerScreen(
+      client: client, clip: rows[1], episodes: rows, mode: "auto", model: model)
+    for size in [CGSize(width: 760, height: 350), CGSize(width: 390, height: 844)] {
+      var target: CGRect?
+      for shown in [false, true] {
+        func render(_ name: String) throws -> CGImage {
+          let content = screen.phoneControls(showBars: shown)
+            .frame(width: size.width, height: size.height).background(.black)
+          let image = try #require(ImageRenderer(content: content).uiImage)
+          let file = "\(name)-\(Int(size.width))-\(shown).png"
+          Attachment.record(try #require(image.pngData()), named: file)
+          return try #require(image.cgImage)
+        }
+        model.reviewAt = 0
+        model.undoPosition = nil
+        model.jumpOrigin = nil
+        model.skips.plan = nil
+        let empty = try render("baseline")
+        model.reviewAt = nil
+        let jump = try render("jump")
+        model.skips.plan = EpisodeSkips(
+          revision: 1, duration: 1419,
+          segments: [.init(kind: "op", start: 0, end: 90, action: "manual")])
+        let skip = try render("skip")
+        model.skips.plan = nil
+        model.undoPosition = 0
+        let undo = try render("undo-skip")
+        model.jumpOrigin = 0
+        let undoJump = try render("undo-jump")
+        #expect(try changedControlBounds(from: jump, to: skip).isNull)
+        #expect(try changedControlBounds(from: undo, to: undoJump).isNull)
+        for image in [jump, skip, undo, undoJump] {
+          let bounds = try changedControlBounds(from: empty, to: image)
+          #expect(bounds.width > 80 && bounds.height < 60 && bounds.minX > size.width / 2)
+          target = target ?? bounds
+          #expect(bounds == target)
+        }
+      }
+    }
+  }
+
   @Test @MainActor func openingTaskEndsOnceOnCompletionOrExpiration() {
     for expires in [true, false] {
       var expire: (@MainActor @Sendable () -> Void)?

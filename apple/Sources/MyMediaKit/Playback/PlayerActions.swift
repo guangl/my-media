@@ -28,11 +28,7 @@ struct AutoNext {
 
 extension PlayerScreen {
   var continuousNext: Clip? {
-    guard let first = neighbor(1) else { return nil }
-    guard skipSpecials, !movieSet, playlistID.isEmpty, clip.discFolder == nil,
-      Int(first.season) == 0, Int(clip.season) != 0
-    else { return first }
-    return queue.drop(while: { $0.id != first.id }).first { Int($0.season) != 0 }
+    neighbor(1, skippingSpecials: skipSpecials)
   }
 
   func closePlayback() {
@@ -91,10 +87,12 @@ extension PlayerScreen {
   }
 
   func timeButton(_ info: SessionInfo) -> some View {
-    let remaining = max(0, info.duration - scrub.position(current: player.current))
+    let position = scrub.position(current: player.current)
+    let remaining = max(0, info.duration - position)
+    let displayRemaining = max(0, floor(info.duration) - floor(position))
     let end = Date().addingTimeInterval(remaining / max(0.5, player.actualSpeed))
     let labels = [
-      "−" + Self.playbackTime(remaining), Self.playbackTime(info.duration),
+      "−" + Self.playbackTime(displayRemaining), Self.playbackTime(info.duration),
       end.formatted(date: .omitted, time: .shortened) + " 结束",
     ]
     return Button(labels[timeFormat]) { timeFormat = (timeFormat + 1) % labels.count }
@@ -169,6 +167,17 @@ extension PlayerModel {
 
 extension PlayerScreen {
   func loadNeighbors() async {
+    if lookupMovieSet, !movieSet, playlistID.isEmpty, clip.libraryKind == "movie" {
+      // A movie opened on its own keeps its original end-of-playback behavior.
+      guard relatedMovies.isEmpty,
+        let sets = try? await CatalogPreviewStore.shared.movieSets(client, library: clip.libraryID),
+        let group = sets.containing(clip.id),
+        let rows = try? await client.clips(group.coverIDs), !Task.isCancelled
+      else { return }
+      let available = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      relatedMovies = group.queue(available, current: clip)
+      return
+    }
     guard paged else { return }
     let rows = queue
     if let index = rows.firstIndex(where: { $0.id == clip.id }),

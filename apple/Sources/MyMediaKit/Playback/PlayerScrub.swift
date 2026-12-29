@@ -99,9 +99,9 @@ struct TimelineMarks: View {
   var body: some View {
     let duration = max(1, model.info?.duration ?? 0)
     let current = model.current
-    let buffered = max(0, model.buffer)
+    let buffered = model.pendingSeek.destination == nil ? min(model.buffer, duration - current) : 0
     let chapters = model.info?.chapters.map(\.seconds) ?? []
-    let segments = model.skips.plan?.segments ?? []
+    let segments = model.skips.plan?.skippable ?? []
     Canvas { context, size in
       let scale = size.width / duration
       func mark(_ start: Double, _ width: Double, _ color: Color) {
@@ -109,11 +109,13 @@ struct TimelineMarks: View {
         let rect = CGRect(x: start * scale, y: 0, width: width, height: size.height)
         context.fill(Path(rect), with: .color(color))
       }
-      mark(current, buffered * scale, .white.opacity(0.4))
+      mark(current, buffered * scale, .white.opacity(0.2))
       for segment in segments {
         mark(segment.start, (segment.end - segment.start) * scale, .orange.opacity(0.78))
       }
-      for chapter in chapters { mark(chapter, 2, .black.opacity(0.8)) }
+      for chapter in chapters where chapter > 0 && chapter < duration {
+        mark(chapter, 1.5, .black.opacity(0.65))
+      }
     }.clipShape(Capsule()).allowsHitTesting(false)
   }
 }

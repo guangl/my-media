@@ -21,12 +21,12 @@ extension PlayerScreen {
     locked || visible || dragging || keepControls || player.info == nil
   }
 
-  @ViewBuilder var phoneControls: some View {
-    if showsPhoneControls && !playerPanelPresented && !player.temporary {
+  @ViewBuilder func phoneControls(showBars: Bool) -> some View {
+    if !playerPanelPresented && !player.temporary {
       GeometryReader { proxy in
         let inset = PhoneHeaderLayout.margin
         ZStack {
-          if !locked {
+          if showBars && !locked {
             LinearGradient(
               stops: [
                 .init(color: .black.opacity(0.48), location: 0),
@@ -58,6 +58,12 @@ extension PlayerScreen {
             screenLock
               .padding(.leading, inset)
               .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+          } else if player.info != nil {
+            // Reserve the transport row even when the controls fade out.
+            skipAction
+              .padding(.trailing, 20)
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+              .offset(y: proxy.size.width < 600 ? 72 : 0)
           }
         }
       }
@@ -81,16 +87,13 @@ extension PlayerScreen {
       Button("关闭", systemImage: "xmark") { dismiss() }.playerGlass()
       Text(headerTitle)
         .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).allowsHitTesting(false)
-      if player.info != nil {
-        skipAction
-        playbackTools
-      }
+      if player.info != nil { playbackTools }
     }.font(.system(size: 16, weight: .semibold)).shadow(radius: 3)
   }
 
   var playbackTools: some View {
     HStack(spacing: 0) {
-      if episodes.count > 1 || paged {
+      if hasQueueChoices {
         Button("选集", systemImage: "list.bullet") { choosingEpisode = true }.help("选集")
       }
       rateButton
@@ -102,7 +105,32 @@ extension PlayerScreen {
       #endif
   }
 
+  @ViewBuilder private func phoneStep(_ step: Step?, forward: Bool) -> some View {
+    if let step {
+      Button(step.label, systemImage: forward ? "forward.end.fill" : "backward.end.fill") {
+        guard transportTap.accept() else { return }
+        interaction = Date()
+        select(step.row)
+      }
+      .font(.system(size: 25, weight: .semibold))
+      .buttonStyle(PhonePlayerButtonStyle(size: 56))
+      .accessibilityHint(step.row.episodeCaption)
+    } else {
+      Color.clear.frame(width: 56, height: 56).allowsHitTesting(false)
+    }
+  }
+
   var playbackTransport: some View {
+    HStack(spacing: 32) {
+      phoneStep(step(-1), forward: false)
+      playPauseButton
+      phoneStep(step(1), forward: true)
+    }
+    .labelStyle(.iconOnly)
+    .shadow(color: .black.opacity(0.5), radius: 4, y: 1)
+  }
+
+  private var playPauseButton: some View {
     Button(player.paused ? "播放" : "暂停", systemImage: player.paused ? "play.fill" : "pause.fill") {
       guard transportTap.accept() else { return }
       visible = true
@@ -115,7 +143,6 @@ extension PlayerScreen {
       #else
         .buttonStyle(PhonePlayerButtonStyle(size: 64))
       #endif
-      .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
   }
 
   private func phoneTimeline(_ info: SessionInfo) -> some View {
@@ -125,29 +152,35 @@ extension PlayerScreen {
     return HStack(spacing: 12) {
       Text(Self.playbackTime(position)).fixedSize()
       GeometryReader { proxy in
-        let width = proxy.size.width
+        let width = max(0, proxy.size.width)
         let progress = width * (position / duration)
-        PhoneTimelineTrack(progress: progress, dragging: dragging)
-          .overlay { TimelineMarks(model: player).frame(height: 6) }
-          .frame(height: PlaybackDrag.timelineHeight).contentShape(Rectangle())
-          .gesture(
-            DragGesture(minimumDistance: 0)
-              .onChanged { value in
-                scrub.move(
-                  to: PlayerScrub.precise(value, width: width, duration: duration))
+        PhoneTimelineTrack(progress: progress, dragging: dragging) {
+          TimelineMarks(model: player)
+        }
+        .frame(height: PlaybackDrag.timelineHeight).contentShape(Rectangle())
+        .gesture(
+          DragGesture(minimumDistance: 0)
+            .updating($touchingTimeline) { _, touching, _ in touching = true }
+            .onChanged { value in
+              scrub.move(
+                to: PlayerScrub.precise(value, width: width, duration: duration))
+            }
+            .onEnded { value in
+              if let target = scrub.release(
+                at: PlayerScrub.adjusted(
+                  start: value.startLocation.x, position: value.location.x,
+                  vertical: value.translation.height),
+                width: width, duration: duration)
+              {
+                player.jumpTo(target)
               }
-              .onEnded { value in
-                if let target = scrub.release(
-                  at: PlayerScrub.adjusted(
-                    start: value.startLocation.x, position: value.location.x,
-                    vertical: value.translation.height),
-                  width: width, duration: duration)
-                {
-                  player.jumpTo(target)
-                }
-                interaction = Date()
-              })
+              interaction = Date()
+            })
       }.frame(height: PlaybackDrag.timelineHeight)
+        .onChange(of: touchingTimeline) { _, touching in
+          // An interrupted gesture has no onEnded and must not leave a frozen preview.
+          if !touching && dragging { scrub = PlayerScrub() }
+        }
         .accessibilityElement(children: .ignore).accessibilityLabel("播放进度")
         .accessibilityValue(Self.playbackTime(position))
         .accessibilityAdjustableAction { direction in

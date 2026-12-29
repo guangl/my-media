@@ -163,8 +163,8 @@ import SwiftUI
           player.seek(0)
           player.pause(false)
         }
-        if let previous = neighbor(-1) { Button(movieSet ? "上一部" : "上一集") { select(previous) } }
-        if let next = neighbor(1) { Button(movieSet ? "下一部" : "下一集") { select(next) } }
+        if let previous = step(-1) { Button(previous.label) { select(previous.row) } }
+        if let next = step(1) { Button(next.label) { select(next.row) } }
         Divider()
         Button("增大音量") { volume = min(1, volume + 0.05) }
         Button("减小音量") { volume = max(0, volume - 0.05) }
@@ -196,13 +196,14 @@ import SwiftUI
         .task(id: previewPosition.map { Int($0) }) { await loadPreview(info) }
     }
 
-    private func episodeButton(_ direction: Int) -> some View {
-      let next = direction > 0
-      let label = movieSet ? (next ? "下一部" : "上一部") : (next ? "下一集" : "上一集")
-      let target = neighbor(direction)
-      return Button(label, systemImage: next ? "forward.end.fill" : "backward.end.fill") {
-        if let target { select(target) }
-      }.disabled(target == nil).help(label)
+    @ViewBuilder private func episodeButton(_ step: Step?, forward: Bool) -> some View {
+      if let step {
+        Button(step.label, systemImage: forward ? "forward.end.fill" : "backward.end.fill") {
+          select(step.row)
+        }.help(step.label)
+      } else {
+        Color.clear.frame(width: 34, height: 34).allowsHitTesting(false)
+      }
     }
 
     private var desktopVolume: some View {
@@ -222,22 +223,24 @@ import SwiftUI
     }
 
     private var desktopTransport: some View {
-      let multiple = queue.count > 1
+      let previous = step(-1)
+      let next = step(1)
+      let multiple = previous != nil || next != nil
       let label = player.paused ? "播放" : "暂停"
       return HStack(spacing: 10) {
-        if multiple { episodeButton(-1) }
+        if multiple { episodeButton(previous, forward: false) }
         Button(label, systemImage: player.paused ? "play.fill" : "pause.fill") {
           interaction = Date()
           player.pause(!player.paused)
         }.buttonStyle(TransportStyle(primary: true)).help(label)
-        if multiple { episodeButton(1) }
+        if multiple { episodeButton(next, forward: true) }
       }.font(.system(size: 18, weight: .semibold))
     }
 
     private var desktopTools: some View {
       HStack(spacing: 2) {
         PlayerMenuButtons(
-          panel: desktopPanel, hasEpisodes: episodes.count > 1 || paged,
+          panel: desktopPanel, hasEpisodes: hasQueueChoices,
           timerActive: sleep != nil || remainingEpisodes != nil, choices: rateChoices,
           toggle: toggleDesktopPanel)
         let label = fullscreen ? "退出全屏" : "进入全屏"

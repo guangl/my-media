@@ -289,6 +289,6 @@ struct DirectPlayback: View {
   var body: some View {
     PlayerScreen(
       client: client, clip: clip, episodes: [clip], mode: "auto", initialMark: initialMark,
-      paged: clip.supportsEpisodes)
+      lookupMovieSet: true, paged: clip.supportsEpisodes)
   }
 }

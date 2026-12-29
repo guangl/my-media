@@ -237,7 +237,7 @@ import Testing
     }
     try await render(screen.shortcutEditor)
     try await render(
-      ZStack { screen.phoneControls }.frame(width: 844, height: 390).background(.black),
+      screen.phoneControls(showBars: true).frame(width: 844, height: 390).background(.black),
       snapshot: ProcessInfo.processInfo.environment["MYMEDIA_PHONE_CONTROLS_PROOF"])
     try await verifyPhonePanel(screen, model: model)
     second.season = "2"

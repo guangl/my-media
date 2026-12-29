@@ -108,7 +108,8 @@ struct DetailPlaybackDestination: ViewModifier {
   private var player: PlayerScreen {
     PlayerScreen(
       client: client, clip: item, episodes: episodes, mode: "auto", fromStart: state.fromStart,
-      exactVersion: exactVersion, paged: item.supportsEpisodes, onPlaying: { state.didPlay($0) })
+      lookupMovieSet: true, exactVersion: exactVersion, paged: item.supportsEpisodes,
+      onPlaying: { state.didPlay($0) })
   }
 
   func body(content: Content) -> some View {

@@ -30,10 +30,14 @@ extension PlayerScreen {
         player.skipBy(skip)
       }
       .keyboardShortcut(KeyEquivalent(forwardKey.first ?? "l"), modifiers: [])
-      Button("上一集") { if let row = neighbor(-1) { select(row) } }
-        .keyboardShortcut(KeyEquivalent(previousKey.first ?? "p"), modifiers: [])
-      Button("下一集") { if let row = neighbor(1) { select(row) } }
-        .keyboardShortcut(KeyEquivalent(nextKey.first ?? "n"), modifiers: [])
+      if let previous = step(-1) {
+        Button(previous.label) { select(previous.row) }
+          .keyboardShortcut(KeyEquivalent(previousKey.first ?? "p"), modifiers: [])
+      }
+      if let next = step(1) {
+        Button(next.label) { select(next.row) }
+          .keyboardShortcut(KeyEquivalent(nextKey.first ?? "n"), modifiers: [])
+      }
     }.frame(width: 0, height: 0).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
   }
 

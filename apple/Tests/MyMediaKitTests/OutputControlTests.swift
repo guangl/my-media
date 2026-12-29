@@ -148,7 +148,7 @@
     #expect(model.error.isEmpty && model.current == 30)
   }
 
-  @Test(arguments: ["one", "shuffle", "loop", "next", "replayDuringWait"])
+  @Test(ExclusiveAppKitInput(), arguments: ["one", "shuffle", "loop", "next", "replayDuringWait"])
   @MainActor func outputControlsPreloadAndPlaybackModeTransitions(mode: String) async throws {
     let client = PlaybackClient(address: "http://127.0.0.1:1")
     var info = SessionInfo()

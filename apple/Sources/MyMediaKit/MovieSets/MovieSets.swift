@@ -52,8 +52,9 @@ struct MovieSet: Identifiable, Decodable {
     }
   }
 
-  func queue(_ clips: [String: Clip]) -> [Clip] {
+  func queue(_ clips: [String: Clip], current: Clip? = nil) -> [Clip] {
     releaseOrder(clips, order: .forward).compactMap { item in
+      if let current, item.versions.contains(where: { $0.id == current.id }) { return current }
       guard let version = item.defaultVersion, let clip = clips[version.id], clip.playable
       else { return nil }
       return clip
@@ -79,6 +80,17 @@ struct MovieSets: Decodable {
       if let anchor = members.first { anchors[anchor, default: []].append(group) }
       covered.formUnion(members)
     }
+  }
+
+  func containing(_ id: String) -> MovieSet? {
+    let matches = visible.filter { group in
+      group.coverIDs.count > 1
+        && group.items.contains { film in
+          film.versions.contains { $0.id == id && $0.playable }
+        }
+    }
+    // Outside a collection there is no context to choose between overlapping sets.
+    return matches.count == 1 ? matches.first : nil
   }
 
   struct Wall {

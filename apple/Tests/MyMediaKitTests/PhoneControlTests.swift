@@ -263,3 +263,128 @@ import Testing
       snapshot: folder.map { $0 + "/queue.png" })
   }
 #endif
+
+func numberedEpisode(
+  _ season: Int, _ episode: Int, kind: String = "anime", id: String? = nil,
+  playable: Bool = true, series: String = "海岸"
+) throws -> Clip {
+  let key = id ?? "s\(season)e\(episode)"
+  let json = """
+    {"id":"\(key)","libraryKind":"\(kind)","series":"\(series)",
+     "season":"\(season)","episode":"\(episode)","playable":\(playable)}
+    """
+  return try Clip(jsonUTF8Bytes: Data(json.utf8))
+}
+
+@Test @MainActor func transportCrossesAdjacentSeasonsInBothDirections() throws {
+  let client = PlaybackClient(address: "file:///test")
+  let last = try numberedEpisode(1, 12)
+  let first = try numberedEpisode(2, 1)
+  let second = try numberedEpisode(2, 2)
+  let alternate = try numberedEpisode(1, 12, id: "alternate")
+  let rows = [alternate, last, try numberedEpisode(0, 1), first, second]
+  let before = PlayerScreen(client: client, clip: last, episodes: rows, mode: "auto")
+  #expect(before.step(-1) == nil)
+  #expect(before.step(1)?.label == "下一季首集")
+  #expect(before.step(1)?.row == first)
+  #expect(before.continuousNext == first)
+  let after = PlayerScreen(client: client, clip: first, episodes: rows, mode: "auto")
+  #expect(after.step(-1)?.label == "上一季末集")
+  #expect(after.step(-1)?.row == alternate)
+  #expect(after.step(1)?.label == "下一集")
+  #expect(after.step(1)?.row == second)
+  let end = PlayerScreen(client: client, clip: second, episodes: rows, mode: "auto")
+  #expect(end.step(1) == nil)
+  #expect(end.step(-1)?.label == "上一集")
+}
+
+@Test @MainActor func transportNeverBridgesMissingEpisodesOrUnrelatedWorks() throws {
+  let client = PlaybackClient(address: "file:///test")
+  let last = try numberedEpisode(1, 11)
+  let unavailable = try numberedEpisode(1, 12, playable: false)
+  let unrelated = try numberedEpisode(1, 12, series: "远方")
+  for rows in try [
+    [last, numberedEpisode(1, 13)], [last, numberedEpisode(3, 1)],
+    [last, numberedEpisode(2, 2)], [last, unavailable, numberedEpisode(2, 1)],
+    [last, unrelated],
+  ] {
+    let start = PlayerScreen(client: client, clip: last, episodes: rows, mode: "auto")
+    let end = PlayerScreen(client: client, clip: rows[rows.count - 1], episodes: rows, mode: "auto")
+    #expect(start.step(1) == nil && end.step(-1) == nil)
+    #expect(start.continuousNext == nil)
+  }
+}
+
+@Test @MainActor func transportOnlyShowsMovieStepsInsideACollection() throws {
+  let client = PlaybackClient(address: "file:///test")
+  let film = try numberedEpisode(1, 1, kind: "movie")
+  let other = try numberedEpisode(1, 2, kind: "movie")
+  let movies = [film, other]
+  let single = PlayerScreen(client: client, clip: film, episodes: movies, mode: "auto")
+  #expect(single.step(1) == nil && single.step(-1) == nil && !single.hasQueueChoices)
+  let list = PlayerScreen(
+    client: client, clip: film, episodes: movies, mode: "auto", playlistID: "custom")
+  #expect(list.step(1) == nil && list.continuousNext == other)
+  let set = PlayerScreen(
+    client: client, clip: film, episodes: movies, mode: "auto", movieSet: true)
+  #expect(set.step(1)?.label == "下一部" && set.step(1)?.row == other)
+  #expect(set.step(-1) == nil)
+  let end = PlayerScreen(
+    client: client, clip: other, episodes: movies, mode: "auto", movieSet: true)
+  #expect(end.step(-1)?.label == "上一部" && end.step(1) == nil)
+}
+
+#if os(iOS)
+  func changedControlBounds(from before: CGImage, to after: CGImage) throws -> CGRect {
+    let original = try #require(before.dataProvider?.data) as Data
+    let changed = try #require(after.dataProvider?.data) as Data
+    try #require(before.bitsPerPixel == 32 && after.bitsPerPixel == 32)
+    try #require(before.width == after.width && before.height == after.height)
+    var bounds = CGRect.null
+    // Marked openings also change the timeline at the bottom of the player.
+    for row in 0..<(after.height - Int(PlaybackDrag.timelineHeight)) {
+      for column in 0..<after.width {
+        let old = original[row * before.bytesPerRow + column * 4 + 1]
+        let new = changed[row * after.bytesPerRow + column * 4 + 1]
+        if abs(Int(old) - Int(new)) > 15 {
+          bounds = bounds.union(CGRect(x: column, y: row, width: 1, height: 1))
+        }
+      }
+    }
+    return bounds
+  }
+
+  @Test @MainActor func landscapePlaybackControlsShowProgressAndSeasonSteps() throws {
+    let client = PlaybackClient(address: "file:///test")
+    let model = PlayerModel(client: client, downloads: nil)
+    model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"duration":1419}"#.utf8))
+    model.current = 105
+    model.speed = 2
+    model.paused = false
+    model.buffer = 600
+    model.skips.plan = EpisodeSkips(
+      revision: 1, duration: 1419,
+      segments: [.init(kind: "ed", start: 1234, end: 1316, action: "manual")])
+    let rows = try [numberedEpisode(1, 11), numberedEpisode(1, 12), numberedEpisode(2, 1)]
+    let screen = PlayerScreen(
+      client: client, clip: rows[1], episodes: rows, mode: "auto", model: model)
+    let controls = screen.phoneControls(showBars: true)
+    let renderer = ImageRenderer(
+      content: controls.frame(width: 760, height: 350).background(.black))
+    let image = try #require(renderer.uiImage)
+    #expect(image.size == CGSize(width: 760, height: 350))
+    let pixels = try #require(image.cgImage?.dataProvider?.data)
+    let bytes = try #require(CFDataGetBytePtr(pixels))
+    let stride = try #require(image.cgImage?.bytesPerRow)
+    for center in [288, 380, 472] {
+      let lit = (140..<200).contains { row in
+        ((center - 15)...(center + 15)).contains { column in
+          bytes[row * stride + column * 4 + 1] > 200
+        }
+      }
+      #expect(lit)
+    }
+    #expect(screen.step(1)?.row == rows[2] && screen.step(-1)?.row == rows[0])
+    Attachment.record(try #require(image.pngData()), named: "player-controls.png")
+  }
+#endif
