@@ -125,6 +125,7 @@ struct ClipDetail: View {
 
   private var hasCast: Bool {
     (item.provider == "bangumi" && !item.externalID.isEmpty)
+      || !item.actressCredits.isEmpty
       || Favorite.roles.contains { $0 != "characters" && !Favorite.names(item, $0).isEmpty }
   }
 

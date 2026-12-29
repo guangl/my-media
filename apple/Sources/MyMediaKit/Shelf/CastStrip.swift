@@ -102,10 +102,21 @@ struct CastStrip: View {
 
   var body: some View {
     let credits = CreditIndex(item)
-    let people = credits.cast
-    if !people.isEmpty {
+    let actresses = item.actressCredits
+    let credited = Set(
+      actresses.map(\.name) + (actresses.isEmpty ? [] : Favorite.names(item, "actresses")))
+    let people = credits.cast.filter { !credited.contains($0.name) }
+    if !actresses.isEmpty || !people.isEmpty {
       ScrollView(.horizontal, showsIndicators: false) {
         LazyHStack(alignment: .top, spacing: 14) {
+          ForEach(actresses) { actress in
+            ActressLink(store: store, actress: actress) {
+              CastCard(
+                client: store.client, person: actress.person, role: "女优",
+                liked: store.data.favorites.contains(where: actress.person.matchesIdentity),
+                lookupPortrait: false)
+            }.buttonStyle(MediaCardButtonStyle())
+          }
           ForEach(Array(people.prefix(limit).enumerated()), id: \.element) { index, person in
             NavigationLink {
               CreditProfile(store: store, person: person)
@@ -137,6 +148,7 @@ struct CastCard: View {
   let person: Favorite
   let role: String
   let liked: Bool
+  var lookupPortrait = true
   @State private var photo: URL?
   #if os(macOS)
     private let diameter: CGFloat = 102
@@ -209,6 +221,7 @@ struct CastCard: View {
     .multilineTextAlignment(.center)
     .contentShape(Rectangle()).accessibilityElement(children: .combine)
     .task(id: person) {
+      guard lookupPortrait else { return }
       let character = !person.bangumiCharacterID.isEmpty
       var id = character ? person.bangumiCharacterID : person.tmdbPersonID
       photo = nil

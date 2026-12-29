@@ -146,6 +146,44 @@ private struct MovieSetTile: View {
 
   var body: some View {
     let info = film.caption(clip)
+    let actresses = clip?.actressCredits ?? []
+    VStack(alignment: .leading, spacing: 6) {
+      if let clip {
+        NavigationLink {
+          ClipDetail(client: client, library: clip.libraryID, clip: clip)
+        } label: {
+          movieLabel(info, includeFooter: actresses.isEmpty)
+        }.buttonStyle(MediaCardButtonStyle())
+        if !actresses.isEmpty {
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(actresses) { actress in
+              ActressLink(store: ShelfStore.shared(client), actress: actress) {
+                Text(actress.name).font(.subheadline.weight(.medium))
+                  .foregroundStyle(.tint).multilineTextAlignment(.leading)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                  .contentShape(Rectangle())
+              }.buttonStyle(.plain)
+            }
+          }
+          footer(info)
+        }
+      } else {
+        movieLabel(info, includeFooter: true)
+      }
+    }
+  }
+
+  @ViewBuilder private func footer(_ info: MovieSetCaption) -> some View {
+    if !info.date.isEmpty {
+      Text(info.date).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    }
+    if let clip, !clip.progress.watched {
+      Text(ClipProgress(item: clip).label).font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
+  @ViewBuilder private func movieLabel(_ info: MovieSetCaption, includeFooter: Bool) -> some View {
     let progress = clip.map { ClipProgress(item: $0) }
     let format = [clip?.detailResolution ?? "", clip?.durationLabel ?? ""]
       .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -174,14 +212,11 @@ private struct MovieSetTile: View {
         Text(info.code).font(.subheadline.bold().monospacedDigit()).lineLimit(1)
       }
       Text(info.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
-      if !info.people.isEmpty {
-        Text(info.people).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
-      if !info.date.isEmpty {
-        Text(info.date).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-      }
-      if let progress, !progress.item.progress.watched {
-        Text(progress.label).font(.caption).foregroundStyle(.secondary)
+      if includeFooter {
+        if !info.people.isEmpty {
+          Text(info.people).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        footer(info)
       }
     }.frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle()).accessibilityElement(children: .combine)
@@ -364,17 +399,8 @@ struct MovieSetContent: View {
           ForEach(Array(group.releaseOrder(clips).enumerated()), id: \.element.key) { index, film in
             let selected = film.defaultVersion.flatMap { clips[$0.id] }
             let status = film.versions.isEmpty ? subscriptions?.states[film.key] : nil
-            let card = MovieSetTile(
+            MovieSetTile(
               client: client, film: film, clip: selected, number: index + 1, subscription: status)
-            if let selected {
-              NavigationLink {
-                ClipDetail(client: client, library: selected.libraryID, clip: selected)
-              } label: {
-                card
-              }.buttonStyle(MediaCardButtonStyle())
-            } else {
-              card
-            }
           }
         }
       }.padding(20).frame(maxWidth: .infinity)

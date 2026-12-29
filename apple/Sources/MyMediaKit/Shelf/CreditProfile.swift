@@ -108,6 +108,7 @@ struct CreditFilterForm: View {
 struct CreditProfile: View {
   let store: ShelfStore
   let person: Favorite
+  var actress: ActressCredit? = nil
   var fetchPage:
     (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
   @State private var pages = CatalogPages()
@@ -127,12 +128,14 @@ struct CreditProfile: View {
 
   var body: some View {
     let items = pages.items.filter { kind.isEmpty || $0.libraryKind == kind }
-    let roles = person.availableRoles(in: items)
+    let roles = actress == nil ? person.availableRoles(in: items) : []
     let selectedRole = roles.count > 1 && roles.contains(role) ? role : ""
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         HStack(spacing: 20) {
-          CastCard(client: store.client, person: person, role: "", liked: false)
+          CastCard(
+            client: store.client, person: person, role: "", liked: false,
+            lookupPortrait: actress == nil)
           VStack(alignment: .leading, spacing: 12) {
             if person.kind == "person" {
               let liked = store.data.favorites.contains(where: person.matchesIdentity)
@@ -177,7 +180,7 @@ struct CreditProfile: View {
         if !pages.items.isEmpty || (!loading && !failed) {
           CreditRows(
             client: store.client, person: person, role: selectedRole,
-            items: items, loading: loading)
+            items: items, loading: loading, actress: actress)
         }
         if failed {
           MediaRetry("重新加载") { retry += 1 }
@@ -187,8 +190,14 @@ struct CreditProfile: View {
       }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
     }.onChange(of: kind) { role = "" }.mediaPage().navigationTitle(person.displayName)
       .mediaPanelTheme()
-      .task(id: [String(retry), year, minRating, person.displayName]) {
-        let filters = [year, minRating, person.displayName]
+      .task(id: [
+        String(retry), year, minRating, person.displayName, actress?.libraryID ?? "",
+        actress?.id.uuidString ?? "",
+      ]) {
+        let filters = [
+          year, minRating, person.displayName, actress?.libraryID ?? "",
+          actress?.id.uuidString ?? "",
+        ]
         if loadedFilters != filters {
           role = ""
           pages = CatalogPages()
@@ -198,8 +207,6 @@ struct CreditProfile: View {
         }
         loading = true
         failed = false
-        let query = CatalogQuery(
-          library: "", search: person.name, filter: "", allLibraries: true, group: person.kind)
         var rules = CatalogRules()
         rules["year"] = year
         rules["minRating"] = minRating
@@ -208,13 +215,12 @@ struct CreditProfile: View {
           failed = true
           return
         }
-        var request = query.request(after: "")
-        request.criteria = rules.values.map { key, value in
-          .with { field in
-            field.key = key
-            field.value = value
-          }
-        }
+        var request =
+          actress?.request(rules)
+          ?? CatalogQuery(
+            library: "", search: person.name, filter: "", allLibraries: true, group: person.kind,
+            rules: rules, globalCriteria: true
+          ).request(after: "")
         do {
           repeat {
             try Task.checkCancellation()
@@ -270,7 +276,8 @@ struct CreditRows: View {
   let role: String
   let items: [Clip]
   var loading = false
-  static func groups(_ items: [Clip]) -> [[Clip]] {
+  var actress: ActressCredit? = nil
+  nonisolated static func groups(_ items: [Clip]) -> [[Clip]] {
     var indices = [String: Int]()
     var groups = [[Clip]]()
     for item in items {
@@ -285,11 +292,19 @@ struct CreditRows: View {
     return groups
   }
 
-  var body: some View {
-    let matches = items.filter { item in
+  var matches: [Clip] {
+    items.filter { item in
+      if let actress {
+        return item.libraryID == actress.libraryID
+          && item.actressCredits.contains { $0.id == actress.id }
+      }
       let roles = person.credits(item)
       return role.isEmpty ? !roles.isEmpty : roles.contains(role)
     }
+  }
+
+  var body: some View {
+    let matches = self.matches
     if matches.isEmpty && !loading {
       MediaEmptyState("暂无匹配作品", systemImage: "film").frame(maxWidth: .infinity)
     }
@@ -303,8 +318,11 @@ struct CreditRows: View {
   }
 
   private func tile(_ item: Clip, group: [Clip]) -> some View {
-    let labels = Set(group.flatMap { person.credits($0) }.compactMap { Favorite.labels[$0] })
-      .sorted()
+    let labels =
+      actress != nil
+      ? ["女优"]
+      : Set(group.flatMap { person.credits($0) }.compactMap { Favorite.labels[$0] })
+        .sorted()
     let others = Set(group.flatMap { person.counterparts($0) }).sorted {
       $0.displayName < $1.displayName
     }
