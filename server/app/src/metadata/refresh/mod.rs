@@ -25,6 +25,7 @@ use std::{ops::Deref, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, watch};
 
 mod host;
+mod related;
 mod review;
 mod thumbnail;
 mod translation;

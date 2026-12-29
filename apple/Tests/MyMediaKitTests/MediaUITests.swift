@@ -302,6 +302,26 @@ import Testing
   #expect(calls == 2)
 }
 
+@Test func episodeDetailsPreferCollectedWorkTitleWithoutChangingGrouping() {
+  var clip = Clip()
+  clip.series = "99 9"
+  clip.episode = "2"
+  clip.season = "1"
+  clip.provider = "tmdb"
+  clip.title = "99 9 S01E02"
+  #expect(clip.detailWorkTitle == "99 9")
+  clip.fields = [
+    .with {
+      $0.key = "title"
+      $0.value = "99.9 -刑事专业律师-"
+    }
+  ]
+  #expect(clip.detailWorkTitle == "99.9 -刑事专业律师-")
+  #expect(clip.series == "99 9")
+  clip.provider = "av"
+  #expect(clip.detailWorkTitle == "99 9")
+}
+
 @Test func renamedTitlesInvalidateThePosterIndex() async {
   let cache = PosterIndexCache()
   var clip = Clip()

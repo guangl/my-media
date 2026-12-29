@@ -13,7 +13,7 @@ use diesel::{
 };
 use diesel_async::RunQueryDsl;
 use metadata_providers::{
-    refresh::{Collected, Host, Job, Links, Sidecar, chapters::Fact},
+    refresh::{Collected, Host, Job, Links, Related, Sidecar, chapters::Fact},
     resolution::Choice,
     source::{self, Candidate, Result},
 };
@@ -32,6 +32,11 @@ fn coordinates(rows: Vec<TupleRow>) -> Result<Vec<[u32; 2]>> {
         .collect()
 }
 impl Host for Library<'_> {
+    async fn related(&self, job: &Job, provider: &str, id: &str) -> Related {
+        self.related_rows(job, provider, id)
+            .await
+            .unwrap_or_default()
+    }
     fn source(&self, name: &str, language: &str, kind: String) -> Result<source::Source> {
         Source::load(self.pool, name, language, kind).map(|src| src.inner)
     }

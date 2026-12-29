@@ -242,7 +242,7 @@ extension ClipDetail {
       } action: { _, scrolled in
         showTitle = scrolled
       }
-      .navigationTitle(showTitle ? (item.series.isEmpty ? item.title : item.series) : "")
+      .navigationTitle(showTitle ? item.detailWorkTitle : "")
       .ignoresSafeArea(.container, edges: .top)
     #else
       .onGeometryChange(for: CGFloat.self) {
@@ -251,7 +251,7 @@ extension ClipDetail {
         heroHeight = $0
       }
       .mediaPage()
-      .navigationTitle(item.series.isEmpty ? item.title : item.series)
+      .navigationTitle(item.detailWorkTitle)
       .toolbar { ToolbarItem(placement: .primaryAction) { moreActions } }
     #endif
     .navigationDestination(isPresented: $order) { WatchOrder(client: client, clip: item) }

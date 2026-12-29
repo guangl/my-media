@@ -71,7 +71,7 @@ struct DetailHero<Controls: View>: View {
     }
 
     private var identity: some View {
-      let title = item.series.isEmpty ? item.title : item.series
+      let title = item.detailWorkTitle
       let fallback = DetailTitle(title: title)
       return VStack(spacing: 16) {
         if showsPoster {
@@ -173,7 +173,7 @@ struct DetailHero<Controls: View>: View {
         }
       #else
         VStack(spacing: 8) {
-          let title = item.series.isEmpty ? item.title : item.series
+          let title = item.detailWorkTitle
           let fallback = DetailTitle(title: title)
           if let url = item.detailImage(item.detail("logo"), client: client) {
             MediaArtwork(url: url, pixels: 640) { phase in
@@ -261,6 +261,14 @@ struct DetailTitle: View {
 #endif
 
 extension Clip {
+  var detailWorkTitle: String {
+    if provider != "av", !episode.isEmpty {
+      let name = detail("title")
+      if !name.isEmpty { return name }
+    }
+    return series.isEmpty ? title : series
+  }
+
   var detailEpisodeTitle: String {
     guard !episode.isEmpty else { return "" }
     let seasonName = season == "0" ? "特别篇" : (season.isEmpty ? "" : "第 \(season) 季")
