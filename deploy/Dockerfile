@@ -83,12 +83,15 @@ COPY server/metadata/Cargo.toml metadata/
 COPY server/metadata/core/ metadata/core/
 COPY server/metadata/providers/ metadata/providers/
 COPY server/metadata/src/ metadata/src/
+# The empty cache stubs have no imports. COPY below restores the real manifest
+# and its normal dependency checks before compiling the server.
 RUN mkdir -p app/src \
     && echo 'fn main() {}' > app/src/main.rs \
     && echo 'fn main() {}' > app/build.rs \
+    && printf '\n[lints.cargo]\nunused_dependencies = "allow"\n' >> app/Cargo.toml \
     && cargo build --locked --release -p mymedia \
     && cargo clean --release -p mymedia \
-    && rm app/src/main.rs app/build.rs
+    && rm app/src/main.rs app/build.rs app/Cargo.toml
 COPY contracts/ /src/contracts/
 COPY server/app/ app/
 COPY server/migrations/ migrations/

@@ -223,11 +223,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         print("Versions OK")
 
         # A single page of poster badges and the editable cross-library order.
-        # Synthetic paths must not race the post-replacement reconciliation.
+        # Keep the synthetic entries intact while SwiftPM waits for the
+        # shared profile lock. The preceding real-file checks are complete.
+        db.execute("UPDATE mymedia.library SET watch=false WHERE id=%s", (lib,))
         wait_for_idle_library(db, lib)
         anime = db.execute("""
-            INSERT INTO mymedia.library(name,kind,language,roots)
-            VALUES('番剧','anime','zh-CN',ARRAY[%s]) RETURNING id::text
+            INSERT INTO mymedia.library(name,kind,language,roots,watch)
+            VALUES('番剧','anime','zh-CN',ARRAY[%s],false) RETURNING id::text
             """, (str(area),)).fetchone()[0]
 
         def insert_episode(filename, season, episode, title="星河", library=anime, held=False):

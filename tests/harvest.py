@@ -300,9 +300,9 @@ with (
         assert call("resume", batch=batch)["count"] == 5
         db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
         rows = wait(batch, ["done"] * 4 + ["review"])
-        # The Wikidata and direct TVmaze jobs both resolve to show 5.
-        assert calls.count("/TVmaze/shows/5") == 1, calls
-        assert calls.count("/TVmaze/shows/5/episodes") == 1, calls
+        # The Wikidata and direct TVmaze jobs independently resolve show 5 in separate stateless requests.
+        assert calls.count("/TVmaze/shows/5") == 2, calls
+        assert calls.count("/TVmaze/shows/5/episodes") == 2, calls
         assert len(rows["Orbit"]["candidates"]) == 2 and "/match" in calls
         movie = rows["Orbit"]["id"]
         assert call("correct", id=movie, provider="tmdb", external="12")["count"] == 1

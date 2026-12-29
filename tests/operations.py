@@ -448,21 +448,22 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             cache.delete(key)
 
     # Service inventory must not disclose credentials or probe arbitrary dependencies.
-    deps = ["metadata", "subscriptions", "translation", "translation-fallback",
+    deps = ["metadata", "translation", "translation-fallback",
             "metadata-translation", "release", "inspector", "organizer", "subtitles", "apprise"]
     keys = {name: name.upper().replace("-", "_") for name in deps}
     managed = {f"MYMEDIA_{key}_URL": "http://127.0.0.1:1/private" for key in keys.values()}
-    managed.update({f"MYMEDIA_{keys[name]}_TOKEN": "private-fixture-token" for name in deps[:5]})
+    managed.update({f"MYMEDIA_{keys[name]}_TOKEN": "private-fixture-token" for name in deps[:4]})
     with server(root, 1, MYMEDIA_VALKEY_URL="valkey://user:private@127.0.0.1:1/0",
                 MYMEDIA_TMDB_API_KEY="  private  ", MYMEDIA_BANGUMI_TOKEN="private", **managed) as api:
         rows = api("Services", {"action": "list"})["services"]
         assert "private" not in json.dumps(rows)
         assert len({r["provider"] for r in rows}) == len(rows)
         services = {r["provider"]: r for r in rows}
+        assert "subscriptions" not in services
         for name in [*deps, "tmdb", "bangumi", "valkey"]:
             row = services[name]
             assert not row.get("endpoint") and not row.get("username")
-            assert bool(row.get("hasSecret")) == (name not in deps[5:])
+            assert bool(row.get("hasSecret")) == (name not in deps[4:])
             api("Services", dict(action="save", provider=name, secret="override"), 400)
         summary = json.load(urlopen(api.base + "/manage/summary", timeout=5))
         assert sorted(summary["providers"]) == sorted(services)

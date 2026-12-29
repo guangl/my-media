@@ -44,6 +44,7 @@ OFFLINE_TESTS = (
     "onlyPrimeUnbufferedHighBitrateDirectSeeks",
     "intermediateFrameAndCancelledSeekCannotFinishNewSeek",
     "bufferedReplacementsKeepRateSuppressedUntilFinalSeek",
+    "steppedSliderRespondsToTheKeyboardInItsOwnWindow",
     "customAppearanceRendersAndRejectsDamagedPreferences",
     "offlineCacheControlsAndDetails",
     "mirrorResultsRenderWithoutServer",

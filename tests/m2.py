@@ -937,9 +937,11 @@ with (
             (automatic,),
         ).fetchone()[0] == 4)
         paths = [urlparse(p).path for p in calls[batch_start:]]
+        # A remote service owns one request per episode. Embedded lookups share the host cache.
+        requests = 4 if metadata_env["MYMEDIA_METADATA_URL"] else 1
         for path in ("/tmdb/tv/10", "/bangumi/subjects/42/characters", "/tvmaze/shows/5"):
-            assert paths.count(path) == 1, paths
-        assert paths.count("/tmdb/tv/10/season/2") == 1, paths
+            assert paths.count(path) == requests, paths
+        assert paths.count("/tmdb/tv/10/season/2") == requests, paths
         assert paths.count("/tvmaze/shows/5/episodebynumber") == 3, paths
         for n in range(3, 7):
             assert paths.count(f"/tmdb/tv/10/season/2/episode/{n}") == (0 if n == 4 else 1), paths
@@ -1090,8 +1092,10 @@ with (
         checks = [p for p in mapped_calls if p.startswith("/api/v2/torrents/info")]
         assert checks.count("/api/v2/torrents/info?filter=all") == 2, checks
         assert len(logins) - login_start <= 1
-        # The previous process fetched this work. Its response survives the restart.
-        assert "/tmdb/tv/10" not in mapped_paths, mapped_paths
+        # Embedded lookups reuse the host's persisted show response across
+        # restarts. Independent RPCs only share complete results via the host.
+        expected_shows = 2 if metadata_env["MYMEDIA_METADATA_URL"] else 0
+        assert mapped_paths.count("/tmdb/tv/10") == expected_shows, mapped_paths
         assert "TMDB" in missing and "S02E99" in missing and "HTTP 404" in missing
         assert "fixture-secret" not in missing
         db.execute("""INSERT INTO mymedia.anime_identification

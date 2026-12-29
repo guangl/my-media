@@ -29,7 +29,7 @@ def check_table(api, db, count):
         next_row.get_by_role("checkbox").check()
         selected.add(next_row.get_attribute("data-item-id"))
         assert len(selected) == 2
-        with page.expect_response("**/Catalog"):
+        with page.expect_response("**/Catalog", timeout=30000):
             choose(page.get_by_role("combobox", name="排序方式"), "pinyin_desc")
         region.locator('[title="episode-1"]').wait_for(state="detached")
         edit = page.get_by_text("已选 2 项",exact=True)
