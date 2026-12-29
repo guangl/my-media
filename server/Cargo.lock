@@ -2063,6 +2063,7 @@ dependencies = [
  "tantivy",
  "tempfile",
  "tokio",
+ "tokio-postgres",
  "tokio-stream",
  "tokio-util",
  "tower-http 0.7.1",

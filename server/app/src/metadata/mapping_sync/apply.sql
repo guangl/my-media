@@ -1,63 +1,69 @@
-ALTER TABLE new_subject ADD PRIMARY KEY(bangumi);
-ALTER TABLE new_episode ADD PRIMARY KEY(bangumi_episode);
-ALTER TABLE new_episode_target ADD PRIMARY KEY(bangumi_episode,position);
-ALTER TABLE new_subject_target ADD PRIMARY KEY(bangumi,position);
-ANALYZE new_episode_target; ANALYZE new_subject_target;
-ANALYZE new_subject; ANALYZE new_episode;
+-- Each validated parent has one target at position 1. Compare the complete
+-- key sets once and write only disjoint additions, updates and removals.
+INSERT INTO mymedia.anime_subject(bangumi)
+SELECT bangumi FROM new_subject
+EXCEPT SELECT bangumi FROM mymedia.anime_subject;
 
-INSERT INTO mymedia.anime_subject AS old SELECT bangumi FROM new_subject
-ON CONFLICT(bangumi) DO NOTHING;
-INSERT INTO mymedia.subject_target AS old(bangumi,position,kind,tmdb_id,season,episode)
-SELECT bangumi,position,kind,tmdb_id,season,episode FROM new_subject_target
-ON CONFLICT(bangumi,position) DO UPDATE SET kind=excluded.kind,tmdb_id=excluded.tmdb_id,
- season=excluded.season,episode=excluded.episode
-WHERE old.kind IS DISTINCT FROM excluded.kind OR old.tmdb_id IS DISTINCT FROM excluded.tmdb_id
- OR old.season IS DISTINCT FROM excluded.season OR old.episode IS DISTINCT FROM excluded.episode
-;
-DELETE FROM mymedia.subject_target a WHERE NOT EXISTS(
- SELECT FROM new_subject_target b WHERE a.bangumi=b.bangumi AND a.position=b.position);
-
--- Capture changed keys as the snapshot is applied. Unchanged rows need neither
--- a conflict update nor another per-item comparison of old and new targets.
 CREATE TEMP TABLE changed_episode (bangumi_episode integer NOT NULL) ON COMMIT DROP;
-WITH changed AS (
-    INSERT INTO mymedia.anime_episode(bangumi_episode,bangumi)
-    SELECT n.bangumi_episode,n.bangumi FROM new_episode n
-    LEFT JOIN mymedia.anime_episode a USING(bangumi_episode)
+WITH delta AS (
+    SELECT bangumi_episode,n.bangumi,a.bangumi IS NULL AS added
+    FROM mymedia.anime_episode a FULL JOIN new_episode n USING(bangumi_episode)
     WHERE a.bangumi IS DISTINCT FROM n.bangumi
-    ON CONFLICT(bangumi_episode) DO UPDATE SET bangumi=excluded.bangumi
-    RETURNING bangumi_episode
+), removed AS (
+    DELETE FROM mymedia.anime_episode a USING delta d
+    WHERE d.bangumi IS NULL AND a.bangumi_episode=d.bangumi_episode
+), updated AS (
+    UPDATE mymedia.anime_episode a SET bangumi=d.bangumi FROM delta d
+    WHERE NOT d.added AND d.bangumi IS NOT NULL AND a.bangumi_episode=d.bangumi_episode
+), added AS (
+    INSERT INTO mymedia.anime_episode(bangumi_episode,bangumi)
+    SELECT bangumi_episode,bangumi FROM delta WHERE added
 )
-INSERT INTO changed_episode SELECT bangumi_episode FROM changed;
-WITH changed AS (
+INSERT INTO changed_episode SELECT bangumi_episode FROM delta;
+
+WITH delta AS (
+    SELECT bangumi,position,a.position IS NULL AS added,n.position IS NULL AS removed,
+           n.kind,n.tmdb_id,n.season,n.episode
+    FROM mymedia.subject_target a FULL JOIN new_subject_target n USING(bangumi,position)
+    WHERE a.position IS NULL OR n.position IS NULL OR a.kind IS DISTINCT FROM n.kind
+       OR a.tmdb_id IS DISTINCT FROM n.tmdb_id OR a.season IS DISTINCT FROM n.season
+       OR a.episode IS DISTINCT FROM n.episode
+), removed AS (
+    DELETE FROM mymedia.subject_target a USING delta d
+    WHERE d.removed AND a.bangumi=d.bangumi AND a.position=d.position
+), updated AS (
+    UPDATE mymedia.subject_target a SET kind=d.kind,tmdb_id=d.tmdb_id,season=d.season,episode=d.episode
+    FROM delta d WHERE NOT d.added AND NOT d.removed AND a.bangumi=d.bangumi AND a.position=d.position
+)
+INSERT INTO mymedia.subject_target(bangumi,position,kind,tmdb_id,season,episode)
+SELECT bangumi,position,kind,tmdb_id,season,episode FROM delta WHERE added;
+
+WITH delta AS (
+    SELECT bangumi_episode,position,a.position IS NULL AS added,n.position IS NULL AS removed,
+           n.kind,n.tmdb_id,n.season,n.episode
+    FROM mymedia.episode_target a FULL JOIN new_episode_target n USING(bangumi_episode,position)
+    WHERE a.position IS NULL OR n.position IS NULL OR a.kind IS DISTINCT FROM n.kind
+       OR a.tmdb_id IS DISTINCT FROM n.tmdb_id OR a.season IS DISTINCT FROM n.season
+       OR a.episode IS DISTINCT FROM n.episode
+), removed AS (
+    DELETE FROM mymedia.episode_target a USING delta d
+    WHERE d.removed AND a.bangumi_episode=d.bangumi_episode AND a.position=d.position
+), updated AS (
+    UPDATE mymedia.episode_target a SET kind=d.kind,tmdb_id=d.tmdb_id,season=d.season,episode=d.episode
+    FROM delta d WHERE NOT d.added AND NOT d.removed AND a.bangumi_episode=d.bangumi_episode AND a.position=d.position
+), added AS (
     INSERT INTO mymedia.episode_target(bangumi_episode,position,kind,tmdb_id,season,episode)
-    SELECT n.bangumi_episode,n.position,n.kind,n.tmdb_id,n.season,n.episode FROM new_episode_target n
-    LEFT JOIN mymedia.episode_target a USING(bangumi_episode,position)
-    WHERE a.bangumi_episode IS NULL OR a.kind IS DISTINCT FROM n.kind OR a.tmdb_id IS DISTINCT FROM n.tmdb_id
-       OR a.season IS DISTINCT FROM n.season OR a.episode IS DISTINCT FROM n.episode
-    ON CONFLICT(bangumi_episode,position) DO UPDATE SET kind=excluded.kind,tmdb_id=excluded.tmdb_id,
-        season=excluded.season,episode=excluded.episode
-    RETURNING bangumi_episode
+    SELECT bangumi_episode,position,kind,tmdb_id,season,episode FROM delta WHERE added
 )
-INSERT INTO changed_episode SELECT bangumi_episode FROM changed;
-WITH removed AS (
-    DELETE FROM mymedia.episode_target a WHERE NOT EXISTS(
-        SELECT FROM new_episode_target b WHERE a.bangumi_episode=b.bangumi_episode AND a.position=b.position)
-    RETURNING bangumi_episode
-)
-INSERT INTO changed_episode SELECT bangumi_episode FROM removed;
-WITH removed AS (
-    DELETE FROM mymedia.anime_episode a WHERE NOT EXISTS(
-        SELECT FROM new_episode b WHERE b.bangumi_episode=a.bangumi_episode)
-    RETURNING bangumi_episode
-)
-INSERT INTO changed_episode SELECT bangumi_episode FROM removed;
+INSERT INTO changed_episode SELECT bangumi_episode FROM delta;
 DELETE FROM mymedia.anime_subject a WHERE NOT EXISTS(SELECT FROM new_subject b WHERE b.bangumi=a.bangumi);
 
 DELETE FROM mymedia.subject_target_property;
 DELETE FROM mymedia.episode_target_property;
-INSERT INTO mymedia.subject_target_property SELECT * FROM new_subject_property;
-INSERT INTO mymedia.episode_target_property SELECT * FROM new_episode_property;
+INSERT INTO mymedia.subject_target_property(bangumi,position,ordinal,path,kind,string_value,number_value,boolean_value)
+SELECT bangumi,position,ordinal,path,kind,string_value,number_value::numeric,boolean_value FROM new_subject_property;
+INSERT INTO mymedia.episode_target_property(bangumi_episode,position,ordinal,path,kind,string_value,number_value,boolean_value)
+SELECT bangumi_episode,position,ordinal,path,kind,string_value,number_value::numeric,boolean_value FROM new_episode_property;
 
 ANALYZE changed_episode;
 UPDATE mymedia.catalog_item c SET refresh_at=now(),force_refresh=true

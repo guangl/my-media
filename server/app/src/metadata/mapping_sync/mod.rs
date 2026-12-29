@@ -4,148 +4,103 @@ use diesel::{
     sql_query,
     sql_types::{Bool, Integer, Nullable, Text},
 };
-use diesel_async::{AsyncConnection, RunQueryDsl, SimpleAsyncConnection};
+use diesel_async::RunQueryDsl;
 use metadata_providers::mapping::{self, Snapshot};
-use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 pub(crate) mod archive;
 mod ratings;
+mod stage;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-async fn stage(
-    c: &mut db::Conn,
-    input: &str,
-    count: i32,
-    episode: bool,
-) -> diesel::QueryResult<()> {
-    let objects: Vec<Value> = serde_json::from_str(input)
-        .map_err(|e| diesel::result::Error::DeserializationError(e.into()))?;
-    if objects.len() != count as usize {
-        return Err(diesel::result::Error::RollbackTransaction);
-    }
-    for batch in objects.chunks(500) {
-        let mut parents = Vec::new();
-        let mut targets = Vec::new();
-        let mut properties = Vec::new();
-        for row in batch {
-            let id = &row[if episode {
-                "bangumi_episode"
-            } else {
-                "bangumi"
-            }];
-            parents.push(if episode {
-                json!([id, row["bangumi"]])
-            } else {
-                json!([id])
-            });
-            let values = row["targets"]
-                .as_array()
-                .filter(|v| !v.is_empty())
-                .ok_or(diesel::result::Error::RollbackTransaction)?;
-            for (i, v) in values.iter().enumerate() {
-                let mut extra = v.clone();
-                extra
-                    .as_object_mut()
-                    .unwrap()
-                    .retain(|k, _| !matches!(k.as_str(), "type" | "id" | "season" | "episode"));
-                targets.push(json!([
-                    id,
-                    i + 1,
-                    v["type"],
-                    v["id"],
-                    v["season"],
-                    v["episode"]
-                ]));
-                db::properties(&mut properties, &[id.clone(), json!(i + 1)], &extra);
-            }
-        }
-        if episode {
-            db::insert(
-                c,
-                "INSERT INTO new_episode(bangumi_episode,bangumi)",
-                &["integer", "integer"],
-                &parents,
-            )
-            .await?;
-        } else {
-            db::insert(
-                c,
-                "INSERT INTO new_subject(bangumi)",
-                &["integer"],
-                &parents,
-            )
-            .await?;
-        }
-        let sql = if episode {
-            "INSERT INTO new_episode_target(bangumi_episode,position,kind,tmdb_id,season,episode)"
-        } else {
-            "INSERT INTO new_subject_target(bangumi,position,kind,tmdb_id,season,episode)"
-        };
-        db::insert(
-            c,
-            sql,
-            &[
-                "integer", "integer", "text", "integer", "integer", "integer",
-            ],
-            &targets,
-        )
-        .await?;
-        let sql = if episode {
-            "INSERT INTO new_episode_property(bangumi_episode,position,ordinal,path,kind,string_value,number_value,boolean_value)"
-        } else {
-            "INSERT INTO new_subject_property(bangumi,position,ordinal,path,kind,string_value,number_value,boolean_value)"
-        };
-        db::insert(
-            c,
-            sql,
-            &[
-                "integer", "integer", "integer", "text[]", "text", "text", "numeric", "boolean",
-            ],
-            &properties,
-        )
-        .await?;
-    }
-    Ok(())
-}
+type ImportResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-async fn sync(pool: &db::Db) -> Result<()> {
-    let current=sql_query("SELECT coalesce((SELECT revision FROM mymedia.anime_mapping_release WHERE singleton),'') AS data")
-        .get_result::<TextRow>(&mut *db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"read revision")?;
-    let Some(Snapshot {
-        revision: id,
+async fn publish(database: &Database, snapshot: Snapshot, started: Instant) -> ImportResult<()> {
+    let received = Instant::now();
+    let Snapshot {
+        revision,
         generated_at,
         subjects,
         episodes,
-    }) = mapping::snapshot(&current.data).await?
-    else {
+    } = snapshot;
+    let mut client = database.copy_connection().await?;
+    let start = Instant::now();
+    let tx = client.transaction().await?;
+    tx.batch_execute(
+        "SET LOCAL lock_timeout='5s';
+         SET LOCAL statement_timeout='120s';
+         SELECT pg_advisory_xact_lock(484917310)",
+    )
+    .await?;
+    let changed = tx.execute(
+        "INSERT INTO mymedia.anime_mapping_release AS r(revision,generated_at,subjects,episodes)
+         VALUES ($1, $2::text::timestamptz, $3, $4)
+         ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,generated_at=excluded.generated_at,
+             subjects=excluded.subjects,episodes=excluded.episodes,synced_at=now()
+         WHERE r.generated_at<excluded.generated_at AND r.revision<>excluded.revision",
+        &[&revision, &generated_at, &subjects.count, &episodes.count],
+    ).await?;
+    if changed == 0 {
+        tx.rollback().await?;
         return Ok(());
-    };
-    let mut conn = db::connection(pool).await.map_err(|_| "pool")?;
-    let changed=conn.transaction::<_,diesel::result::Error,_>(async |c|{
-        c.batch_execute("SET LOCAL lock_timeout='5s'; SET LOCAL statement_timeout='120s'; SELECT pg_advisory_xact_lock(484917310)").await?;
-        let n=sql_query("INSERT INTO mymedia.anime_mapping_release AS r(revision,generated_at,subjects,episodes)
-            VALUES ($1, $2::timestamptz, $3, $4)
-            ON CONFLICT(singleton) DO UPDATE SET revision=excluded.revision,generated_at=excluded.generated_at,subjects=excluded.subjects,episodes=excluded.episodes,synced_at=now()
-            WHERE r.generated_at<excluded.generated_at AND r.revision<>excluded.revision")
-            .bind::<Text,_>(&id).bind::<Text,_>(generated_at)
-            .bind::<Integer,_>(subjects.count).bind::<Integer,_>(episodes.count).execute(c).await?;
-        if n==0{return Ok(false);}
-        // Readers see one complete release. Failed validation rolls back the revision too.
-        c.batch_execute("CREATE TEMP TABLE new_subject_property (LIKE mymedia.subject_target_property) ON COMMIT DROP;
-            CREATE TEMP TABLE new_episode_property (LIKE mymedia.episode_target_property) ON COMMIT DROP;
-            CREATE TEMP TABLE new_subject (LIKE mymedia.anime_subject INCLUDING CONSTRAINTS) ON COMMIT DROP;
-            CREATE TEMP TABLE new_episode (LIKE mymedia.anime_episode INCLUDING CONSTRAINTS) ON COMMIT DROP;
-            CREATE TEMP TABLE new_subject_target (LIKE mymedia.subject_target INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP;
-            CREATE TEMP TABLE new_episode_target (LIKE mymedia.episode_target INCLUDING DEFAULTS INCLUDING CONSTRAINTS) ON COMMIT DROP").await?;
-        stage(c,&subjects.json,subjects.count,false).await?;
-        stage(c,&episodes.json,episodes.count,true).await?;
-        c.batch_execute(&db::projection::render(include_str!("apply.sql"))).await?;
-        Ok(true)
-    }).await.map_err(|e|{tracing::warn!(%e,"anime mapping transaction rolled back");"snapshot import"})?;
-    if changed {
-        tracing::info!(revision = id, "anime mapping synchronized");
+    }
+    // Readers see one complete release. Dropping the transaction on any error
+    // rolls back the revision, the mapping and the local refresh schedule.
+    tx.batch_execute(
+        "CREATE TEMP TABLE new_subject_target (LIKE mymedia.subject_target INCLUDING CONSTRAINTS) ON COMMIT DROP;
+         CREATE TEMP TABLE new_episode_target (LIKE mymedia.episode_target INCLUDING CONSTRAINTS, bangumi integer NOT NULL) ON COMMIT DROP;
+         CREATE TEMP VIEW new_subject AS SELECT bangumi FROM new_subject_target WHERE position=1;
+         CREATE TEMP VIEW new_episode AS SELECT bangumi_episode,bangumi FROM new_episode_target WHERE position=1;
+         CREATE TEMP TABLE new_subject_property ON COMMIT DROP AS
+            SELECT bangumi,position,ordinal,path,kind,string_value,number_value::text,boolean_value
+            FROM mymedia.subject_target_property WITH NO DATA;
+         CREATE TEMP TABLE new_episode_property ON COMMIT DROP AS
+            SELECT bangumi_episode,position,ordinal,path,kind,string_value,number_value::text,boolean_value
+            FROM mymedia.episode_target_property WITH NO DATA"
+    ).await?;
+    let staging = Instant::now();
+    stage::load(&tx, subjects.rows, false).await?;
+    let episode_start = Instant::now();
+    stage::load(&tx, episodes.rows, true).await?;
+    let apply = Instant::now();
+    tx.batch_execute(&db::projection::render(include_str!("apply.sql")))
+        .await?;
+    let commit = Instant::now();
+    tx.commit().await?;
+    tracing::info!(
+        revision,
+        subjects = subjects.count,
+        episodes = episodes.count,
+        source_ms = (received - started).as_millis(),
+        connect_ms = (start - received).as_millis(),
+        setup_ms = (staging - start).as_millis(),
+        subjects_ms = (episode_start - staging).as_millis(),
+        episodes_ms = (apply - episode_start).as_millis(),
+        apply_ms = (commit - apply).as_millis(),
+        commit_ms = commit.elapsed().as_millis(),
+        transaction_ms = start.elapsed().as_millis(),
+        total_ms = started.elapsed().as_millis(),
+        "anime mapping synchronized"
+    );
+    Ok(())
+}
+
+async fn sync(database: &Database, pool: &db::Db) -> Result<()> {
+    let current = sql_query("SELECT coalesce((SELECT revision FROM mymedia.anime_mapping_release WHERE singleton),'') AS data")
+        .get_result::<TextRow>(&mut *db::connection(pool).await.map_err(|_| "pool")?)
+        .await.map_err(|_| "read revision")?;
+    let started = Instant::now();
+    if let Some(snapshot) = mapping::snapshot(&current.data).await? {
+        publish(database, snapshot, started)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "anime mapping transaction rolled back");
+                "snapshot import"
+            })?;
     }
     Ok(())
 }
@@ -164,7 +119,7 @@ pub(crate) async fn monitor(database: Arc<Database>) {
             drop(conn);
             if matches!(due, Ok(1)) {
                 first = false;
-                let result = sync(pool).await;
+                let result = sync(&database, pool).await;
                 if let Err(reason) = result {
                     tracing::warn!(reason, "anime mapping sync failed; retry in 15 minutes");
                 }

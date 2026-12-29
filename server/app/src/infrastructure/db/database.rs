@@ -4,6 +4,8 @@ use connectrpc::ConnectError;
 use mymedia_core::Budget;
 use std::sync::OnceLock;
 use std::time::Duration;
+use tokio::time::timeout;
+use tokio_postgres::{Client, NoTls};
 
 /// Shared across startup and configuration. Workers can start before a pool exists.
 #[derive(Default)]
@@ -27,6 +29,26 @@ impl Database {
 
     pub(crate) fn configured(&self) -> Option<&Db> {
         self.pool.get()
+    }
+
+    // COPY requires the underlying PostgreSQL protocol. Open this short-lived
+    // session only for a new snapshot, leaving all interactive pool slots free.
+    pub(crate) async fn copy_connection(&self) -> db::Result<Client> {
+        let url = self
+            .endpoint
+            .get()
+            .ok_or_else(|| db::invalid("尚未配置数据库"))?;
+        let (client, connection) =
+            timeout(Duration::from_secs(5), tokio_postgres::connect(url, NoTls))
+                .await
+                .map_err(db::offline)?
+                .map_err(db::offline)?;
+        tokio::spawn(async move {
+            if let Err(error) = connection.await {
+                tracing::warn!(%error, "PostgreSQL COPY connection failed");
+            }
+        });
+        Ok(client)
     }
 
     pub(crate) async fn ready(&self) -> db::Result<&db::Db> {
