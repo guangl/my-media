@@ -4,7 +4,7 @@
 
 ## 未发布
 
-## [1.0.0-rc.37](https://github.com/guangl/my-media/tree/v1.0.0-rc.37) · 2026-12-29
+## [1.0.0-rc.38](https://github.com/guangl/my-media/tree/v1.0.0-rc.38) · 2026-12-29
 
 ### 订阅与媒体库
 
@@ -24,6 +24,10 @@
 - 数据库结构升级至 v39。先停止旧实例，备份 PostgreSQL 数据库和应用数据目录。回退到 rc.30 时请恢复升级前的备份。详见[服务端管理](docs/服务端管理.md)。
 - 使用旧订阅服务的用户请先停止旧调度器，备份完整状态目录并独占挂载给主服务。用 `MYMEDIA_SUBSCRIPTIONS_STATE` 指向原状态文件，移除 `MYMEDIA_SUBSCRIPTIONS_URL` 和 `MYMEDIA_SUBSCRIPTIONS_TOKEN`。保留旧服务地址会导致启动失败。详见[订阅迁移](docs/影视订阅.md#启用和迁移)。
 - 从源码构建前执行 `git submodule update --init --recursive`。使用独立服务时，请核对[环境变量与服务接口](docs/服务间通信.md)并同步升级相关进程。
+
+## [1.0.0-rc.37](https://github.com/guangl/my-media/tree/v1.0.0-rc.37) · 2026-12-29
+
+- iPhone 渲染测试依赖临时数据库对象的释放时机，未发布安装包。
 
 ## [1.0.0-rc.36](https://github.com/guangl/my-media/tree/v1.0.0-rc.36) · 2026-12-29
 
