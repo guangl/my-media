@@ -156,6 +156,31 @@ def check_rules(api, db, library, rows):
     assert ordered("rating_desc",ratingSource="tmdb") == []
     assert ordered("rating_desc",ratingSource="bangumi",maxRating="8.4") == ["film-3"]
     assert ordered("path_asc",range="dolbyVision",audio="Atmos") == ["film-2"]
+
+    # The poster wall picks the newest *matching* file. A rating filter can
+    # exclude the newer film-3 without excluding the whole work.
+    db.execute("""INSERT INTO mymedia.catalog_property(item_id,ordinal,path,kind,number_value)
+        SELECT id,1,ARRAY['episodeCount'],'number',12 FROM mymedia.catalog_item
+        WHERE library_id=%s AND path='film-2'""", (library,))
+    wall = dict(libraryId=library, searchGroup="work", sort="added_desc",
+                skipStats=True, displayOnly=True, includeProgress=True)
+
+    def posters(**filters):
+        return api("Catalog", dict(wall, criteria=criteria(**filters)))["items"]
+
+    assert [r["path"] for r in posters(ratingSource="bangumi")] == ["film-3"]
+    older = posters(ratingSource="bangumi", minRating="8.5")
+    assert [r["path"] for r in older] == ["film-2"]
+    assert older[0]["progress"]["position"] == 42
+    fields = {f["key"]: f["value"] for f in older[0]["fields"]}
+    assert fields["episodeCount"] == "12" and fields["rating"] == "8.4"
+    assert "bangumiScore" not in fields and "summary" not in fields
+    page = api("Catalog", wall)
+    next_page = api("Catalog", dict(wall, after=page["next"]))
+    assert len(page["items"]) == 50 and len(next_page["items"]) == 6
+    assert len({r["workKey"] for r in page["items"] + next_page["items"]}) == 56
+    assert next_page["items"][-2]["path"] == "film-3"
+    assert next_page["items"][-2]["progress"]["watched"]
     for invalid in [criteria(ratingSource="bad"),criteria(range="unknown")]:
         api("Catalog",dict(libraryId=library,criteria=invalid),400)
     print("Combined filters and independent rating sources OK")

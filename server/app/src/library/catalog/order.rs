@@ -1,4 +1,5 @@
 use crate::infrastructure::db::{Result, invalid};
+use crate::mymedia::v1::CatalogRequest;
 use std::borrow::Cow;
 use std::hash::{BuildHasher, RandomState};
 
@@ -12,7 +13,9 @@ pub(super) struct Order<'a> {
 }
 
 impl<'a> Order<'a> {
-    pub fn parse(sort: &str, after: &'a str, episode_index: bool) -> Result<Self> {
+    pub fn parse(request: &'a CatalogRequest, work_wall: bool) -> Result<Self> {
+        let sort = request.sort.as_str();
+        let after = request.after.as_str();
         if matches!(sort, "" | "path_asc" | "path_desc") {
             return Ok(Self {
                 sql: Cow::Borrowed(PAGE),
@@ -96,25 +99,47 @@ impl<'a> Order<'a> {
         let (projection, _) = PAGE
             .split_once("/* default cursor */")
             .expect("page cursor");
-        let limit = if field == "last_watch" && episode_index {
+        let limit = if field == "last_watch" && request.episode_index {
             501
         } else {
             51
         };
+        let (projection, source) = if work_wall {
+            // Choose one matching file per work once, before pagination. The
+            // unfiltered wall can use catalog_work_added without reading metadata.
+            let candidates = if request.criteria.is_empty() && request.filter.is_empty() {
+                "mymedia.catalog_item WHERE library_id=$1::uuid AND NOT removed"
+            } else {
+                "filtered"
+            };
+            let (filters, _) = projection.split_once("/* filtered end */").unwrap();
+            let (_, columns) = projection.split_once("/* custom order */").unwrap();
+            let sql = format!(
+                "{filters}, works AS (
+                  SELECT DISTINCT ON (library_id,coalesce(nullif(series,''),id::text),year) id,added_at
+                  FROM {candidates}
+                  ORDER BY library_id,coalesce(nullif(series,''),id::text),year,added_at DESC,id
+                ), results AS NOT MATERIALIZED (SELECT * FROM filtered)
+                /* custom order */ {columns}"
+            );
+            (sql, "works")
+        } else if field == "episode" {
+            // The ordered IDs and projected rows must share the filtered episode set.
+            (
+                projection.replace("results AS NOT MATERIALIZED", "results AS MATERIALIZED"),
+                "results",
+            )
+        } else {
+            (projection.to_owned(), "results")
+        };
         let ranked = format!(
             ", ordered AS MATERIALIZED (
           SELECT id,row_number() OVER (ORDER BY {expr} {dir} NULLS LAST,id) AS ordinal
-          FROM results {history} WHERE $6::text<>''), selected AS (
+          FROM {source} {history} WHERE $6::text<>''), selected AS (
           SELECT id,ordinal FROM ordered
           WHERE $2='' OR ordinal>(SELECT ordinal FROM ordered WHERE id=nullif($2,'')::uuid)
           ORDER BY ordinal LIMIT {limit})"
         );
-        // The ordered IDs and projected rows must share the filtered episode set.
-        let projection = if field == "episode" {
-            projection.replace("results AS NOT MATERIALIZED", "results AS MATERIALIZED")
-        } else {
-            projection.to_owned()
-        };
         let sql = projection.replace("/* custom order */", &ranked)
             + " JOIN selected USING(id) ORDER BY selected.ordinal";
         Ok(Self {

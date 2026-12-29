@@ -154,6 +154,19 @@ pub(crate) async fn filters(
     Ok(rows.into_iter().map(|r| r.data).collect())
 }
 
+fn visible_field(key: &str, episode: bool, display: bool) -> bool {
+    match key {
+        "episodeTitle" | "episodeAirDate" | "still" | "duration" | "runtime" | "year"
+        | "resolution" => true,
+        "episodeSummary" | "_episodeSummarySource" => !display,
+        "_machine" | "_machineSource" | "_machineTarget" | "_verifiedTitle"
+        | "_verifiedOriginal" => false,
+        "title" | "original" | "date" | "country" | "genres" | "rating" | "status" | "poster"
+        | "backdrop" | "logo" | "episodeCount" | "seasonCount" => !episode,
+        _ => !episode && !display,
+    }
+}
+
 fn catalog_item(mut row: Value, episode: bool, display: bool) -> Result<CatalogItem> {
     if let Some(note) = row["reason"].as_str() {
         row["reason"] = json!(metadata_core::catalog::display_note(note));
@@ -174,16 +187,7 @@ fn catalog_item(mut row: Value, episode: bool, display: bool) -> Result<CatalogI
     if let Some(fields) = row["fields"].as_array_mut() {
         fields.retain(|field| {
             let key = field["key"].as_str().unwrap_or_default();
-            match key {
-                "episodeTitle" | "episodeAirDate" | "still" | "duration" | "runtime" | "year"
-                | "resolution" => true,
-                "episodeSummary" | "_episodeSummarySource" => !display,
-                "_machine" | "_machineSource" | "_machineTarget" | "_verifiedTitle"
-                | "_verifiedOriginal" => false,
-                "title" | "original" | "date" | "country" | "genres" | "rating" | "status"
-                | "poster" | "backdrop" | "logo" | "episodeCount" | "seasonCount" => !episode,
-                _ => !episode && !display,
-            }
+            visible_field(key, episode, display)
         });
     }
     let data = row.as_object_mut().unwrap();
@@ -303,7 +307,7 @@ pub async fn list(
         }
         order::episode_window(&r.episode_anchor, &r.episode_work)?
     } else {
-        order::Order::parse(&r.sort, &r.after, r.episode_index)?
+        order::Order::parse(&r, work_wall)?
     };
     let ranked_after = r.after.strip_prefix("rank:");
     let candidates = if by_ids {
@@ -448,8 +452,8 @@ pub async fn list(
             order.after
         })
         .bind::<Text, _>(r.query.trim())
-        .bind::<Text, _>(r.filter)
-        .bind::<Text, _>(r.exact_series)
+        .bind::<Text, _>(&r.filter)
+        .bind::<Text, _>(&r.exact_series)
         .bind::<Text, _>(&order.key)
         .bind::<Nullable<Array<Text>>, _>(candidates)
         .bind::<Text, _>(&r.search_group)
@@ -468,7 +472,16 @@ pub async fn list(
         .read_only()
         .run::<_, diesel::result::Error, _>(async |conn| {
             let mut rows = query_sql.load::<ValueRow>(conn).await?;
-            db::catalog::load(conn, &mut rows).await?;
+            if r.display_only && !by_ids {
+                db::catalog::load_fields(
+                    conn,
+                    &mut rows,
+                    Some(|key| visible_field(key, false, true)),
+                )
+                .await?;
+            } else {
+                db::catalog::load(conn, &mut rows).await?;
+            }
             Ok(rows)
         })
         .await

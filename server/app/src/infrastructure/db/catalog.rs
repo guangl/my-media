@@ -86,31 +86,48 @@ pub(crate) async fn children(c: &mut Conn, sql: &str, ids: &[&str]) -> QueryResu
 }
 
 pub(crate) async fn load(c: &mut Conn, rows: &mut [ValueRow]) -> QueryResult<()> {
+    load_fields(c, rows, None).await
+}
+
+// Display-only responses use scalar columns and their extension values. Skip
+// reconstructing credits, translations, provider identifiers and ratings.
+pub(crate) async fn load_fields(
+    c: &mut Conn,
+    rows: &mut [ValueRow],
+    display: Option<fn(&str) -> bool>,
+) -> QueryResult<()> {
+    let ids = rows
+        .iter()
+        .filter_map(|r| r.data["id"].as_str())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let include = display.unwrap_or(|_| true);
     let mut fields = HashMap::<String, Value>::new();
-    {
-        let ids = rows
+    let sql = format!(
+        "SELECT id,{} FROM mymedia.catalog_item WHERE id=ANY($1::uuid[])",
+        COLUMNS
             .iter()
-            .filter_map(|r| r.data["id"].as_str())
-            .collect::<Vec<_>>();
-        if ids.is_empty() {
-            return Ok(());
+            .filter(|(key, _, _)| include(key))
+            .map(|(key, col, _)| format!("{col} AS \"{key}\""))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    for mut v in children(c, &sql, &ids).await? {
+        let id = v.as_object_mut().unwrap().remove("id").unwrap();
+        v.as_object_mut().unwrap().retain(|_, x| !x.is_null());
+        fields.insert(id.as_str().unwrap().to_owned(), v);
+    }
+    let properties = "SELECT * FROM mymedia.catalog_property
+        WHERE item_id=ANY($1::uuid[]) ORDER BY item_id,ordinal";
+    for v in children(c, properties, &ids).await? {
+        if v["path"][0].as_str().is_none_or(include) {
+            restore(parent(&mut fields, &v), Value::Array(vec![v]))
+                .map_err(diesel::result::Error::DeserializationError)?;
         }
-        let sql = format!(
-            "SELECT id,{} FROM mymedia.catalog_item WHERE id=ANY($1::uuid[])",
-            COLUMNS
-                .iter()
-                .map(|(key, col, _)| format!("{col} AS \"{key}\""))
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        for mut v in children(c, &sql, &ids).await? {
-            let id = v.as_object_mut().unwrap().remove("id").unwrap();
-            v.as_object_mut().unwrap().retain(|_, x| !x.is_null());
-            fields.insert(id.as_str().unwrap().to_owned(), v);
-        }
-        for v in children(c,"SELECT * FROM mymedia.catalog_property WHERE item_id=ANY($1::uuid[]) ORDER BY item_id,ordinal",&ids).await?{
-            restore(parent(&mut fields,&v),Value::Array(vec![v])).map_err(diesel::result::Error::DeserializationError)?;
-        }
+    }
+    if display.is_none() {
         for v in children(c,"SELECT item_id,provider,external_id FROM mymedia.catalog_identifier WHERE item_id=ANY($1::uuid[])",&ids).await?{
             parent(&mut fields,&v)[v["provider"].as_str().unwrap()]=v["external_id"].clone();
         }

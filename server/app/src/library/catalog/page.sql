@@ -10,7 +10,13 @@ WITH criteria(key,value) AS (VALUES ($11::text, $12::text)), items AS NOT MATERI
         -- The primary metadata provider and the rating source are independent.
         -- Older primary records may only have the generic score/vote pair.
         CROSS JOIN LATERAL (SELECT (SELECT value FROM criteria WHERE key='ratingSource') AS source) requested
-        LEFT JOIN mymedia.catalog_rating rating ON rating.item_id=c.id AND rating.provider=requested.source
+        -- Keep the primary-key lookup conditional. A plain join can scan all
+        -- ratings once per episode even when the requested source is NULL.
+        LEFT JOIN LATERAL (
+          SELECT score,votes FROM mymedia.catalog_rating
+          WHERE requested.source IS NOT NULL AND item_id=c.id AND provider=requested.source
+          LIMIT 1
+        ) rating ON true
         CROSS JOIN LATERAL (SELECT
           @{rating_score} AS selected_score,@{rating_votes} AS selected_votes
         ) ratings
