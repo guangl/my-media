@@ -36,16 +36,22 @@ chinese_received = Event()
 overlap = Event()
 
 
-def snapshot_assets(broken=False):
+def snapshot_assets(version="a", *, orphan=False):
     target = dict(type="tv", id=10, season=0, episode=1)
+    extra = {'key"\\,': [None, True, -1.25, "片\t屿\n\\N", [], {}]}
+    targets = [dict(target, extension=extra)]
+    if version == "c":
+        targets.extend([dict(type="movie", id=99)] * 2)
     assets = {
-        "subjects.json": dict(schemaVersion=1, subjects=[dict(bangumiId=42, targets=[target])]),
-        "episodes.json": dict(schemaVersion=1, episodes=[dict(bangumiId=42, bangumiEpisodeId=555, targets=[target])]),
+        "subjects.json": dict(schemaVersion=1, subjects=[dict(bangumiId=42, targets=targets)]),
+        "episodes.json": dict(schemaVersion=1, episodes=[
+            dict(bangumiId=999 if orphan else 42, bangumiEpisodeId=555, targets=targets)
+        ]),
     }
     assets["manifest.json"] = dict(
-        schemaVersion=1, sourceDirty=False, sourceCommit=("b" if broken else "a") * 40,
-        generatedAt="2026-03-02T00:00:00Z" if broken else "2026-03-01T00:00:00Z",
-        counts=dict(subjects=1, episodes=2 if broken else 1),
+        schemaVersion=1, sourceDirty=False, sourceCommit=version * 40,
+        generatedAt="2026-03-01T00:00:00Z" if version == "a" else "2026-03-02T00:00:00Z",
+        counts=dict(subjects=1, episodes=2 if version == "b" else 1),
         files={k: dict(sha256=hashlib.sha256(json.dumps(v).encode()).hexdigest())
                for k, v in assets.items()},
     )
@@ -1181,7 +1187,7 @@ with (
         assert snapshot() == baseline
     detached.rename(primary)
     shutil.copyfile(src, primary / "Show.S02E06.mp4")
-    assets = snapshot_assets(broken=True)
+    assets = snapshot_assets("b")
     with server(root, 1, **sync_env) as api:
         until(lambda: offline_roots() == [str(sibling)])
         until(lambda: any("b"*40 + "/episodes.json" in path for path in calls))
@@ -1211,6 +1217,37 @@ with (
         (ident,),
     ).fetchone() == (True, True, "已采集")
     check_mapping_changes(db, automatic, auto_dir)
+    # Valid provider payload, but an invalid parent fails after COPY and after
+    # the revision has been written. Nothing from the transaction may escape.
+    previous = db.execute("SELECT revision,synced_at FROM mymedia.anime_mapping_release").fetchone()
+    last_log = db.execute("SELECT max(id) FROM mymedia.sync_log").fetchone()[0]
+    assets = snapshot_assets("c", orphan=True)
+    with server(root, 1, **sync_env):
+        until(lambda: db.execute("""SELECT 1 FROM mymedia.sync_log
+            WHERE id>%s AND source='Bangumi' AND result='snapshot import'""", (last_log,)).fetchone())
+    assert db.execute("SELECT revision,synced_at FROM mymedia.anime_mapping_release").fetchone() == previous
+    assert db.execute("SELECT bangumi FROM mymedia.anime_episode").fetchall() == [(42,)]
+    assert db.execute("SELECT tmdb_id FROM mymedia.subject_target").fetchall() == [(10,)]
+    # Retry the same revision, preserving repeated targets and all typed child rows.
+    assets = snapshot_assets("c")
+    with server(root, 1, **sync_env):
+        until(lambda: db.execute("SELECT 1 FROM mymedia.anime_mapping_release WHERE revision=%s",
+                                 ("c"*40,)).fetchone())
+    for kind in ("episode", "subject"):
+        assert db.execute(f"""SELECT position,kind,tmdb_id,season,episode
+            FROM mymedia.{kind}_target ORDER BY position""").fetchall() == [
+            (1, "tv", 10, 0, 1), (2, "movie", 99, None, None), (3, "movie", 99, None, None)
+        ]
+        rows = db.execute(f"""SELECT path,kind,string_value,number_value,boolean_value
+            FROM mymedia.{kind}_target_property WHERE position=1 ORDER BY ordinal""").fetchall()
+        prefix = ["extension", 'key"\\,']
+        assert rows == [
+            (["extension"], "object", None, None, None), (prefix, "array", None, None, None),
+            (prefix+["0"], "null", None, None, None), (prefix+["1"], "boolean", None, None, True),
+            (prefix+["2"], "number", None, -1.25, None), (prefix+["3"], "string", "片\t屿\n\\N", None, None),
+            (prefix+["4"], "array", None, None, None), (prefix+["5"], "object", None, None, None),
+        ]
+    print("Mapping COPY, atomic rollback and retry OK")
     print("Metadata graceful restart OK")
     print(
         "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"
