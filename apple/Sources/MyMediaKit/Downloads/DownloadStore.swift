@@ -31,7 +31,7 @@ final class DownloadStore {
   var revision = 0
   var bytesPerSecond = 0.0
 
-  init(directory: URL, chunk: Int64 = 4 << 20) throws {
+  init(directory: URL, chunk: Int64 = 4 << 20, configuration: ModelConfiguration? = nil) throws {
     guard chunk > 0 else { throw URLError(.badURL) }
     self.directory = directory
     self.chunk = chunk
@@ -40,8 +40,10 @@ final class DownloadStore {
     var values = URLResourceValues()
     values.isExcludedFromBackup = true
     try folder.setResourceValues(values)
-    let config = ModelConfiguration(
-      url: directory.appending(path: "downloads.store"), cloudKitDatabase: .none)
+    let config =
+      configuration
+      ?? ModelConfiguration(
+        url: directory.appending(path: "downloads.store"), cloudKitDatabase: .none)
     let container = try ModelContainer(for: OfflineCopy.self, configurations: config)
     context = ModelContext(container)
     context.autosaveEnabled = false

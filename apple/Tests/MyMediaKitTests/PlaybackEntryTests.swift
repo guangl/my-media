@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import SwiftUI
 import Testing
 
@@ -235,34 +236,28 @@ extension PlaybackEntryTests {
 
   @Test func localStorageAndDownloadActionsDoNotSubmitOnRender() async throws {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    // SwiftUI cancels view tasks on unmount. Let their database reads finish before cleanup.
-    weak var activeMirror: LibraryMirror?
-    weak var activeDownloads: DownloadStore?
-    try autoreleasepool {
-      let downloads = try DownloadStore(directory: root.appending(path: "downloads"))
-      let mirror = try LibraryMirror(directory: root.appending(path: "mirror"))
-      activeMirror = mirror
-      activeDownloads = downloads
-      let clip = try item()
-      var submitted = false
-      check(DownloadsView(client: client, store: downloads))
-      check(DownloadStorage(store: downloads, server: client.address))
-      check(CachedLibrary(client: client, mirror: mirror))
-      check(MirrorResults(client: client, mirror: mirror, term: "测试", reconnect: nil))
-      for scope in [DownloadSelection.Scope.current, .season, .series, .custom] {
-        check(
-          DownloadSelection(clip: clip, episodes: [clip], scope: scope) { _ in submitted = true })
-      }
-      #expect(!submitted)
-      #expect(downloads.revision == 0)
+    defer { try? FileManager.default.removeItem(at: root) }
+    // SwiftUI may retain rendered views after this test removes its temporary files.
+    let downloads = try DownloadStore(
+      directory: root.appending(path: "downloads"),
+      configuration: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    let mirror = try LibraryMirror(
+      directory: root.appending(path: "mirror"),
+      configuration: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    let clip = try item()
+    var submitted = false
+    check(DownloadsView(client: client, store: downloads))
+    check(DownloadStorage(store: downloads, server: client.address))
+    check(CachedLibrary(client: client, mirror: mirror))
+    check(MirrorResults(client: client, mirror: mirror, term: "测试", reconnect: nil))
+    for scope in [DownloadSelection.Scope.current, .season, .series, .custom] {
+      check(
+        DownloadSelection(clip: clip, episodes: [clip], scope: scope) { _ in submitted = true })
     }
-    let deadline = ContinuousClock.now + .seconds(10)
-    while (activeMirror != nil || activeDownloads != nil) && ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    try #require(activeMirror == nil)
-    try #require(activeDownloads == nil)
-    try FileManager.default.removeItem(at: root)
+    #expect(!submitted)
+    #expect(downloads.revision == 0)
+    #expect(try downloads.rows(client.address).isEmpty)
+    #expect(try await mirror.status(client.address).count == 0)
   }
 
   @Test func detailActionsKeepSelectionAndDeletionPending() throws {

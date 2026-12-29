@@ -20,15 +20,17 @@ actor LibraryMirror {
   private var imageRevision = 0
   private var generation = [String: Int]()
 
-  init(directory: URL) throws {
+  init(directory: URL, configuration: ModelConfiguration? = nil) throws {
     self.directory = directory
     var folder = directory
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     var flags = URLResourceValues()
     flags.isExcludedFromBackup = true
     try folder.setResourceValues(flags)
-    let config = ModelConfiguration(
-      url: folder.appending(path: "catalog.store"), cloudKitDatabase: .none)
+    let config =
+      configuration
+      ?? ModelConfiguration(
+        url: folder.appending(path: "catalog.store"), cloudKitDatabase: .none)
     let container = try ModelContainer(
       for: MirroredItem.self, MirrorCheckpoint.self, MirrorImage.self, configurations: config)
     context = ModelContext(container)

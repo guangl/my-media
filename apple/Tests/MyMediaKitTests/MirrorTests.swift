@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import MyMediaTransport
+import SwiftData
 import SwiftUI
 import Testing
 
@@ -362,38 +363,30 @@ func mirrorBatch(_ range: Range<Int>, cursor: String, reset: Bool = false) -> Li
 #if os(macOS)
   @Test @MainActor func mirrorResultsRenderWithoutServer() async throws {
     let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
-    // SwiftUI can still be reading the catalog after the hosting window closes.
-    weak var activeMirror: LibraryMirror?
-    do {
-      let mirror = try LibraryMirror(directory: root)
-      activeMirror = mirror
-      let client = PlaybackClient(address: "file:///unreachable")
-      for indexValue in 0..<4 {
-        try await mirror.apply(
-          mirrorBatch(
-            (50 * indexValue)..<(50 * indexValue + 50), cursor: String(indexValue),
-            reset: indexValue == 0),
-          server: client.address, limit: 1 << 22)
-      }
-      #expect(try await mirror.status(client.address).count == 200)
-      let before = try await mirror.page(client.address, query: "小明", offset: 150)
-      #expect(before.count == 50)
-      await mirror.prepareIndex(client.address)
-      #expect(await mirror.isIndexed(client.address))
-      #expect(
-        try await mirror.page(client.address, query: "000199", offset: 0).first?.id == "item-199")
-      #expect(try await mirror.page(client.address, query: "小明", offset: 150).count == 50)
-      try await render(
-        NavigationStack {
-          MirrorResults(client: client, mirror: mirror, term: "小明", reconnect: {}).frame(
-            width: 450, height: 380)
-        })
+    defer { try? FileManager.default.removeItem(at: root) }
+    let mirror = try LibraryMirror(
+      directory: root,
+      configuration: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+    let client = PlaybackClient(address: "file:///unreachable")
+    for indexValue in 0..<4 {
+      try await mirror.apply(
+        mirrorBatch(
+          (50 * indexValue)..<(50 * indexValue + 50), cursor: String(indexValue),
+          reset: indexValue == 0),
+        server: client.address, limit: 1 << 22)
     }
-    let deadline = ContinuousClock.now + .seconds(10)
-    while activeMirror != nil && ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    try #require(activeMirror == nil)
-    try FileManager.default.removeItem(at: root)
+    #expect(try await mirror.status(client.address).count == 200)
+    let before = try await mirror.page(client.address, query: "小明", offset: 150)
+    #expect(before.count == 50)
+    await mirror.prepareIndex(client.address)
+    #expect(await mirror.isIndexed(client.address))
+    #expect(
+      try await mirror.page(client.address, query: "000199", offset: 0).first?.id == "item-199")
+    #expect(try await mirror.page(client.address, query: "小明", offset: 150).count == 50)
+    try await render(
+      NavigationStack {
+        MirrorResults(client: client, mirror: mirror, term: "小明", reconnect: {}).frame(
+          width: 450, height: 380)
+      })
   }
 #endif
