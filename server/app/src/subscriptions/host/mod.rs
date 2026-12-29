@@ -6,10 +6,10 @@ use crate::{
 };
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{Bool, Text},
+    sql_types::{Bool, Integer, Text},
 };
 use diesel_async::RunQueryDsl;
-use mymedia_acquisition::Acquisition;
+use mymedia_acquisition::{Acquisition, AnimeGuide};
 use serde_json::Value;
 use std::{
     env, io,
@@ -45,12 +45,98 @@ fn cycle(
     if let Err(reason) = service.recover(&round) {
         tracing::warn!(reason, "换源暂未完成");
     }
-    service.discover_due(|offer| {
-        let fields = database
-            .configured()
-            .and_then(|pool| runtime.block_on(prepare(pool, offer.work())));
-        service.submit(&round, offer, fields)
-    })
+    service.discover_with_guide(
+        |show| {
+            let pool = database.configured().ok_or("媒体库未连接")?;
+            runtime.block_on(anime_guide(pool, show))
+        },
+        |offer| {
+            let fields = database
+                .configured()
+                .and_then(|pool| runtime.block_on(prepare(pool, offer.work())));
+            service.submit(&round, offer, fields)
+        },
+    )
+}
+
+#[derive(QueryableByName)]
+struct SeasonRow {
+    #[diesel(sql_type=Integer)]
+    tmdb_id: i32,
+    #[diesel(sql_type=Integer)]
+    season: i32,
+    #[diesel(sql_type=Integer)]
+    first: i32,
+    #[diesel(sql_type=Integer)]
+    total: i32,
+    #[diesel(sql_type=Bool)]
+    aired: bool,
+    #[diesel(sql_type=Integer)]
+    archive_first: i32,
+}
+
+fn mapped_season(show: &Value, rows: &[SeasonRow]) -> Result<Option<AnimeGuide>, &'static str> {
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let hint = subscription_core::tmdb_hint(show["title"].as_str().unwrap_or_default());
+    if row.tmdb_id <= 0
+        || row.season <= 0
+        || row.first <= 0
+        || row.first > row.total
+        || rows.iter().any(|other| other.total != row.total)
+        || hint.is_some_and(|id| id != row.tmdb_id.to_string() || show["season"] != row.season)
+    {
+        return Err("番剧季集映射不完整或冲突");
+    }
+    Ok(Some(AnimeGuide {
+        first: row.first.into(),
+        total: row.total.into(),
+        aired: rows.iter().all(|r| r.aired),
+        archive_first: row.archive_first.into(),
+    }))
+}
+
+async fn anime_guide(pool: &Db, show: &Value) -> Result<Option<AnimeGuide>, &'static str> {
+    let id = show["bgm"]
+        .as_i64()
+        .and_then(|id| i32::try_from(id).ok())
+        .ok_or("番剧编号无效")?;
+    let error = "番剧季表暂时不可用";
+    let read = async {
+        let mut conn = db::connection(pool).await.map_err(|_| error)?;
+        // Keep ambiguous targets visible as conflicts. A partial episode
+        // mapping is not a season length. Check each language independently.
+        sql_query(db::projection::render(
+            "SELECT CASE WHEN @{target:subject} AND t.kind=@{guide_kind} THEN coalesce(t.tmdb_id,0) ELSE 0 END tmdb_id,
+             coalesce(t.season,0) season, coalesce(t.episode,1) AS first,
+             CASE WHEN min(g.episode)=1 AND count(*)=count(DISTINCT g.episode)
+                  AND max(g.episode)=count(*) THEN max(g.episode) ELSE 0 END total,
+             bool_and(g.air IS NOT NULL AND g.air <= (now() AT TIME ZONE 'Asia/Shanghai')::date) aired,
+             CASE WHEN a.expected=max(g.episode)-coalesce(t.episode,1)+1
+                       AND a.expected=b.listed AND a.expected=b.distinct_numbers
+                       AND a.expected=b.last_number-b.first_number+1 AND b.aired
+                  THEN b.first_number ELSE 0 END archive_first
+             FROM mymedia.subject_target t
+             LEFT JOIN mymedia.anime_catalog a ON a.subject=t.bangumi
+             LEFT JOIN LATERAL (
+                SELECT count(*) listed, count(DISTINCT number) distinct_numbers,
+                       min(number) first_number, max(number) last_number,
+                       bool_and(air IS NOT NULL AND air <= (now() AT TIME ZONE 'Asia/Shanghai')::date) aired
+                FROM mymedia.anime_broadcast WHERE subject=t.bangumi
+             ) b ON true
+             LEFT JOIN mymedia.guide_episode g
+               ON g.provider=@{guide} AND g.mapping=@{default_mapping} AND g.external_id=t.tmdb_id::text
+              AND g.season=t.season AND g.episode>0
+             WHERE t.bangumi=$1 GROUP BY t.bangumi,t.position,g.language,a.expected,
+                b.listed,b.distinct_numbers,b.first_number,b.last_number,b.aired"))
+            .bind::<Integer,_>(id)
+            .load::<SeasonRow>(&mut *conn).await.map_err(|_| error)
+    };
+    let rows = timeout(Duration::from_secs(3), read)
+        .await
+        .map_err(|_| error)??;
+    mapped_season(show, &rows)
 }
 
 #[derive(QueryableByName)]

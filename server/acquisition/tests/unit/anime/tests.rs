@@ -1,4 +1,4 @@
-use super::metadata;
+use super::AnimeGuide;
 use crate::{
     model, now,
     support::{reply, with_env, with_http},
@@ -34,6 +34,10 @@ fn weekly_schedule_is_scoped_to_one_host_and_never_leaks_to_another() {
         },
     );
 }
+fn metadata(show: &mut Value, info: &mut Value) -> crate::Result<Vec<Value>> {
+    super::metadata(show, info, &|_| Ok(None))
+}
+
 fn show() -> Value {
     model::build(
         &json!({"kind":"anime","title":"第一部","bgm":1}),
@@ -43,9 +47,9 @@ fn show() -> Value {
     .unwrap()
 }
 #[test]
-fn metadata_skips_fresh_completed_and_unidentified_shows() {
+fn metadata_skips_fresh_and_unidentified_shows() {
     let mut info = json!({});
-    for mut item in [json!({}), json!({"bgm":1,"automatic":true,"total":12})] {
+    for mut item in [json!({}), json!({"bgm":0,"automatic":true,"total":12})] {
         assert!(metadata(&mut item, &mut info).unwrap().is_empty());
     }
     assert_eq!(info, json!({}));
@@ -127,4 +131,135 @@ fn metadata_requires_episode_array_and_skips_unreliable_totals() {
             )
         },
     );
+}
+
+#[test]
+fn only_verified_regular_episodes_confirm_a_finale() {
+    let past = "2000-01-01";
+    let one = json!({"type":0,"subject_id":1,"sort":1,"airdate":past});
+    let two = json!({"sort":2,"airdate":past});
+    for (eps, confirmed) in [
+        (json!({"total":2,"offset":0,"data":[two,one]}), true),
+        (json!({"total":3,"data":[one,two]}), false),
+        (json!({"offset":1,"data":[one,two]}), false),
+        (json!({"data":[one,one]}), false),
+        (json!({"data":[one]}), false),
+        (
+            json!({"data":[one,{"sort":2,"airdate":"2999-01-01"}]}),
+            false,
+        ),
+        (json!({"data":[one,{"sort":2}]}), false),
+        (json!({"data":[one,{"sort":2.5}]}), false),
+        (json!({"data":[one,{"sort":3,"airdate":past}]}), false),
+    ] {
+        with_http(
+            move |req| match req.url().path() {
+                "/v0/subjects/1" => reply(json!({"id":1,"eps":2})),
+                "/v0/episodes" => reply(eps.clone()),
+                _ => panic!(),
+            },
+            || {
+                let mut v = show();
+                v["total"] = json!(2);
+                let mut info = json!({"confirmedTotal":2});
+                metadata(&mut v, &mut info).unwrap();
+                assert_eq!(info["confirmedTotal"] == 2, confirmed);
+            },
+        );
+    }
+}
+
+#[test]
+fn a_mapped_cour_requires_agreement_with_the_season_and_offset() {
+    with_http(
+        |req| match req.url().path() {
+            "/v0/subjects/1" => reply(json!({"id":1,"eps":2})),
+            "/v0/episodes" => reply(
+                json!({"data":[{"sort":40,"airdate":"2020-01-01"},{"sort":41,"airdate":"2020-01-08"}]}),
+            ),
+            _ => panic!(),
+        },
+        || {
+            for (first, total, aired, offset, existing, confirmed) in [
+                (13, 14, true, -27, 2, true),
+                (13, 14, true, -27, 0, true),
+                (13, 14, false, -27, 0, false),
+                (13, 15, true, -27, 0, false),
+                (1, 14, true, -27, 0, false),
+                (13, 14, true, -28, 0, false),
+                (13, 14, true, -27, 25, false),
+                (13, 13, true, -27, 0, false),
+            ] {
+                let mut v = show();
+                v["total"] = json!(existing);
+                v["feeds"] =
+                    json!([{"url":"backup","offset":0},{"url":model::feed(1),"offset":offset}]);
+                let mut info = json!({});
+                super::metadata(&mut v, &mut info, &|_| {
+                    Ok(Some(AnimeGuide {
+                        archive_first: 0,
+                        first,
+                        total,
+                        aired,
+                    }))
+                })
+                .unwrap();
+                assert_eq!(info["confirmedTotal"].is_number(), confirmed);
+                if confirmed {
+                    assert_eq!(v["total"], 14);
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn mismatched_subjects_and_failed_metadata_cannot_reuse_an_old_finale() {
+    for bad in ["subject", "episode", "alternate", "offline"] {
+        with_http(
+            move |req| match req.url().path() {
+                "/v0/subjects/1" if bad == "subject" => reply(json!({"id":2})),
+                "/v0/subjects/1" => reply(json!({"eps":1})),
+                "/v0/episodes" if bad == "episode" => reply(json!({"data":[{"subject_id":2}]})),
+                "/subject/1/ep" if bad == "alternate" => reply(json!({"id":2})),
+                _ => Err("offline"),
+            },
+            || {
+                let mut info = json!({"confirmedTotal":1,"displayTotal":1});
+                assert!(metadata(&mut show(), &mut info).is_err());
+                assert!(info["confirmedTotal"].is_null());
+            },
+        );
+    }
+}
+
+#[test]
+fn a_verified_local_archive_completes_the_mapped_season_without_network() {
+    let mut v = show();
+    v["feeds"][0]["offset"] = json!(-27);
+    let mut info = json!({});
+    let mapped = AnimeGuide {
+        first: 13,
+        total: 24,
+        aired: true,
+        archive_first: 40,
+    };
+    super::metadata(&mut v, &mut info, &|_| Ok(Some(mapped))).unwrap();
+    assert_eq!(v["total"], 24);
+    assert_eq!(info["aired"], json!((40..=51).collect::<Vec<_>>()));
+    assert_eq!(info["confirmedTotal"], 24);
+    for bad in [
+        AnimeGuide {
+            archive_first: 39,
+            ..mapped
+        },
+        AnimeGuide {
+            total: 5001,
+            ..mapped
+        },
+    ] {
+        assert!(super::metadata(&mut v, &mut json!({}), &|_| Ok(Some(bad))).is_err());
+    }
+    v["renew"] = json!(true);
+    assert!(super::metadata(&mut v, &mut json!({}), &|_| Ok(Some(mapped))).is_err());
 }

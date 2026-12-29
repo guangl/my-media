@@ -1,6 +1,6 @@
 use super::{advance, decide, expected_episodes, finish, preview, review};
 use crate::{
-    Acquisition,
+    Acquisition, AnimeGuide,
     archive::tests as archive,
     downloads::{
         Qb,
@@ -605,6 +605,7 @@ fn local_recheck_never_overwrites_a_concurrent_edit() {
 #[test]
 fn cycle_rechecks_paused_series_only_when_due_and_keeps_open_subscriptions() {
     mounted(|app, base| {
+        local_episode(base, 1);
         local_episode(base, 2);
         local_episode(base, 3);
         let mut st = app.read();
@@ -612,10 +613,10 @@ fn cycle_rechecks_paused_series_only_when_due_and_keeps_open_subscriptions() {
         let mut paused = anime();
         merge(&mut paused, json!({"enabled":false,"total":2,"skip":[1]}));
         for (key, patch) in [
-            ("done", json!({})),
+            ("done", json!({"skip":[],"total":3})),
             ("upgrade", json!({"upgrade":true})),
             ("renew", json!({"renew":true})),
-            ("gap", json!({"skip":[]})),
+            ("gap", json!({"skip":[],"total":4})),
             ("unknown", json!({"total":0,"end":2})),
             ("open", json!({"total":0})),
             ("bad", json!({"title":"."})),
@@ -633,15 +634,16 @@ fn cycle_rechecks_paused_series_only_when_due_and_keeps_open_subscriptions() {
         }
         st["jobs"]["busy"] = json!({"key":"busy","n":2,"tag":"busy","at":now()});
         st["status"]["recent"]["localCheck"] = json!(now());
+        st["status"]["done"]["confirmedTotal"] = json!(3);
         st["status"]["finished"]["finished"] = json!(true);
         app.commit(&st).unwrap();
         with_http(|_| reply(json!([])), || app.cycle().unwrap());
         let info = &app.read()["status"];
         assert_eq!(info["done"]["finished"], true);
-        assert_eq!(info["done"]["have"], json!([2]));
-        assert_eq!(info["unknown"]["have"], json!([2, 3]));
+        assert_eq!(info["done"]["have"], json!([1, 2, 3]));
+        assert_eq!(info["unknown"]["have"], json!([1, 2, 3]));
         assert_eq!(info["open"]["finished"], false);
-        assert_eq!(info["gap"]["gaps"], json!([1]));
+        assert_eq!(info["gap"]["gaps"], json!([4]));
         assert_eq!(info["upgrade"]["finished"], false);
         assert_eq!(info["renew"]["finished"], false);
         assert!(info["error"]["errors"][0].is_string());
@@ -1681,4 +1683,128 @@ fn delayed_offers_require_the_same_status_and_show_and_capacity() {
     let temp = tempfile::tempdir().unwrap();
     let preview = service(&temp, true, false);
     preview.discover_due(|_| panic!()).unwrap();
+}
+
+#[test]
+fn mapped_anime_closes_only_after_the_last_real_gap_is_filled() {
+    mounted(|app, base| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let mut v = anime();
+        merge(
+            &mut v,
+            json!({"bgm":664389,"total":0,"skip":[4],"start":5,"feeds":[{"url":"https://feed.invalid/feed","offset":-27}]}),
+        );
+        st["shows"]["s"] = v;
+        st["status"]["s"] = json!({"displayTotal":24,"have":(1..=24).collect::<Vec<_>>()});
+        app.commit(&st).unwrap();
+        for n in 1..=24 {
+            if n != 4 {
+                local_episode(base, n);
+            }
+        }
+        with_http(
+            |req| match req.url().path() {
+                "/v0/subjects/664389" => reply(json!({"eps":12})),
+                "/v0/episodes" => reply(
+                    json!({"data":(40..=51).map(|n|json!({"sort":n,"airdate":"2020-01-01"})).collect::<Vec<_>>()}),
+                ),
+                "/feed" => raw("<rss><channel/></rss>"),
+                _ => panic!("{}", req.url()),
+            },
+            || {
+                app.discover_with_guide(
+                    |_| {
+                        Ok(Some(AnimeGuide {
+                            archive_first: 0,
+                            first: 13,
+                            total: 24,
+                            aired: true,
+                        }))
+                    },
+                    |_| panic!(),
+                )
+                .unwrap();
+                let mut st = app.read();
+                assert_eq!(st["shows"]["s"]["total"], 24);
+                assert_eq!(st["status"]["s"]["confirmedTotal"], 24);
+                assert_eq!(st["shows"]["s"]["enabled"], true);
+                st["status"]["s"]["at"] = json!(0);
+                app.commit(&st).unwrap();
+                local_episode(base, 4);
+                app.discover_with_guide(|_| panic!("still fresh"), |_| panic!())
+                    .unwrap();
+                let saved = app.read();
+                assert_eq!(saved["status"]["s"]["finished"], true);
+                assert_eq!(saved["shows"]["s"]["enabled"], false);
+                assert_eq!(saved["status"]["s"]["gaps"], json!([]));
+                assert_eq!(saved["history"], st["history"]);
+                assert_eq!(
+                    app.snapshot(&json!({"compact":true}))["items"][0]["status"],
+                    "已完成"
+                );
+            },
+        );
+    });
+}
+
+#[test]
+fn missing_count_retries_excludes_specials_and_keeps_ongoing_shows_active() {
+    mounted(|app, base| {
+        for n in 1..=12 {
+            local_episode(base, n);
+        }
+        for (total, aired, closed) in [(12, true, true), (25, false, false)] {
+            let mut st = app.read();
+            st["live"] = json!(true);
+            let mut v = anime();
+            merge(&mut v, json!({"bgm":1,"total":0,"automatic":true}));
+            st["shows"]["s"] = v;
+            st["status"]["s"] = json!({"displayTotal":12,"metadata":now()-3601});
+            app.commit(&st).unwrap();
+            with_http(
+                move |req| match req.url().path() {
+                    "/v0/subjects/1" => reply(json!({"eps":0,"total_episodes":13})),
+                    "/v0/episodes" => Err("offline"),
+                    "/subject/1/ep" => {
+                        let mut data = (1..=12)
+                            .map(|n| json!({"sort":n,"type":0,"airdate":"2020-01-01"}))
+                            .collect::<Vec<_>>();
+                        data.push(json!({"sort":6.5,"type":1,"airdate":"2020-01-01"}));
+                        reply(json!({"id":1,"eps":data}))
+                    }
+                    "/api/seasons/anime" => {
+                        reply(json!({"ok":true,"data":{"byWeekday":[{"animes":[
+                            {"bgmId":9,"title":{"primary":"Other"},"episodes":1},
+                            {"bgmId":1,"title":{"primary":"Show"},"episodes":total}
+                        ]}]}}))
+                    }
+                    "/feed" => raw("<rss><channel/></rss>"),
+                    _ => panic!("{}", req.url()),
+                },
+                || {
+                    app.discover_with_guide(
+                        |_| {
+                            Ok(Some(AnimeGuide {
+                                archive_first: 0,
+                                first: 1,
+                                total,
+                                aired,
+                            }))
+                        },
+                        |_| panic!(),
+                    )
+                    .unwrap();
+                    let saved = app.read();
+                    assert_eq!(saved["shows"]["s"]["total"], total);
+                    assert_eq!(saved["shows"]["s"]["enabled"], !closed);
+                    assert_eq!(saved["status"]["s"]["finished"] == true, closed);
+                    assert_eq!(
+                        saved["status"]["s"]["aired"],
+                        json!((1..=12).collect::<Vec<_>>())
+                    );
+                },
+            );
+        }
+    });
 }

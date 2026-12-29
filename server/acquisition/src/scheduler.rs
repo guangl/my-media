@@ -1,5 +1,7 @@
 use crate::{
-    Acquisition, Result, catalog,
+    Acquisition, Result,
+    anime::{AnimeGuide, episode_offset},
+    catalog,
     commands::event,
     delivery,
     downloads::{self, Qb},
@@ -76,17 +78,6 @@ fn decide(
     }
     Ok(())
 }
-// Keep Bangumi numbers in the cache. Only gaps and inventory use season numbers.
-fn episode_offset(show: &Value) -> i64 {
-    let feeds = rows(&show["feeds"]);
-    let url = crate::model::feed(num(&show["bgm"]));
-    feeds
-        .iter()
-        .find(|f| f["url"] == url)
-        .or_else(|| feeds.first())
-        .map_or(0, |f| num(&f["offset"]))
-}
-
 fn expected_episodes(show: &Value, previous: &Value, latest: i64, end: i64) -> BTreeSet<i64> {
     let start = num(&show["start"]).max(1);
     let range = start..=end.min(5000);
@@ -164,7 +155,9 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
     }
     let known =
         |n: &i64| have.contains(n) || busy.contains(n) || rows(&v["skip"]).contains(&json!(n));
-    let mut data = if anime {
+    let mut data = if anime && !service.preview && complete(v, &st["status"][key], &have) {
+        vec![]
+    } else if anime {
         let (data, issues) = feeds::releases(service, v);
         errors.extend(issues);
         data
@@ -378,24 +371,30 @@ pub fn preview(service: &Acquisition, key: &str) -> Result<Value> {
     }
     Ok(json!({"ok":true}))
 }
+fn complete(v: &Value, info: &Value, have: &BTreeSet<i64>) -> bool {
+    if v["upgrade"] == true || v["renew"] == true || !rows(&info["errors"]).is_empty() {
+        return false;
+    }
+    let end = num(&v["end"]);
+    let total = num(&v["total"]);
+    if v["kind"] == "anime" && end == 0 {
+        return (1..=5000).contains(&total)
+            && info["confirmedTotal"] == total
+            && have.iter().copied().eq(1..=total);
+    }
+    // Explicit ranges and non-anime subscriptions retain their original rules.
+    let end = if end > 0 { end } else { total };
+    end > 0
+        && have.contains(&end)
+        && (num(&v["start"]).max(1)..=end)
+            .all(|n| have.contains(&n) || rows(&v["skip"]).contains(&json!(n)))
+}
+
 fn finish(st: &mut Value, k: &str) {
     let v = &st["shows"][k];
     let info = &st["status"][k];
-    let end = if num(&v["end"]) > 0 {
-        num(&v["end"])
-    } else {
-        num(&v["total"])
-    };
-    let have = rows(&info["have"]);
-    if end > 0
-        && have.contains(&json!(end))
-        && v["upgrade"] != true
-        && v["renew"] != true
-        && busy(st, k).is_empty()
-        && rows(&info["errors"]).is_empty()
-        && (num(&v["start"]).max(1)..=end)
-            .all(|n| have.contains(&json!(n)) || rows(&v["skip"]).contains(&json!(n)))
-    {
+    let have = rows(&info["have"]).iter().map(num).collect();
+    if complete(v, info, &have) && busy(st, k).is_empty() {
         st["shows"][k]["enabled"] = json!(false);
         merge(&mut st["status"][k], json!({"finished":true,"gaps":[]}));
         event(st, k, "已入库", true);
@@ -677,7 +676,14 @@ fn advance(
         return Err("下载器报告任务异常");
     }
     st["jobs"][tag] = job;
-    finish(st, &key);
+    if v["kind"] == "anime" {
+        // A receipt cannot prove the earlier files are still on disk.
+        if st["jobs"][tag]["state"] == "完成" {
+            st["status"][&key]["at"] = json!(0);
+        }
+    } else {
+        finish(st, &key);
+    }
     Ok(())
 }
 /// A snapshot from one downloader poll, scoped to one scheduling pass.
@@ -792,9 +798,20 @@ impl Acquisition {
     }
 
     pub fn discover_due(&self, mut accept: impl FnMut(Offer) -> Result<()>) -> Result<()> {
-        self.collect_due(&mut accept)
+        self.discover_with_guide(|_| Ok(None), &mut accept)
     }
-    fn collect_due(&self, accept: &mut dyn FnMut(Offer) -> Result<()>) -> Result<()> {
+    pub fn discover_with_guide(
+        &self,
+        guide: impl Fn(&Value) -> Result<Option<AnimeGuide>>,
+        mut accept: impl FnMut(Offer) -> Result<()>,
+    ) -> Result<()> {
+        self.collect_due(&guide, &mut accept)
+    }
+    fn collect_due(
+        &self,
+        guide: &dyn Fn(&Value) -> Result<Option<AnimeGuide>>,
+        accept: &mut dyn FnMut(Offer) -> Result<()>,
+    ) -> Result<()> {
         let start = self.read();
         if self.preview || start["live"] != true {
             return Ok(());
@@ -854,12 +871,17 @@ impl Acquisition {
             }
             let kind = s(&v["kind"]);
             let mut show = v.clone();
-            let mut meta = project(prev, &["aired", "metadata", "displayTotal"]);
+            let mut meta = project(
+                prev,
+                &["aired", "metadata", "displayTotal", "confirmedTotal"],
+            );
             let mut sequels = vec![];
             let result = delivery::guard(kind).and_then(|_| {
                 if kind == "anime" {
-                    sequels = crate::anime::metadata(&mut show, &mut meta).unwrap_or_default();
+                    sequels =
+                        crate::anime::metadata(&mut show, &mut meta, guide).unwrap_or_default();
                     let mut updated = before.clone();
+                    updated["status"][k]["confirmedTotal"] = meta["confirmedTotal"].clone();
                     merge(&mut updated["status"][k], meta.clone());
                     review(self, &updated, k, &show)
                 } else {
@@ -954,11 +976,7 @@ impl Acquisition {
             let missing = (start..=end)
                 .filter(|n| !have.contains(n) && !rows(&v["skip"]).contains(&json!(n)))
                 .collect::<Vec<_>>();
-            let finished = end >= start
-                && have.contains(&end)
-                && missing.is_empty()
-                && v["upgrade"] != true
-                && v["renew"] != true;
+            let finished = complete(v, prev, &have);
             have.retain(|n| total == 0 || *n <= total);
             let _guard = self.writer.lock().unwrap();
             let mut st = self.read();

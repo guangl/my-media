@@ -1,4 +1,4 @@
-use super::{location, prefix};
+use super::{SeasonRow, location, mapped_season, prefix};
 use media_organizer_core::intake::Work;
 use mymedia_acquisition::Acquisition;
 use serde_json::json;
@@ -64,5 +64,52 @@ fn preview_server() {
         );
         assert!(std::env::var("QB_URL").unwrap_or_default().is_empty());
         crate::main().unwrap();
+    }
+}
+
+#[test]
+fn mapped_anime_requires_one_consistent_season_and_all_air_dates() {
+    let show = json!({"title":"Show [tmdbid=216467]", "season":2});
+    let row = || SeasonRow {
+        tmdb_id: 216467,
+        season: 2,
+        first: 13,
+        archive_first: 40,
+        total: 24,
+        aired: true,
+    };
+    assert!(mapped_season(&show, &[]).unwrap().is_none());
+    let guide = mapped_season(&show, &[row()]).unwrap().unwrap();
+    assert_eq!((guide.first, guide.total, guide.aired), (13, 24, true));
+    assert!(
+        !mapped_season(
+            &show,
+            &[
+                row(),
+                SeasonRow {
+                    aired: false,
+                    ..row()
+                }
+            ]
+        )
+        .unwrap()
+        .unwrap()
+        .aired
+    );
+    assert!(mapped_season(&show, &[row(), SeasonRow { total: 23, ..row() }]).is_err());
+    for invalid in [
+        SeasonRow {
+            tmdb_id: 0,
+            ..row()
+        },
+        SeasonRow {
+            tmdb_id: 123,
+            ..row()
+        },
+        SeasonRow { season: 1, ..row() },
+        SeasonRow { total: 0, ..row() },
+        SeasonRow { first: 0, ..row() },
+    ] {
+        assert!(mapped_season(&show, &[invalid]).is_err());
     }
 }

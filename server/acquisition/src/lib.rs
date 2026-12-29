@@ -1,4 +1,5 @@
 //! MyMedia acquisition controller. The application owns the only live state and writer.
+pub use anime::AnimeGuide;
 #[cfg(test)]
 use mymedia_subscriptions::support;
 use mymedia_subscriptions::{catalog, network, releases};
