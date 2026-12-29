@@ -106,6 +106,11 @@ struct MediaSliderTests {
       defer { panel.close() }
       try panel.click(CGPoint(x: 142, y: MediaMetrics.height / 2))
       try await panel.wait("stepped selection") { abs(amount - 0.8) < 0.0001 }
+      // A borderless test window may not move keyboard focus on mouse down.
+      if !(panel.window.firstResponder is NSView) {
+        panel.window.selectNextKeyView(nil)
+      }
+      try await panel.wait("slider keyboard focus") { panel.window.firstResponder is NSView }
       for type in [NSEvent.EventType.keyDown, .keyUp] {
         let event = try #require(
           NSEvent.keyEvent(

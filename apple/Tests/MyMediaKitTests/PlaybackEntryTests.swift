@@ -238,7 +238,7 @@ extension PlaybackEntryTests {
     // SwiftUI cancels view tasks on unmount. Let their database reads finish before cleanup.
     weak var activeMirror: LibraryMirror?
     weak var activeDownloads: DownloadStore?
-    do {
+    try autoreleasepool {
       let downloads = try DownloadStore(directory: root.appending(path: "downloads"))
       let mirror = try LibraryMirror(directory: root.appending(path: "mirror"))
       activeMirror = mirror
@@ -256,10 +256,12 @@ extension PlaybackEntryTests {
       #expect(!submitted)
       #expect(downloads.revision == 0)
     }
-    for _ in 0..<100 where activeMirror != nil || activeDownloads != nil {
-      try await Task.sleep(for: .milliseconds(10))
+    let deadline = ContinuousClock.now + .seconds(10)
+    while (activeMirror != nil || activeDownloads != nil) && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
     }
-    try #require(activeMirror == nil && activeDownloads == nil)
+    try #require(activeMirror == nil)
+    try #require(activeDownloads == nil)
     try FileManager.default.removeItem(at: root)
   }
 
