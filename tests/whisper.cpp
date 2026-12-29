@@ -76,6 +76,16 @@ int main() {
             matmul(n + 15, n, n % 2 ? 768 : 3072, threads);
         }
     }
+    // Decoder batches lose beams as sequences end. Encoder tiles can
+    // reuse a row across 16 columns when the inner width is at most 768.
+    for (int n : {2, 3, 4, 5, 6, 9, 16, 17, 21, 32, 37}) {
+        matmul(17, n, 768, 1, true);
+        matmul(41, n, 800, 4, true);
+        matmul(23, n, 3072, 2, true);
+    }
+    for (int n : {1, 2, 3, 4, 5, 16, 17}) {
+        attention(n, 1536, 12, 4);
+    }
     attention(5, 1536, 12, 2);
     matmul(37, 21, 768, 2, true);
     matmul(17, 19, 32, 3);

@@ -5,8 +5,8 @@
  void quantize_row_iq4_nl (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
  void quantize_row_iq4_xs (const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k);
 +
-+void ggml_q5_1_tile(int n, int64_t rows, float * GGML_RESTRICT dst, size_t dst_stride,
-+                    const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by);
++int ggml_q5_1_tile(int n, int64_t rows, int64_t cols, float * GGML_RESTRICT dst, size_t dst_stride,
++                   const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by);
 
  // Dot product
  void ggml_vec_dot_q4_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
@@ -29,12 +29,12 @@
 
 -    for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
 +    // Only flat matrices have one column stride across the entire chunk.
-+    // Let the original kernel handle every remaining column and all other shapes.
++    // Leave single columns and all other shapes to the original kernel.
 +    int64_t first = ir1_start;
 +    if (type == GGML_TYPE_Q5_1 && num_rows_per_vec_dot == 1 && ne00 <= 3072 &&
 +        ggml_is_matrix(src0) && ggml_is_matrix(src1)) {
-+        for (; first + 4 <= ir1_end; first += 4) {
-+            ggml_q5_1_tile(ne00, ir0_end - ir0_start,
++        while (ir1_end - first >= 2) {
++            first += ggml_q5_1_tile(ne00, ir0_end - ir0_start, ir1_end - first,
 +                    (float *)((char *)dst->data + first * nb1) + ir0_start, nb1 / sizeof(float),
 +                    (const char *)src0->data + ir0_start * nb01, nb01,
 +                    (const char *)wdata + first * src1_col_stride, src1_col_stride);
