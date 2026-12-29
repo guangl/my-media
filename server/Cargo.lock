@@ -1860,11 +1860,11 @@ dependencies = [
 
 [[package]]
 name = "media-fingerprint-core"
-version = "1.0.0-rc.34"
+version = "1.0.0-rc.35"
 
 [[package]]
 name = "media-format-core"
-version = "1.0.0-rc.34"
+version = "1.0.0-rc.35"
 
 [[package]]
 name = "media-organizer-core"
@@ -2021,7 +2021,7 @@ checksum = "a8afc6df942f4c022d70c5725e18df1a705773870e5b7f96fde94ca0334ce77a"
 
 [[package]]
 name = "mymedia"
-version = "1.0.0-rc.34"
+version = "1.0.0-rc.35"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "mymedia-core"
-version = "1.0.0-rc.34"
+version = "1.0.0-rc.35"
 dependencies = [
  "tokio",
 ]
