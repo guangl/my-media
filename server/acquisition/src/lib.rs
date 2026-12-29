@@ -4,8 +4,8 @@ use mymedia_subscriptions::support;
 use mymedia_subscriptions::{catalog, network, releases};
 pub use scheduler::{Offer, Round};
 use serde_json::Value;
-pub use state::Acquisition;
 use state::write_json;
+pub use state::{Acquisition, DeliveryIndex};
 use uuid::Uuid;
 
 #[cfg(not(test))]

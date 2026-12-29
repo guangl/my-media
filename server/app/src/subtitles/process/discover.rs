@@ -12,7 +12,6 @@ use crate::{
             self,
             mymedia::subtitles::v1::{LookupRequest, LookupResponse},
         },
-        translation_client::translation_retries,
     },
     library,
     subtitles::{Task, host::snapshot, setting},
@@ -33,7 +32,7 @@ struct Lookup<'a> {
     task: &'a Task,
     inspector: &'a mut Inspector,
     endpoint: Option<String>,
-    allow_remote_translation: bool,
+    export_selected: &'a mut bool,
     policy: &'a mut Translation,
 }
 
@@ -49,7 +48,8 @@ impl Host for Lookup<'_> {
         self.task.stage(self.pool, stage).await
     }
     async fn verify(&mut self, c: Candidate, by_title: bool) -> Work<Option<Track>> {
-        validate(
+        let remote = self.endpoint.is_some() && !by_title && !c.source.is_empty();
+        let track = validate(
             self.task,
             &c.label,
             c.matched,
@@ -57,7 +57,12 @@ impl Host for Lookup<'_> {
             self.inspector,
             by_title,
         )
-        .await
+        .await?;
+        if track.is_some() {
+            *self.export_selected = remote
+                && (c.matched || setting("MYMEDIA_SUBTITLES_TRANSLATE").as_deref() == Some("1"));
+        }
+        Ok(track)
     }
 
     async fn archive_metadata(&mut self, wait: bool) -> Work<Option<Metadata>> {
@@ -72,15 +77,7 @@ impl Host for Lookup<'_> {
         if !input.shooter_hash.is_empty() {
             Local::pacing().before_remote_lookup().await?;
         }
-        let token = setting("MYMEDIA_SUBTITLES_OUTPUT_TOKEN").unwrap_or_default();
-        // A local translator is not required when the subtitle service
-        // has its own. An already verified fallback still wins over a new translation.
-        let translate = self.allow_remote_translation
-            && !token.is_empty()
-            && setting("MYMEDIA_SUBTITLES_TRANSLATE").as_deref() == Some("1");
         let request = LookupRequest {
-            translate,
-            retries: translate.then(translation_retries).flatten(),
             opensubtitles_hash: input.open_hash,
             shooter_hash: input.shooter_hash,
             size: input.size,
@@ -93,30 +90,14 @@ impl Host for Lookup<'_> {
             self.endpoint.as_deref().ok_or(REJECTED)?,
             "/mymedia.subtitles.v1.SubtitlesService/Lookup",
             &request,
-            if translate { &token } else { "" },
-            Duration::from_secs(if translate { 1800 } else { 75 }),
+            "",
+            Duration::from_secs(75),
         )
         .await
-        .map_err(|_| subtitle_core::providers::UNAVAILABLE)?;
-        let candidates = decode(response)?;
-        if setting("MYMEDIA_SUBTITLES_EXPORT").as_deref() == Some("1")
-            && let Some(track) = candidates.first().filter(|row| row.matched)
-        {
-            if !task.valid() {
-                return Err(REJECTED);
-            }
-            let root =
-                setting("MYMEDIA_SUBTITLES_OUTPUT_DIR").ok_or("请在主服务配置字幕输出目录")?;
-            let key = format!(
-                "{}:{}:{}:{}",
-                task.file_id, task.version, task.language, task.lease
-            );
-            let text = subtitle_core::render_text(&track.cues, task.duration, 0)?;
-            tokio::task::spawn_blocking(move || export(Path::new(&root), &key, &text))
-                .await
-                .map_err(|_| REJECTED)??;
-        }
-        Ok(candidates)
+        .ok()
+        .flatten()
+        .ok_or(subtitle_core::providers::UNAVAILABLE)?;
+        decode(response)
     }
 }
 
@@ -146,6 +127,24 @@ impl Resolver for Lookup<'_> {
     }
 }
 
+pub(super) async fn export_selected(task: &Task, content: &str) -> Work<()> {
+    if setting("MYMEDIA_SUBTITLES_EXPORT").as_deref() != Some("1") {
+        return Ok(());
+    }
+    if task.private_media() || task.review || !task.valid() {
+        return Err(REJECTED);
+    }
+    let root = setting("MYMEDIA_SUBTITLES_OUTPUT_DIR").ok_or("请在主服务配置字幕输出目录")?;
+    let key = format!(
+        "{}:{}:{}:{}",
+        task.file_id, task.version, task.language, task.lease
+    );
+    let text = content.to_owned();
+    tokio::task::spawn_blocking(move || export(Path::new(&root), &key, &text))
+        .await
+        .map_err(|_| REJECTED)?
+}
+
 // Only a host-generated digest may name an optional public subtitle copy.
 fn export(root: &Path, key: &str, text: &str) -> Work<()> {
     if !root.is_absolute() || !root.is_dir() {
@@ -162,7 +161,7 @@ fn export(root: &Path, key: &str, text: &str) -> Work<()> {
 }
 
 fn decode(response: LookupResponse) -> Work<Vec<Candidate>> {
-    if response.candidates.len() > 3 {
+    if response.translated || !response.written.is_empty() || response.candidates.len() > 3 {
         return Err(REJECTED);
     }
     response
@@ -194,6 +193,7 @@ pub(super) async fn find(
     local: Option<Track>,
     inspector: &mut Inspector,
     policy: &mut Translation,
+    export_selected: &mut bool,
 ) -> Work<Option<(Track, String)>> {
     let auto = search::enabled(
         setting("MYMEDIA_AUTO_SUBTITLE_SOURCES").as_deref(),
@@ -209,7 +209,7 @@ pub(super) async fn find(
         inspector,
         policy,
         endpoint: setting("MYMEDIA_SUBTITLES_URL"),
-        allow_remote_translation: scope != search::Scope::HaveFallback,
+        export_selected,
     };
     search::resolve(t, auto, scope, local, &mut host).await
 }

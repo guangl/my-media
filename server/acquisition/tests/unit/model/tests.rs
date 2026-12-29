@@ -105,6 +105,14 @@ fn validates_backup_fields_and_private_catalogue() {
         v[field] = bad;
         assert!(validate(&v).is_err(), "{field}");
     }
+    let mut oversized = original.clone();
+    oversized["title"] = json!("剧".repeat(86));
+    assert!(validate(&oversized).is_err());
+    assert!(build(&oversized, true, false).is_err());
+    let legal = "剧".repeat(83);
+    oversized["title"] = json!(format!("{legal} (2025) [tmdbid=42]"));
+    validate(&oversized).unwrap();
+    assert_eq!(name(&build(&oversized, true, false).unwrap()), legal);
     assert!(build(&json!({"kind":"anime","bgm":0}), false, false).is_err());
     assert!(build(&json!({"bgm":1}), false, false).is_err());
     assert!(

@@ -83,7 +83,6 @@ impl Acquisition {
         let key = s(&b["key"]);
         match action {
             "state" => Ok(self.snapshot(b)),
-            "organizedPaths" => Ok(self.organized_paths(b)),
             "collection" => self.collection(b),
             "previewDelete" => self.preview_delete(b),
             "seasons" => {

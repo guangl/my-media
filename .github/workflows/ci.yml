@@ -97,12 +97,8 @@ jobs:
           cargo clippy --locked --manifest-path metadata/Cargo.toml --workspace --all-targets -- -D warnings
           python3 metadata/tests/portable.py
           cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Verify subtitle download and translation across both services
-        working-directory: server
-        run: |
-          cargo build --locked --manifest-path subtitles/Cargo.toml
-          cargo build --locked --manifest-path translation/Cargo.toml
-          python3 subtitles/tests/download.py subtitles/target/debug/mymedia-subtitles translation/target/debug/mymedia-translation
+      # subtitles/ci/verify.sh exercises the real Lookup service. The media
+      # integration suite verifies translation and export by the host.
       - name: Require full coverage for the pinned service revisions
         run: |
           sudo apt-get update

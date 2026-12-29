@@ -1,6 +1,11 @@
 use super::{METHOD, render};
 use crate::infrastructure::rpc::mymedia::subtitles::v1::{RenderRequest, RenderResponse};
-use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
+use axum::{
+    Router,
+    body::Bytes,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
 use buffa::Message;
 use std::sync::{
     Arc,
@@ -46,7 +51,9 @@ async fn sends_one_timeline_per_render_and_keeps_private_dialogue_local() {
         .encode_to_vec();
         ([("content-type", "application/proto")], bytes)
     });
-    let app = Router::new().route(&format!("/prefix{METHOD}"), handler);
+    let app = Router::new()
+        .fallback(|| async { StatusCode::SERVICE_UNAVAILABLE })
+        .route(&format!("/prefix{METHOD}"), handler);
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     assert_eq!(
         render(None, false, &cues, 4., -500).await.unwrap(),
@@ -63,6 +70,12 @@ async fn sends_one_timeline_per_render_and_keeps_private_dialogue_local() {
     );
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
     assert!(render(Some(&base), false, &cues, 4., -500).await.is_err());
+    assert_eq!(
+        render(Some(&format!("{base}/offline")), false, &cues, 4., -500)
+            .await
+            .unwrap(),
+        expected
+    );
     assert_eq!(attempts.load(Ordering::Relaxed), 2);
     server.abort();
 }

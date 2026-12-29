@@ -4,10 +4,12 @@ use super::{
 };
 use axum::{
     Router,
+    body::Body,
     http::{HeaderMap, StatusCode},
     routing::post,
 };
-use std::time::Duration;
+use futures_util::stream;
+use std::{io, time::Duration};
 use tokio::net::TcpListener;
 
 #[test]
@@ -83,4 +85,62 @@ async fn preserves_error_status_but_never_follows_redirects_or_echoes_credential
         assert_eq!(result.unwrap_err(), (status, FAILED.into()));
     }
     task.abort();
+}
+
+#[tokio::test]
+async fn distinguishes_network_outages_from_invalid_data_and_refusals() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route(
+            "/timeout",
+            post(|| async {
+                (
+                    [("content-type", "application/proto")],
+                    Body::from_stream(stream::pending::<Result<Vec<u8>, io::Error>>()),
+                )
+            }),
+        )
+        .route(
+            "/malformed",
+            post(|| async { ([("content-type", "application/proto")], vec![0xff_u8]) }),
+        )
+        .route(
+            "/limited",
+            post(|| async {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [("content-type", "application/json")],
+                    "{}",
+                )
+            }),
+        )
+        .route("/gateway", post(|| async { StatusCode::BAD_GATEWAY }))
+        .route("/slow", post(|| async { StatusCode::GATEWAY_TIMEOUT }));
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let input = LookupRequest::default();
+    for path in ["/timeout", "/gateway", "/slow"] {
+        let reply =
+            call_with::<_, LookupResponse>(&base, path, &input, "", Duration::from_millis(250))
+                .await;
+        assert!(matches!(reply, Ok(None)), "{path}: {reply:?}");
+    }
+    for path in ["/limited", "/malformed"] {
+        assert!(
+            super::compute::<_, LookupResponse>(&base, path, &input)
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        super::compute::<_, LookupResponse>("file:///x", "/test", &input)
+            .await
+            .is_err()
+    );
+    task.abort();
+    let _ = task.await;
+    assert!(matches!(
+        super::compute::<_, LookupResponse>(&base, "/test", &input).await,
+        Ok(None)
+    ));
 }

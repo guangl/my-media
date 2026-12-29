@@ -15,6 +15,20 @@ fn rejects_oversized_malformed_or_untrusted_remote_candidates() {
         candidates,
         ..Default::default()
     };
+    assert!(
+        decode(LookupResponse {
+            translated: true,
+            ..Default::default()
+        })
+        .is_err()
+    );
+    assert!(
+        decode(LookupResponse {
+            written: "unexpected.srt".into(),
+            ..Default::default()
+        })
+        .is_err()
+    );
     let good = decode(response(vec![track.clone()])).unwrap();
     assert_eq!(good[0].cues[0].text, "你好");
     assert!(decode(response(vec![track.clone(); 4])).is_err());

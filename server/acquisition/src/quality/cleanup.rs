@@ -8,7 +8,7 @@ use crate::{
     downloads::{self, Qb},
     entries, model, network, now, num, project, remove, rows, s,
 };
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, openat, unlinkat};
+use media_organizer_core::disk::delivery::{purge, valid_relative as valid};
 use serde_json::{Value, json};
 use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt, path::Path};
 
@@ -175,10 +175,6 @@ fn fingerprint(path: &Path) -> Result<Option<Value>> {
     }
 }
 
-fn valid(name: &str) -> bool {
-    !name.contains('\\') && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
-}
-
 fn capture(qb: &Qb, receipt: &Value, base: &Path) -> Result<Value> {
     let list = network::read(
         qb.get("torrents/files")
@@ -207,49 +203,6 @@ fn capture(qb: &Qb, receipt: &Value, base: &Path) -> Result<Value> {
         saved[part] = fp;
     }
     Ok(saved)
-}
-
-fn purge(base: &Path, files: &Value) -> Result<()> {
-    // Pin each parent without following symlinks. Never recurse through a
-    // directory or delete a file that was added after recording the manifest.
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    for (name, expected) in entries(files) {
-        if !valid(name) {
-            return Err(UNSAFE);
-        }
-        let path = base.join(name);
-        if !path.try_exists().map_err(|_| IO)? {
-            continue;
-        }
-        let mut dir = openat(CWD, base, flags, Mode::empty()).map_err(|_| IO)?;
-        let mut parents = vec![];
-        let mut parts = name.split('/');
-        let leaf = parts.next_back().unwrap();
-        for part in parts {
-            let next = openat(&dir, part, flags, Mode::empty()).map_err(|_| IO)?;
-            parents.push((dir, part));
-            dir = next;
-        }
-        let file = fs::File::from(
-            openat(
-                &dir,
-                leaf,
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(|_| IO)?,
-        );
-        let m = file.metadata().map_err(|_| IO)?;
-        if !m.is_file() || m.nlink() != 1 || delivery::metadata_identity(&m) != *expected {
-            return Err(UNSAFE);
-        }
-        unlinkat(&dir, leaf, AtFlags::empty()).map_err(|_| IO)?;
-        for (parent, name) in parents.into_iter().rev() {
-            let _ = unlinkat(&parent, name, AtFlags::REMOVEDIR);
-        }
-    }
-    let _ = fs::remove_dir(base);
-    Ok(())
 }
 
 fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<bool> {

@@ -10,6 +10,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
+use connectrpc::ErrorCode;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -32,7 +33,12 @@ pub(super) fn routes(database: Arc<Database>) -> Router {
 }
 type Reply = Result<Json<Value>, (StatusCode, String)>;
 fn bad(e: connectrpc::ConnectError) -> (StatusCode, String) {
-    (StatusCode::BAD_REQUEST, e.to_string())
+    let status = match e.code {
+        ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::DataLoss => StatusCode::BAD_GATEWAY,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    (status, e.to_string())
 }
 async fn history(State(s): State<Arc<Database>>, Path(id): Path<String>) -> Reply {
     let mut c = s.conn().await.map_err(bad)?;

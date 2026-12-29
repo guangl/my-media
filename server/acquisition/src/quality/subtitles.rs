@@ -7,6 +7,7 @@ use crate::{
     playback::run,
     rows, s,
 };
+use media_organizer_core::disk::delivery as disk;
 use serde_json::Value;
 use std::{path::Path, process::Command};
 use tempfile::NamedTempFile;
@@ -102,7 +103,7 @@ pub(super) fn stage(
         )
         .is_ok();
     if !carry && target == delivery::ext(src) {
-        return delivery::stage(src, old);
+        return disk::stage(src, old);
     }
     let format = match target.as_str() {
         "mkv" => "matroska",
@@ -113,7 +114,7 @@ pub(super) fn stage(
         "avi" => "avi",
         _ => return Err(REMUX),
     };
-    let tmp = NamedTempFile::new_in(old.parent().unwrap()).map_err(|_| REMUX)?;
+    let tmp = disk::temporary(old)?;
     let mut cmd = Command::new("ffmpeg");
     cmd.args([
         "-nostdin",
@@ -179,6 +180,6 @@ pub(super) fn stage(
         return Err(REMUX);
     }
     safe(current, &output, job, automatic)?;
-    delivery::sync_stage(&tmp)?;
+    disk::sync_stage(&tmp)?;
     Ok(tmp)
 }

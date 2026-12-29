@@ -16,11 +16,13 @@ static CLIENT: LazyLock<reqwest::Result<Client>> = LazyLock::new(|| {
         .build()
 });
 
-pub(crate) async fn call<Q: Message, R: Message>(
+/// Pure operations may run in the local core on transport failure only.
+/// A malformed response, refusal or invalid URL must never bypass validation.
+pub(crate) async fn compute<Q: Message, R: Message>(
     base: &str,
     method: &str,
     input: &Q,
-) -> Result<R, &'static str> {
+) -> Result<Option<R>, &'static str> {
     call_with(base, method, input, "", Duration::from_secs(30))
         .await
         .map_err(|_| FAILED)
@@ -38,7 +40,7 @@ pub(crate) async fn call_with<Q: Message, R: Message>(
     input: &Q,
     token: &str,
     timeout: Duration,
-) -> Result<R, Failure> {
+) -> Result<Option<R>, Failure> {
     let url = method_url(base, method)
         .map_err(|reason| (StatusCode::SERVICE_UNAVAILABLE, reason.into()))?;
     let mut request = CLIENT
@@ -51,12 +53,22 @@ pub(crate) async fn call_with<Q: Message, R: Message>(
     if !token.is_empty() {
         request = request.bearer_auth(token);
     }
-    let mut response = request
-        .body(input.encode_to_vec())
-        .send()
-        .await
-        .map_err(|_| unavailable())?;
+    let mut response = match request.body(input.encode_to_vec()).send().await {
+        Ok(response) => response,
+        Err(error) if error.is_connect() || error.is_timeout() => {
+            tracing::warn!(method, "子服务连接失败或超时");
+            return Ok(None);
+        }
+        Err(_) => return Err(unavailable()),
+    };
     let status = response.status();
+    if matches!(
+        status,
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
+    ) {
+        tracing::warn!(method, %status, "子服务暂不可用");
+        return Ok(None);
+    }
     let valid_type = response
         .headers()
         .get("content-type")
@@ -78,7 +90,16 @@ pub(crate) async fn call_with<Q: Message, R: Message>(
         16 * 1024
     };
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(error) if status.is_success() && error.is_timeout() => {
+                tracing::warn!(method, "读取子服务结果超时");
+                return Ok(None);
+            }
+            Err(_) => return Err(unavailable()),
+        };
         if bytes.len() + chunk.len() > limit {
             return Err(unavailable());
         }
@@ -94,7 +115,9 @@ pub(crate) async fn call_with<Q: Message, R: Message>(
             .unwrap_or(FAILED);
         return Err((status, message.into()));
     }
-    R::decode_from_slice(&bytes).map_err(|_| unavailable())
+    R::decode_from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| unavailable())
 }
 
 fn method_url(base: &str, method: &str) -> Result<Url, &'static str> {

@@ -339,9 +339,10 @@ fn seasons_and_receipt_queries_handle_missing_proofs_and_repeat_requests() {
     st["shows"]["other"] = json!({"kind":"series","ref":"tvmaze:99999","season":1});
     st["history"]["s"] = json!({"1":{},"2":{"_organized":"test"}});
     app.commit(&st).unwrap();
-    assert_eq!(
-        app.command("organizedPaths", &json!({})).unwrap(),
-        json!({})
+    assert!(
+        !app.organized_paths()
+            .unwrap()
+            .contains("/", "/test", "1:2:3:0:4:5:0")
     );
     app.command(
         "save",

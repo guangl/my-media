@@ -1,6 +1,7 @@
 use super::{Activity, activities, summary};
 use crate::{s, support::with_env, tests::service};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tempfile::tempdir;
 
 #[test]
@@ -220,9 +221,25 @@ fn readiness_needs_consistent_job_ownership_path_url_and_identity() {
     st["history"]["k"]["1"] = json!({"device":1,"identity":[2,3,4],"path":"x","url":"url"});
     st["history"]["k"]["1"]["_organized"] = json!("灯塔.mkv");
     app.commit(&st).unwrap();
-    let keys = json!({"2:3:0:4":true});
-    assert_eq!(app.organized_paths(&keys), json!({"2:3:0:4":"灯塔.mkv"}));
-    assert_eq!(app.organized_paths(&json!({"2:3:0:5":true})), json!({}));
+    let lock = app.writer.lock().unwrap();
+    assert!(app.organized_paths().is_none());
+    drop(lock);
+    let index = app.organized_paths().unwrap();
+    assert!(Arc::ptr_eq(&index, &app.organized_paths().unwrap()));
+    let version = "1:2:3:0:4:5:0:0";
+    assert!(index.contains("/media", "/media/灯塔.mkv", version));
+    assert!(!index.contains("/media", "/media/其他.mkv", version));
+    assert!(!index.contains("/media", "/elsewhere/灯塔.mkv", version));
+    assert!(!index.contains("/media", "/media/灯塔.mkv", "1:2:3:0:5:5:0:0"));
+    assert!(!index.contains("/media", "/media/灯塔.mkv", "bad"));
+    let mut changed = st.clone();
+    changed["history"]["k"]["1"]["_organized"] = json!("新版.mkv");
+    app.commit(&changed).unwrap();
+    let new = app.organized_paths().unwrap();
+    assert!(!new.contains("/media", "/media/灯塔.mkv", version));
+    assert!(new.contains("/media", "/media/新版.mkv", version));
+    assert!(index.contains("/media", "/media/灯塔.mkv", version));
+    app.commit(&st).unwrap();
     let request = json!({"_readiness":true});
     assert_eq!(
         app.snapshot(&request)["_deliveries"]["t"],

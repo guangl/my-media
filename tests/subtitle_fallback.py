@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import struct
 import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,6 +13,7 @@ from urllib.request import urlopen
 import psycopg
 import translation_rpc
 from harness import server, url, wait_for, wait_for_idle_library
+from protobuf_wire import fields, integer, message, text
 from subscription_timing import (
     CHINESE,
     ENGLISH,
@@ -235,6 +237,82 @@ def exercise(api, db, root, template, inbox, requested, batches, restored):
     check_automatic_choice(api, db, second["Alternate"], path("Alternate", "active"))
 
 
+def check_remote_lookup(db, root, template):
+    """The host verifies a remote track before translating and exporting the selected result."""
+    calls = []
+    area = root / "media" / "remote"
+    area.mkdir()
+    (area / ".media-subscriptions-root").touch()
+    export = root / "export"
+    export.mkdir()
+
+    class Remote(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            assert self.headers["Content-Type"] == "application/proto"
+            assert self.headers["Connect-Protocol-Version"] == "1"
+            if self.path == translation_rpc.TRANSLATE:
+                assert self.headers.get("Authorization") == "Bearer host-only"
+                request = translation_rpc.request(self)
+                assert request["target_language"] == "en-GB" and request["subtitle"]
+                assert request["texts"] == [JAPANESE] * 12
+                calls.append("translate")
+                translation_rpc.reply(self, [ALTERNATE] * 12)
+                return
+            assert not self.headers.get("Authorization")
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/mymedia.subtitles.v1.SubtitlesService/Render":
+                calls.append("render")
+                assert JAPANESE.encode() not in payload and ALTERNATE.encode() in payload
+                self.send_error(503)
+                return
+            assert self.path == "/mymedia.subtitles.v1.SubtitlesService/Lookup"
+            request = dict(fields(payload))
+            assert set(request) == {1, 3, 4, 5, 6}, request
+            assert len(request[1]) == 16 and request[3] == template.stat().st_size
+            assert request[4] == b"en-GB" and request[5] == 1 and struct.unpack("<d", request[6])[0] == 180
+            calls.append("lookup")
+            wrong = message(1, WRONG_CUT) + text(2, "en") + integer(3, 1) + text(4, "different cut")
+            valid = message(1, subtitles(JAPANESE)) + text(2, "ja") + text(4, "fixture")
+            body = message(1, wrong) + message(1, valid)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/proto")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Remote) as remote:
+        Thread(target=remote.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{remote.server_port}"
+        with server(
+            root, 1, MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1", MYMEDIA_AUTO_CAPTION_REVIEW="1",
+            MYMEDIA_SUBTITLE_INBOX="", MYMEDIA_SUBTITLE_MIRROR="", MYMEDIA_AUTO_SUBTITLE_SOURCES="0",
+            MYMEDIA_SUBTITLES_URL=base, MYMEDIA_SUBTITLES_EXPORT="1", MYMEDIA_SUBTITLES_TRANSLATE="1",
+            MYMEDIA_SUBTITLES_OUTPUT_DIR=str(export), MYMEDIA_OPENSUBTITLES_API_KEY="",
+            MYMEDIA_TRANSLATION_URL=base, MYMEDIA_TRANSLATION_TOKEN="host-only", MYMEDIA_VALKEY_URL="",
+        ) as api:
+            lib = api("CreateLibrary", dict(name="Remote", kind="movie", provider="local",
+                                            language="en-GB", roots=[str(area)]))["id"]
+            wait_for(api, "completed")
+            wait_for_idle_library(db, lib)
+            shutil.copyfile(template, area / "Remote.mkv")
+            deadline = time.monotonic() + 45
+            while time.monotonic() < deadline:
+                row = jobs(db).get("Remote")
+                if row and row["status"] in ("done", "failed"):
+                    break
+                time.sleep(.2)
+            assert row and row["status"] == "done" and row["covered"], (row, calls)
+            assert calls == ["lookup", "translate", "render"], calls
+            [copy] = export.glob("*.srt")
+            assert copy.read_bytes() == ALIGNED
+            check_playback(api, row, "mymedia.en.srt", ALIGNED)
+            print("Only the verified remote subtitle was translated, rendered offline and exported by the host")
+        remote.shutdown()
+
+
 def main():
     requested, batches, restored = [], [], Event()
 
@@ -359,6 +437,7 @@ def main():
             ) as api:
                 exercise(api, db, root, template, inbox, requested, batches, restored)
             site.shutdown()
+        check_remote_lookup(db, root, template)
     print("Subtitle source fallback, timing rejection, delayed recovery and privacy OK")
 
 

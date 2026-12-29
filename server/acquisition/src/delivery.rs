@@ -4,28 +4,31 @@ use crate::{
     model::{self, busy, matches},
     num, releases, remove, rows, s, var,
 };
-use media_organizer_core::intake;
+pub(crate) use media_organizer_core::disk::delivery::identity;
+use media_organizer_core::{
+    disk::delivery::{self as disk, CONFLICT, checked, metadata_identity, stage, verify_copy},
+    intake,
+};
 pub(crate) use mymedia_subscriptions::file_names::{ext, stem, video};
 use regex::Regex;
-use rustix::fs::{XattrFlags, fsetxattr, getxattr, statvfs};
+use rustix::fs::{getxattr, statvfs};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs::{self, File},
     io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
 };
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::TempDir;
 use unicode_normalization::UnicodeNormalization;
 
 pub(crate) mod feature;
 
 const IO: &str = "媒体暂时无法读写";
-const CONFLICT: &str = "保留已有文件，交付目标冲突";
 fn io_error(_: io::Error) -> &'static str {
     IO
 }
@@ -39,11 +42,6 @@ fn mount(key: &str) -> PathBuf {
         }
         .into()
     }))
-}
-fn regular(path: &Path) -> bool {
-    path.symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() > 0)
-        && path.canonicalize().is_ok_and(|p| p == path)
 }
 pub fn root(kind: &str) -> Result<PathBuf> {
     let key = match kind {
@@ -118,16 +116,6 @@ pub fn guard(kind: &str) -> Result<()> {
     }
     Ok(())
 }
-fn checked(path: &Path) -> Result<()> {
-    for p in path.ancestors() {
-        match p.symlink_metadata() {
-            Ok(m) if m.is_dir() => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            _ => return Err("拒绝异常交付路径"),
-        }
-    }
-    Ok(())
-}
 fn invalid_name(name: &str) -> bool {
     name.starts_with('.') || name.contains(['/', '\\']) || name.is_empty()
 }
@@ -197,7 +185,10 @@ fn anime_files(folder: &Path, v: &Value) -> Result<Vec<(i64, PathBuf)>> {
         }
         let mut paths = vec![];
         files(&dir, 0, false, &mut paths)?;
-        for path in paths.into_iter().filter(|p| video(p) && regular(p)) {
+        for path in paths
+            .into_iter()
+            .filter(|p| video(p) && disk::regular(p).is_ok())
+        {
             let name = stem(&path).nfkc().collect::<String>();
             if marker.captures_iter(&name).any(|c| {
                 if c[1].eq_ignore_ascii_case("tmdbid") {
@@ -263,7 +254,7 @@ pub(crate) fn mark_movie(show: &Value, file: &File) {
         .and_then(|stat| movie_stamp(show, &stat))
     {
         // Filesystems without extended attributes retain normal name matching.
-        let _ = fsetxattr(file, MOVIE_REF, stamp.as_bytes(), XattrFlags::CREATE);
+        disk::mark(file, MOVIE_REF, &stamp);
     }
 }
 
@@ -357,7 +348,10 @@ pub fn inventory(show: &Value) -> Result<BTreeSet<i64>> {
             files(&entry.path(), 2, false, &mut paths)?
         }
     }
-    for p in paths.iter().filter(|p| video(p) && regular(p)) {
+    for p in paths
+        .iter()
+        .filter(|p| video(p) && disk::regular(p).is_ok())
+    {
         let title = stem(p);
         if let Some(n) = releases::number(show, &title) {
             have.insert(n);
@@ -366,20 +360,6 @@ pub fn inventory(show: &Value) -> Result<BTreeSet<i64>> {
         }
     }
     Ok(have)
-}
-pub fn identity(p: &Path) -> Result<Value> {
-    if !regular(p) {
-        return Err("文件已变动或路径无效");
-    }
-    Ok(metadata_identity(&p.symlink_metadata().map_err(io_error)?))
-}
-pub(crate) fn metadata_identity(m: &fs::Metadata) -> Value {
-    json!([
-        m.dev(),
-        m.ino(),
-        m.size(),
-        m.mtime() * 1_000_000_000 + m.mtime_nsec()
-    ])
 }
 pub fn probe(p: &Path) -> Result<Value> {
     inspect(p, true)
@@ -638,58 +618,6 @@ pub fn candidate(show: &Value, j: &Value) -> Result<(PathBuf, Vec<PathBuf>)> {
     }
     Ok((path.to_path_buf(), paths))
 }
-fn verify_copy(src: &Path, before: Value, size: u64) -> Result<()> {
-    if before != identity(src)? || before[2] != size {
-        return Err("交付期间文件已变化");
-    }
-    Ok(())
-}
-pub(crate) fn stage(src: &Path, dest: &Path) -> Result<NamedTempFile> {
-    let before = identity(src)?;
-    let parent = dest.parent().ok_or(IO)?;
-    checked(parent)?;
-    fs::create_dir_all(parent).map_err(io_error)?;
-    checked(parent)?;
-    let mut file = NamedTempFile::new_in(parent).map_err(io_error)?;
-    let mut input = File::options().read(true).open(src).map_err(io_error)?;
-    let size = io::copy(&mut input, &mut file).map_err(io_error)?;
-    verify_copy(src, before, size)?;
-    sync_stage(&file)?;
-    Ok(file)
-}
-pub(crate) fn sync_stage(file: &NamedTempFile) -> Result<()> {
-    file.as_file()
-        .set_permissions(fs::Permissions::from_mode(0o644))
-        .map_err(io_error)?;
-    file.as_file().sync_all().map_err(io_error)
-}
-pub fn replace(src: &Path, target: &Path, before: &Value, backup: &Path) -> Result<Value> {
-    replace_staged(stage(src, target)?, target, before, backup)
-}
-pub(crate) fn replace_staged(
-    tmp: NamedTempFile,
-    target: &Path,
-    before: &Value,
-    backup: &Path,
-) -> Result<Value> {
-    if &identity(target)? != before {
-        return Err(CONFLICT);
-    }
-    fs::hard_link(target, backup).map_err(|_| CONFLICT)?;
-    persist_replacement(tmp, target, before, backup)
-}
-fn persist_replacement(
-    tmp: NamedTempFile,
-    target: &Path,
-    before: &Value,
-    backup: &Path,
-) -> Result<Value> {
-    if &identity(backup)? != before || &identity(target)? != before {
-        return Err(CONFLICT);
-    }
-    tmp.persist(target).map_err(|_| IO)?;
-    identity(target)
-}
 pub struct Prepared {
     source: PathBuf,
     original: Value,
@@ -758,14 +686,6 @@ fn verify_install(
     }
     Ok(())
 }
-fn publish_upgrade(tmp: NamedTempFile, dest: &Path, backup: &str, old: &Value) -> Result<()> {
-    if rows(&identity(dest)?)[1..] != *rows(&old["identity"]) {
-        return Err(CONFLICT);
-    }
-    fs::hard_link(dest, backup).map_err(|_| CONFLICT)?;
-    tmp.persist(dest).map_err(|_| IO)?;
-    Ok(())
-}
 pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) -> Result<Value> {
     let kind = s(&show["kind"]);
     guard(kind)?;
@@ -805,7 +725,9 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
     checked(&folder)?;
     let present = inventory(show)?.contains(&n);
     let mut backup = String::new();
+    let mut upgrade = None;
     if present || dest.exists() {
+        let prior = identity(&dest).map_err(|_| CONFLICT)?;
         if kind != "anime"
             || show["upgrade"] != true
             || rows(&show["locked"]).contains(&json!(n))
@@ -816,7 +738,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
                 .count()
                 != 1
             || Path::new(s(&old["path"])) != dest
-            || rows(&identity(&dest)?)[1..] != *rows(&old["identity"])
+            || rows(&prior)[1..] != *rows(&old["identity"])
             || num(&probe(&dest)?["height"]) > num(&spec["height"])
         {
             return Err(CONFLICT);
@@ -824,7 +746,8 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
         backup = folder
             .join(format!(".{}.bak", s(&j["tag"])))
             .to_string_lossy()
-            .into_owned()
+            .into_owned();
+        upgrade = Some(prior);
     }
     let mut staged = vec![];
     let mut copies = vec![];
@@ -856,12 +779,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
         stat.mtime(),
         stat.mtime_nsec(),
     );
-    let _ = fsetxattr(
-        tmp.as_file(),
-        subscription_core::ORGANIZED_PATH,
-        receipt.as_bytes(),
-        XattrFlags::CREATE,
-    );
+    disk::mark(tmp.as_file(), subscription_core::ORGANIZED_PATH, &receipt);
     verify_install(
         show,
         &folder,
@@ -870,15 +788,12 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
         n,
         present,
     )?;
-    for (tmp, path) in staged {
-        tmp.persist_noclobber(path).map_err(|_| CONFLICT)?;
-    }
-    if backup.is_empty() {
-        tmp.persist_noclobber(&dest).map_err(|_| CONFLICT)?;
-    } else {
-        publish_upgrade(tmp, &dest, &backup, old)?;
-    }
-    let current = identity(&dest)?;
+    let current = disk::publish(
+        tmp,
+        &dest,
+        staged,
+        upgrade.as_ref().map(|prior| (Path::new(&backup), prior)),
+    )?;
     copies.push(json!([source, original, dest, current]));
     let mut prev = if old.is_object() {
         old.clone()
@@ -908,12 +823,17 @@ pub fn rollback(st: &mut Value, key: &str, n: i64) -> Result<()> {
     if busy(st, key).contains(&n)
         || target.parent() != Some(&folder)
         || backup.parent() != Some(&folder)
-        || rows(&identity(target)?)[1..] != *rows(&r["identity"])
-        || rows(&identity(backup)?)[1..] != *rows(&r["previous"]["identity"])
     {
         return Err("文件已变化或任务未结束");
     }
-    fs::rename(backup, target).map_err(io_error)?;
+    let current = identity(target)?;
+    let previous = identity(backup)?;
+    if rows(&current)[1..] != *rows(&r["identity"])
+        || rows(&previous)[1..] != *rows(&r["previous"]["identity"])
+    {
+        return Err("文件已变化或任务未结束");
+    }
+    disk::restore(backup, target, &previous, &current)?;
     st["history"][key][n.to_string()] = r["previous"].clone();
     let mut locked = rows(&v["locked"]).to_vec();
     locked.push(json!(n));

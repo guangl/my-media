@@ -4,7 +4,7 @@ use super::{Action, Item, disk::naming::release};
 use crate::infrastructure::{
     db::{Result, invalid},
     rpc::{
-        call,
+        compute,
         mymedia::organizer::v1::{
             Candidate, CompareRequest, CompareResponse, DestinationsRequest, DestinationsResponse,
             Group, Release,
@@ -73,7 +73,7 @@ async fn remote_names(base: &str, items: &[&Item]) -> Result<HashMap<String, Pat
             })
         })
         .collect::<Result<_>>()?;
-    let reply: DestinationsResponse = call(
+    let Some(reply) = compute::<_, DestinationsResponse>(
         base,
         DESTINATIONS,
         &DestinationsRequest {
@@ -82,7 +82,11 @@ async fn remote_names(base: &str, items: &[&Item]) -> Result<HashMap<String, Pat
         },
     )
     .await
-    .map_err(ConnectError::unavailable)?;
+    .map_err(ConnectError::unavailable)?
+    else {
+        // An empty override map makes disk::plan use the pinned naming rules.
+        return Ok(HashMap::new());
+    };
     if reply.paths.len() != items.len() {
         return Err(malformed());
     }
@@ -179,9 +183,13 @@ async fn remote_compare(base: &str, groups: &mut [Value]) -> Result<()> {
             .collect(),
         ..Default::default()
     };
-    let response: CompareResponse = call(base, COMPARE, &request)
+    let Some(response) = compute::<_, CompareResponse>(base, COMPARE, &request)
         .await
-        .map_err(ConnectError::unavailable)?;
+        .map_err(ConnectError::unavailable)?
+    else {
+        compare(groups);
+        return Ok(());
+    };
     if response.groups.len() != groups.len() {
         return Err(malformed());
     }

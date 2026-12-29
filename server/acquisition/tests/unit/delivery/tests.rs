@@ -1,10 +1,11 @@
 use super::{
     AMBIGUOUS, CONFLICT, IO, Prepared, Work, anime_files, candidate, checked, directory, feature,
     files, filter_extras, filter_sample, guard, identity, inspect, install, inventory, mark_movie,
-    mount, organized_movie, persist_replacement, prepare_archive, probe, publish_upgrade, replace,
-    rollback, root, stage, validate_sample, verify_copy, verify_install,
+    mount, organized_movie, prepare_archive, probe, rollback, root, validate_sample,
+    verify_install,
 };
 use crate::{Acquisition, playback::tests::tool, s, support::with_env};
+use media_organizer_core::disk::delivery::{publish, replace, stage, verify_copy};
 use rustix::fs::{XattrFlags, setxattr};
 use serde_json::{Value, json};
 use std::{
@@ -443,13 +444,15 @@ fn archive_workers_wait_for_active_jobs_drop_stale_results_and_handle_disconnect
         binding: json!(["old"]),
         worker,
     });
-    Arc::make_mut(&mut *service.state.write().unwrap())["jobs"] =
+    Arc::make_mut(&mut *service.state.write().unwrap()).data["jobs"] =
         json!({"old":{"state":"核验文件"}});
     let poll = || prepare_archive(&service, &show, &job);
     assert!(poll().unwrap().is_none());
-    Arc::make_mut(&mut *service.state.write().unwrap())["jobs"]["old"]["_manual"] = json!(true);
+    Arc::make_mut(&mut *service.state.write().unwrap()).data["jobs"]["old"]["_manual"] =
+        json!(true);
     assert!(poll().unwrap().is_none());
-    Arc::make_mut(&mut *service.state.write().unwrap())["jobs"]["old"]["state"] = json!("完成");
+    Arc::make_mut(&mut *service.state.write().unwrap()).data["jobs"]["old"]["state"] =
+        json!("完成");
     tx.send(Err(IO)).unwrap();
     assert!(poll().unwrap().is_none());
     assert_eq!(
@@ -587,6 +590,12 @@ esac"#
         );
         assert_eq!(install(&show, &job, &old, None), Err(CONFLICT));
         prober(base, &smaller);
+        let occupied = dest.with_file_name(".tag.bak");
+        fs::write(&occupied, b"keep").unwrap();
+        assert_eq!(install(&show, &job, &old, None), Err(CONFLICT));
+        assert_eq!(fs::read(&occupied).unwrap(), b"keep");
+        assert_eq!(fs::metadata(dest).unwrap().len(), 400);
+        fs::remove_file(occupied).unwrap();
         let receipt = install(&show, &job, &old, None).unwrap();
         assert_eq!(fs::metadata(dest).unwrap().len(), 600);
         assert_eq!(fs::metadata(s(&receipt["backup"])).unwrap().len(), 400);
@@ -631,20 +640,18 @@ fn copy_and_replacement_revalidate_both_links_before_publication() {
         write(&dest, 20);
         write(&backup, 21);
         let before = identity(&dest).unwrap();
-        let publish = || persist_replacement(stage(&src, &dest).unwrap(), &dest, &before, &backup);
-        assert_eq!(publish(), Err(CONFLICT));
-        fs::rename(&dest, &backup).unwrap();
-        write(&dest, 22);
-        assert_eq!(publish(), Err(CONFLICT));
-        assert_eq!(
-            publish_upgrade(
+        let upgrade = || {
+            publish(
                 stage(&src, &dest).unwrap(),
                 &dest,
-                backup.to_str().unwrap(),
-                &json!({"identity":&before.as_array().unwrap()[1..]})
-            ),
-            Err(CONFLICT)
-        );
+                vec![],
+                Some((&backup, &before)),
+            )
+        };
+        assert_eq!(upgrade(), Err(CONFLICT));
+        fs::rename(&dest, &backup).unwrap();
+        write(&dest, 22);
+        assert_eq!(upgrade(), Err(CONFLICT));
         assert_eq!(fs::metadata(dest).unwrap().len(), 22);
         assert_eq!(identity(&backup).unwrap(), before);
     })

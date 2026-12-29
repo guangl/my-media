@@ -111,7 +111,7 @@ def web_graph(*, by_file=False):
     return graph
 
 
-def verify_portable_workspace(directory, *, shared_core=None):
+def verify_portable_workspace(directory):
     """Resolve workspace inheritance, package aliases, targets and real paths via Cargo."""
     root = directory.resolve()
     graph = json.loads(subprocess.check_output(
@@ -124,12 +124,6 @@ def verify_portable_workspace(directory, *, shared_core=None):
         paths.extend(target["src_path"] for target in package["targets"])
         for dep in package["dependencies"]:
             if not dep.get("path"):
-                continue
-            # The subscription delivery adapter reuses the same naming planner
-            # as the host. Its own core must remain usable without the planner.
-            if (shared_core is not None and package["name"] == "mymedia-subscriptions"
-                    and dep["name"] == "media-organizer-core"
-                    and Path(dep["path"]).resolve() == shared_core):
                 continue
             paths.append(dep["path"])
     for path in paths:
@@ -171,11 +165,41 @@ class ModuleBoundaries(unittest.TestCase):
                         r'|/api/v2/torrents/|\["(?:_swap|_rejected)"\]'
                     ))
 
-    def test_cargo_resolves_only_service_targets_and_the_shared_delivery_planner(self):
+    def test_subtitle_service_cannot_call_translation_or_receive_its_credentials(self):
+        service = ROOT / "server/subtitles"
+        for source in ("src", "core/src"):
+            for path in (service / source).rglob("*.rs"):
+                self.assertNotRegex(
+                    path.read_text(),
+                    r"MYMEDIA_TRANSLATION_|MYMEDIA_SUBTITLES_OUTPUT_TOKEN|TranslationService/|mymedia\.translation\.",
+                    str(path),
+                )
+        tools = (ROOT / "deploy/compose.tools.yaml").read_text()
+        subtitles = re.search(r"(?m)^  subtitles:\s*\n((?:    .*\n|\n)*)", tools)
+        self.assertIsNotNone(subtitles)
+        self.assertNotRegex(subtitles[1], r"MYMEDIA_(?:TRANSLATION_|SUBTITLES_OUTPUT_)")
+
+    def test_subscription_publication_uses_the_local_organizer(self):
+        source = ROOT / "server/acquisition/src"
+        for name in ("delivery.rs", "quality.rs", "quality/cleanup.rs", "quality/subtitles.rs"):
+            self.assertNotRegex(
+                (source / name).read_text(),
+                r"\b(?:hard_link|rename|renameat2?|unlinkat|remove_file|remove_dir(?:_all)?|"
+                r"create_dir(?:_all)?|persist(?:_noclobber)?|fsetxattr|set_permissions)\s*\("
+                r"|\b(?:fs|io)::(?:write|copy)\s*\(|\bNamedTempFile::new",
+                name,
+            )
+        for name in ("Dockerfile", "compose.yaml", ".github/workflows/ci.yml", "ci/image.sh", "ci/release-image.sh"):
+            self.assertNotRegex(
+                (ROOT / "server/subscriptions" / name).read_text(),
+                r"mymedia-organizer|\.\./organizer|--from=organizer|--build-context\s+organizer",
+                name,
+            )
+
+    def test_cargo_resolves_only_service_targets_inside_each_repository(self):
         for service in SERVICES:
             with self.subTest(service=service):
-                planner = ROOT / "server/organizer/core" if service == "subscriptions" else None
-                verify_portable_workspace(ROOT / "server" / service, shared_core=planner)
+                verify_portable_workspace(ROOT / "server" / service)
 
     def test_portability_check_rejects_external_target_and_renamed_optional_adapter(self):
         with tempfile.TemporaryDirectory() as tmp:

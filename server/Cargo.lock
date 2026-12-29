@@ -2115,7 +2115,6 @@ dependencies = [
  "connectrpc",
  "connectrpc-build",
  "ferrous-opencc",
- "media-organizer-core",
  "regex",
  "reqwest",
  "roxmltree",

@@ -6,13 +6,73 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.client import RemoteDisconnected
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 import psycopg
 from harness import choose, collect_coverage, server, url, wait_for, wait_for_idle_library
+from protobuf_wire import text
+from subscription_timing import movie
+
+
+def check_remote_preview(db, root):
+    """Recompute a pure preview only for an outage. Refuse an unsafe successful reply."""
+    calls = []
+
+    class Organizer(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            assert self.path == "/mymedia.organizer.v1.OrganizerService/Destinations"
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            assert str(root).encode() not in body
+            calls.append(self.path)
+            if len(calls) == 1:
+                self.send_error(503)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/proto")
+            self.end_headers()
+            self.wfile.write(text(1, "../unsafe"))
+
+    folder = root / "media" / "preview"
+    folder.mkdir()
+    original = folder / "Example.mkv"
+    movie(original)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Organizer) as site:
+        Thread(target=site.serve_forever, daemon=True).start()
+        with server(root, 1, MYMEDIA_AUTO_ORGANIZE="0", MYMEDIA_AUTO_IMPORT="0",
+                    MYMEDIA_ORGANIZER_URL=f"http://127.0.0.1:{site.server_port}") as api:
+            lib = api("CreateLibrary", dict(name="Preview", kind="movie", roots=[str(folder)],
+                                            language="zh-CN", provider="local"))["id"]
+            wait_for(api, "completed")
+            wait_for_idle_library(db, lib)
+            api("UpdateLibrary", dict(id=lib, naming="Movies/{title}{clean}", cron="", idleOnly=False))
+            wait_for_idle_library(db, lib)
+            item, rev = db.execute(
+                "SELECT id::text,revision FROM mymedia.catalog_item WHERE library_id=%s", (lib,)
+            ).fetchone()
+            body = dict(action="move", scope="version", root=0, items=[dict(id=item, revision=rev)])
+            req = Request(api.base + "/manage/files/" + lib, json.dumps(body).encode(),
+                          {"Content-Type": "application/json"})
+            with urlopen(req, timeout=5) as reply:
+                [entry] = json.load(reply)["files"]
+                assert Path(entry["target"]) == folder / "Movies" / original.name, entry
+            try:
+                with urlopen(req, timeout=5):
+                    raise AssertionError("unsafe organizer path accepted")
+            except HTTPError as error:
+                assert error.code == 502, (error.code, error.read())
+            assert len(calls) == 2 and original.is_file() and not (folder / "Movies").exists()
+        site.shutdown()
+    print("Outage recovered locally, unsafe path rejected, preview left the movie unchanged")
+
+
 
 with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
     if (
@@ -488,7 +548,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                              ON r.item_id=c.id AND r.watch_key=mymedia.watch_key(c.library_id,c.path)
                              WHERE c.id=%s""", (item["id"],)).fetchone() == (0.5,)
         data = root / "1"
-        subprocess.run([Path(__file__).resolve().parents[1] / "server/target/debug/mymedia", "--sync-layout"],
+        binary = os.getenv("MYMEDIA_TEST_SERVER_BIN") or Path(__file__).resolve().parents[1] / "server/target/debug/mymedia"
+        subprocess.run([binary, "--sync-layout"],
                        env=dict(os.environ, MYMEDIA_DATA_DIR=str(data), MYMEDIA_DATABASE_URL=url,
                                 MYMEDIA_MEDIA_ROOT=str(root / "media")), check=True)
         directory = data / "libraries" / lib
@@ -1139,3 +1200,5 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     save()
                 browser.close()
             print("Web deletion scope and unverified receipt recovery OK")
+
+    check_remote_preview(db, root)

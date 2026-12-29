@@ -1,6 +1,6 @@
-//! One probe result per call. A configured backend must succeed before a report can be persisted.
+//! One probe result per call. Use the local analyzer only if the peer is unavailable.
 use crate::infrastructure::rpc::{
-    call,
+    compute,
     mymedia::inspector::v1::{
         InspectRequest, InspectResponse, MatchSamplesRequest, MatchSamplesResponse,
         Region as WireRegion, Sample,
@@ -52,7 +52,9 @@ async fn resolve(
         hdr10_plus: options.hdr10_plus,
         ..Default::default()
     };
-    let response: InspectResponse = call(base, METHOD, &request).await?;
+    let Some(response) = compute::<_, InspectResponse>(base, METHOD, &request).await? else {
+        return Ok(analyze(data, stderr, options));
+    };
     decode(response, options)
 }
 
@@ -117,7 +119,9 @@ async fn compare(
             .collect(),
         ..Default::default()
     };
-    let response: MatchSamplesResponse = call(base, MATCH, &request).await?;
+    let Some(response) = compute::<_, MatchSamplesResponse>(base, MATCH, &request).await? else {
+        return Ok(samples::match_samples(source, candidates));
+    };
     if response.matches.len() != candidates.len() {
         return Err("媒体检测服务返回的比对结果数量不符");
     }

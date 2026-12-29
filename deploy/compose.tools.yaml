@@ -16,9 +16,6 @@ services:
     build: ../server/subtitles
     environment:
       MYMEDIA_OPENSUBTITLES_API_KEY: ${MYMEDIA_OPENSUBTITLES_API_KEY:-}
-      MYMEDIA_SUBTITLES_OUTPUT_TOKEN: ${MYMEDIA_SUBTITLES_OUTPUT_TOKEN:-}
-      MYMEDIA_TRANSLATION_URL: ${MYMEDIA_TRANSLATION_URL:-}
-      MYMEDIA_TRANSLATION_TOKEN: ${MYMEDIA_TRANSLATION_TOKEN:-}
   mymedia:
     depends_on: [inspector, organizer, subtitles]
     environment:

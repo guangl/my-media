@@ -1,4 +1,4 @@
-"""Minimal protobuf wire helpers for loopback Connect fixtures using varints and bytes."""
+"""Minimal protobuf wire helpers for loopback Connect fixtures using varints, fixed64 and bytes."""
 from collections.abc import Iterator
 
 
@@ -45,6 +45,11 @@ def fields(data: bytes) -> Iterator[tuple[int, bytes | int]]:
         assert number > 0
         if wire == 0:
             yield number, read()
+        elif wire == 1:
+            end = cursor + 8
+            assert end <= len(data), "truncated fixed64"
+            yield number, data[cursor:end]
+            cursor = end
         elif wire == 2:
             size = read()
             end = cursor + size

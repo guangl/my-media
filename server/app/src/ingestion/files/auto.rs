@@ -1,6 +1,7 @@
 use super::{Action, Confirm, Intent, Selection, execute, prepare, save};
 use crate::infrastructure::db::condition::expr;
-use crate::library::auto_import;
+use crate::library::{auto_import, subscription_root};
+use crate::subscriptions::host;
 use crate::{infrastructure::db, infrastructure::db::Database, infrastructure::db::TupleRow};
 use diesel::{
     OptionalExtension, sql_query,
@@ -10,6 +11,7 @@ use diesel_async::{AsyncPgConnection, RunQueryDsl};
 use media_organizer_core::naming;
 use serde_json::{Value, json};
 use std::{
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -132,16 +134,33 @@ pub(in crate::ingestion) async fn await_title(
     Ok(())
 }
 
+// A scan can observe a published file before the writer commits its receipt.
+// Keep the existing durable intake request until that exact version is known.
+async fn delivered(root: String, path: String, fp: String) -> Option<bool> {
+    let Some(owner) = host::local() else {
+        return Some(false);
+    };
+    tokio::task::spawn_blocking(move || {
+        if !subscription_root(Path::new(&root)) {
+            return Some(false);
+        }
+        Some(owner.organized_paths()?.contains(&root, &path, &fp))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 // Only newly inserted rows can enter this stage. A move retains the catalog ID,
 // so neither its watch notification nor undo creates another intake job.
-async fn intake(pool: &db::Db) -> db::Result<bool> {
+async fn intake(pool: &db::Db, deferred: &mut Vec<String>) -> db::Result<bool> {
     let row = sql_query(db::projection::render(
-        "SELECT c.library_id, c.id, c.revision, array_position(l.roots,c.root)-1 AS dest,c.fingerprint
+        "SELECT c.library_id, c.id, c.revision, array_position(l.roots,c.root)-1 AS dest,c.fingerprint,c.root,c.path
       FROM mymedia.catalog_item c JOIN mymedia.library l ON c.library_id=l.id
       LEFT JOIN mymedia.organize_attempt a ON a.item_id=c.id AND a.fingerprint=c.fingerprint
       WHERE ((c.refresh_at<=now() AND c.note=@{pending_intake})
           OR (a.result=@{await_title} AND (NOT $1 OR @{intake_ready:c})))
-      AND c.claim IS NULL
+      AND c.claim IS NULL AND c.id<>ALL($2::uuid[])
       AND NOT c.removed AND NOT c.held AND NOT l.retired AND c.missing_since IS NULL
       AND c.root=ANY(l.roots) AND NOT c.root=ANY(l.unavailable)
       AND NOT EXISTS(SELECT FROM mymedia.scan WHERE library_id=l.id AND status='running')
@@ -150,15 +169,35 @@ async fn intake(pool: &db::Db) -> db::Result<bool> {
       ORDER BY c.refresh_at,c.id LIMIT 1",
     ))
     .bind::<Bool, _>(organize_new())
+    .bind::<Array<Text>, _>(&*deferred)
     .get_result::<TupleRow>(&mut *db::connection(pool).await?)
     .await
     .optional()
     .map_err(db::offline)?;
     let Some(row) = row else { return Ok(false) };
-    let (lib, id, rev, root, fp): (String, String, i64, usize, String) =
-        serde_json::from_value(row.data).map_err(db::offline)?;
+    let (lib, id, rev, root, fp, mount, path): (
+        String,
+        String,
+        i64,
+        usize,
+        String,
+        String,
+        String,
+    ) = serde_json::from_value(row.data).map_err(db::offline)?;
     let mut reason = String::new();
-    if organize_new() {
+    let organize = if organize_new() {
+        match delivered(mount, path, fp.clone()).await {
+            Some(found) => !found,
+            None => {
+                // Keep the durable request, but let other libraries progress this round.
+                deferred.push(id);
+                return Ok(true);
+            }
+        }
+    } else {
+        false
+    };
+    if organize {
         let intent = single_file(Action::Move, "intake", root, &id, rev);
         match stage(pool, &lib, intent).await {
             Ok(plan) => {
@@ -187,7 +226,7 @@ async fn intake(pool: &db::Db) -> db::Result<bool> {
     sql_query(db::projection::render("WITH finished AS (
         DELETE FROM mymedia.organize_attempt WHERE item_id=$1::uuid AND fingerprint=$3 AND result=@{await_title}
         ) UPDATE mymedia.catalog_item SET note='',revision=revision+1
-        WHERE id=$1::uuid AND note=@{pending_intake} AND NOT removed AND revision>=$2
+        WHERE id=$1::uuid AND note=@{pending_intake} AND NOT removed AND revision>=$2 AND fingerprint=$3
         AND NOT EXISTS(SELECT FROM mymedia.file_plan WHERE library_id=catalog_item.library_id AND status='running')"))
         .bind::<Text,_>(id).bind::<BigInt,_>(rev).bind::<Text,_>(fp)
         .execute(&mut db::connection(pool).await?).await.map_err(db::offline)?;
@@ -201,8 +240,9 @@ pub(crate) async fn monitor(database: Arc<Database>) {
         let Ok(pool) = database.ready().await else {
             continue;
         };
+        let mut deferred = Vec::new();
         for _ in 0..32 {
-            match intake(pool).await {
+            match intake(pool, &mut deferred).await {
                 Ok(true) => (),
                 Ok(false) => break,
                 Err(_) => {

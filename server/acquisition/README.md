@@ -6,7 +6,8 @@
 - [状态存储](src/state.rs)独占原状态文件和锁，原子替换后才发布新快照。[命令](src/commands.rs)处理订阅变更。[番剧](src/anime.rs)管理周历缓存、刷新时间和自动续订。
 - [服务调用](src/gateways.rs)选择本轮可用的元数据和翻译能力，验证服务地址，附加令牌并处理 RPC 响应。
 - [调度](src/scheduler.rs)判断缺集、暂停、库存和并发名额，向[订阅模块](../subscriptions/src/lib.rs)查询候选。[下载管理](src/downloads.rs)提交任务，[恢复](src/recovery.rs)负责换源、备用任务和重启对账。
-- [交付](src/delivery.rs)核实源文件并调用整理核心库，保存回执后再通知扫描器。[清理](src/quality/cleanup.rs)核实归属。
+- [交付](src/delivery.rs)核实下载来源和授权目录，[清理](src/quality/cleanup.rs)判断文件归属。[整理核心库](../organizer/core/src/disk/delivery.rs)执行暂存、发布、升级替换、回滚和清理。主服务保存回执后通知扫描器。
+- [回执索引](src/state.rs)按已提交的状态版本延迟构建。扫描与自动整理直接核对相对路径、文件号、大小和修改时间。写入尚未完成时保留对应版本的待整理记录，下轮核实后再决定是否移动。
 
 ## 部署与迁移
 

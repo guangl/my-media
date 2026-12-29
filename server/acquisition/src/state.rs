@@ -2,11 +2,12 @@
 use crate::{Result, delivery, entries, merge, migration, model};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::Write,
     path::{Path as FilePath, PathBuf},
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -35,6 +36,41 @@ impl Drop for StateLock {
 }
 
 pub(crate) type Relocated = dyn Fn(&Value) -> Result<bool> + Send + Sync;
+// Each committed revision owns its own immutable receipt index. Most
+// revisions are never scanned, so build it only on first use.
+#[cfg_attr(test, derive(Clone))]
+pub(crate) struct Revision {
+    pub(crate) data: Value,
+    deliveries: OnceLock<Arc<DeliveryIndex>>,
+}
+
+impl Revision {
+    fn new(data: Value) -> Self {
+        Self {
+            data,
+            deliveries: OnceLock::new(),
+        }
+    }
+}
+
+pub struct DeliveryIndex(HashSet<String>);
+
+impl DeliveryIndex {
+    pub fn contains(&self, root: &str, path: &str, version: &str) -> bool {
+        let Some(key) = subscription_core::path_key(version) else {
+            return false;
+        };
+        let Some(relative) = FilePath::new(path)
+            .strip_prefix(root)
+            .ok()
+            .and_then(FilePath::to_str)
+        else {
+            return false;
+        };
+        self.0.contains(&format!("{key}:{relative}"))
+    }
+}
+
 pub struct Acquisition {
     pub(crate) relocated: Box<Relocated>,
     pub(crate) path: PathBuf,
@@ -43,7 +79,7 @@ pub struct Acquisition {
     pub(crate) token: String,
     pub(crate) preview: bool,
     pub(crate) private: bool,
-    pub(crate) state: RwLock<Arc<Value>>,
+    pub(crate) state: RwLock<Arc<Revision>>,
     pub(crate) writer: Mutex<()>,
     pub(crate) wake: mpsc::SyncSender<()>,
     pub(crate) stopping: AtomicBool,
@@ -84,7 +120,8 @@ impl Acquisition {
     }
 
     pub fn saved_details(&self, show: &Value) -> Option<Value> {
-        let state = self.state.read().ok()?.clone();
+        let revision = self.state.read().ok()?.clone();
+        let state = &revision.data;
         let identity = subscription_core::identity(show);
         let (key, _) = entries(&state["shows"])
             .find(|(_, v)| v["kind"] != "av" && subscription_core::identity(v) == identity)?;
@@ -162,7 +199,7 @@ impl Acquisition {
                 token: _token,
                 preview,
                 private,
-                state: RwLock::new(Arc::new(state)),
+                state: RwLock::new(Arc::new(Revision::new(state))),
                 writer: Mutex::new(()),
                 wake,
                 stopping: AtomicBool::new(false),
@@ -178,17 +215,41 @@ impl Acquisition {
     pub fn stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
     }
-    pub(crate) fn revision(&self) -> Arc<Value> {
+    pub(crate) fn revision(&self) -> Arc<Revision> {
         self.state.read().unwrap().clone()
     }
     pub(crate) fn read(&self) -> Value {
-        (*self.revision()).clone()
+        self.revision().data.clone()
     }
+    /// A writer can have published the file but not yet committed its
+    /// receipt. In that case the caller must defer movement and retry.
+    pub fn organized_paths(&self) -> Option<Arc<DeliveryIndex>> {
+        let guard = self.writer.try_lock().ok()?;
+        let revision = self.revision();
+        drop(guard);
+        let index = revision.deliveries.get_or_init(|| {
+            let mut paths = HashSet::new();
+            for (_, history) in entries(&revision.data["history"]) {
+                for (_, item) in entries(history) {
+                    let Some(relative) = item["_organized"].as_str() else {
+                        continue;
+                    };
+                    let Some(key) = subscription_core::history_key(&item["identity"]) else {
+                        continue;
+                    };
+                    paths.insert(format!("{key}:{relative}"));
+                }
+            }
+            Arc::new(DeliveryIndex(paths))
+        });
+        Some(index.clone())
+    }
+
     // Called only by a serialized writer. Publish after durable replacement.
     pub(crate) fn commit(&self, st: &Value) -> Result<()> {
         write_json(&self.path, st)?;
         // Build and release large JSON trees outside the publication lock.
-        let next = Arc::new(st.clone());
+        let next = Arc::new(Revision::new(st.clone()));
         let previous = std::mem::replace(&mut *self.state.write().unwrap(), next);
         drop(previous);
         Ok(())

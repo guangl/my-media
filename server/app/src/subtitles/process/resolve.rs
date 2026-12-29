@@ -62,6 +62,7 @@ struct LibrarySources<'a> {
     pool: &'a db::Db,
     task: &'a Task,
     inspector: &'a mut timing::Inspector,
+    export_selected: bool,
 }
 impl Sources for LibrarySources<'_> {
     fn inspector(&self) -> &Inspector {
@@ -78,7 +79,15 @@ impl Sources for LibrarySources<'_> {
         local: Option<Track>,
         policy: &mut Translation,
     ) -> Work<Option<(Track, String)>> {
-        discover::find(self.pool, self.task, local, self.inspector, policy).await
+        discover::find(
+            self.pool,
+            self.task,
+            local,
+            self.inspector,
+            policy,
+            &mut self.export_selected,
+        )
+        .await
     }
     async fn transcribe(&mut self) -> Work<Vec<Cue>> {
         self.task.stage(self.pool, "本地音轨转写").await?;
@@ -99,16 +108,13 @@ pub(super) async fn produce(
         language: &t.language,
         stale: STALE,
     };
-    let (mut track, source) = policy
-        .resolve(
-            &mut LibrarySources {
-                pool,
-                task: t,
-                inspector,
-            },
-            translation_policy(t),
-        )
-        .await?;
+    let mut sources = LibrarySources {
+        pool,
+        task: t,
+        inspector,
+        export_selected: false,
+    };
+    let (mut track, source) = policy.resolve(&mut sources, translation_policy(t)).await?;
     let mut reviewed = false;
     if track.needs_translation(t.private_media(), || {
         library::private_auto_captions(&t.root)
@@ -120,6 +126,9 @@ pub(super) async fn produce(
     let offset = track.check.offset;
     let content = render::subtitle(t, &track.cues, offset).await?;
     let content = captions::localized(&content, false, &t.language);
+    if sources.export_selected {
+        discover::export_selected(t, &content).await?;
+    }
     let review = if reviewed { " · 已复核译文" } else { "" };
     Ok((
         content,

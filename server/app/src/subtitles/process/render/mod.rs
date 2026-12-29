@@ -47,7 +47,9 @@ async fn render(
             .collect(),
         ..Default::default()
     };
-    let response: RenderResponse = rpc::call(url, METHOD, &request).await?;
+    let Some(response) = rpc::compute::<_, RenderResponse>(url, METHOD, &request).await? else {
+        return render_text(cues, duration, offset);
+    };
     verify_rendered(cues, duration, offset, response.count, &response.srt)?;
     Ok(response.srt)
 }

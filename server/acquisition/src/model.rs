@@ -1,12 +1,40 @@
 use crate::project;
 use crate::{Result, entries, id, merge, num, remove, rows, s};
+use mymedia_subscriptions::model as subscription;
 #[cfg(test)]
 pub(crate) use mymedia_subscriptions::model::code;
 pub(crate) use mymedia_subscriptions::model::{
-    PERSONAL, RULES, build, date, feed, matches, name, normalize_feeds, upcoming, validate,
+    PERSONAL, RULES, date, feed, matches, normalize_feeds, upcoming,
 };
 use regex::Regex;
 use serde_json::{Value, json};
+
+pub fn name(show: &Value) -> String {
+    media_organizer_core::intake::title(s(&show["kind"]), s(&show["title"]))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+// Directory component limits apply after the organizer strips legacy
+// year and provider suffixes. Keep display titles intact for the catalogue.
+fn check_destination(show: &Value) -> Result<()> {
+    if name(show).is_empty() {
+        return Err("无效的订阅");
+    }
+    Ok(())
+}
+
+pub fn build(row: &Value, backup: bool, private: bool) -> Result<Value> {
+    let show = subscription::build(row, backup, private)?;
+    check_destination(&show)?;
+    Ok(show)
+}
+
+pub fn validate(show: &Value) -> Result<()> {
+    subscription::validate(show)?;
+    check_destination(show)
+}
+
 pub fn active(j: &Value) -> bool {
     !matches!(s(&j["state"]), "取消" | "完成")
 }

@@ -222,33 +222,10 @@ pub(super) fn proof(tag: &str, j: &Value, r: &Value) -> Option<[u64; 4]> {
 }
 
 impl Acquisition {
-    // Filesystems without user xattrs use the same path receipt over the
-    // local command. Wait for any publication already holding the writer lock.
-    pub(super) fn organized_paths(&self, keys: &Value) -> Value {
-        let _guard = self.writer.lock().unwrap();
-        let state = self.revision();
-        drop(_guard);
-        let mut paths = json!({});
-        for (_, history) in entries(&state["history"]) {
-            for (_, item) in entries(history) {
-                let Some(relative) = item["_organized"].as_str() else {
-                    continue;
-                };
-                let Some(key) = subscription_core::history_key(&item["identity"]) else {
-                    continue;
-                };
-                if keys.get(&key).is_some() {
-                    paths[key] = json!(relative);
-                }
-            }
-        }
-        paths
-    }
-
     pub fn snapshot(&self, b: &Value) -> Value {
         // Project one consistent revision. Release the read lock before any
         // downloader, provider or personal-feed operation can block a writer.
-        let mut out = self.project_state(&self.revision(), b);
+        let mut out = self.project_state(&self.revision().data, b);
         for k in ["movie", "series"] {
             let mut label = format!(
                 "{} · {}",

@@ -320,27 +320,22 @@ async fn initialize(
         .collect()
 }
 
-// A volume without extended attributes can still return final paths over
-// RPC. Only query new files on subscription mounts, before taking a DB lease.
+// Read a single committed revision without queuing behind provider calls.
+// If a writer is active, the intake worker must check again before moving.
 async fn resolve_deliveries(root: &str, rows: &mut [Value]) {
-    let keys = rows
-        .iter()
-        .filter(|row| row["organized"] == false)
-        .filter_map(|row| subscription_core::path_key(row["fp"].as_str()?))
-        .map(|key| (key.to_owned(), Value::Bool(true)))
-        .collect::<serde_json::Map<_, _>>();
-    if keys.is_empty() {
+    if !rows.iter().any(|row| row["organized"] == false) {
         return;
     }
-    let Some(paths) = crate::subscriptions::exchange("organizedPaths", Value::Object(keys)).await
-    else {
+    let Some(owner) = crate::subscriptions::host::local() else {
+        return;
+    };
+    let Ok(Some(index)) = tokio::task::spawn_blocking(|| owner.organized_paths()).await else {
         return;
     };
     for row in rows.iter_mut().filter(|row| row["organized"] == false) {
-        if let Some(key) = row["fp"].as_str().and_then(subscription_core::path_key)
-            && let Some(relative) = paths[key].as_str()
-            && let Some(path) = row["path"].as_str()
-            && Path::new(path).strip_prefix(root) == Ok(Path::new(relative))
+        if let Some(path) = row["path"].as_str()
+            && let Some(version) = row["fp"].as_str()
+            && index.contains(root, path, version)
         {
             row["organized"] = json!(true);
         }

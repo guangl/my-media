@@ -5,6 +5,7 @@ use crate::{
     downloads::{self, Qb},
     entries, feeds, id, merge, model, now, num, project, releases, remove, rows, s,
 };
+use media_organizer_core::disk::delivery as disk;
 use regex::Regex;
 #[cfg(not(test))]
 use rustix::fs::statvfs;
@@ -498,7 +499,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         if identity(&src)? != rows(&st["_revisions"][k]).last().unwrap()["original"] {
             return Err("备份已变动，无法恢复");
         }
-        let new = delivery::replace(
+        let new = disk::replace(
             &src,
             &path,
             &prior,
@@ -617,7 +618,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     };
     verify_replacement(op, &j, &src, &checked)?;
     delivery::mark_movie(&show, tmp.as_file());
-    let new = delivery::replace_staged(tmp, &path, &prior, &backup)?;
+    let new = disk::replace_staged(tmp, &path, &prior, &backup)?;
     cleanup::published(st, &j, library_kind, json!([&src, checked, &path, new]));
     let outcome = if automatic {
         finish(st, k, "已升级", true)
