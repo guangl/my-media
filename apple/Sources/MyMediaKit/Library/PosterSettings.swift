@@ -69,6 +69,12 @@ struct PosterLayout: Codable, Equatable {
     ]
   }
 
+  // The favorites preview and the full filmography share three columns on iPhone.
+  static func favoriteColumns(compact: Bool, spacing: CGFloat, minimumWidth: Int?) -> [GridItem] {
+    PosterLayout(count: compact ? 3 : 0).columns(
+      grid: true, spacing: spacing, themeWidth: minimumWidth)
+  }
+
   static func key(_ address: String, library: String) -> String {
     "MyMedia.posters." + address + "/" + library
   }

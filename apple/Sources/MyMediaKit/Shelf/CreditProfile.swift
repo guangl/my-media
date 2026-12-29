@@ -108,10 +108,16 @@ struct CreditFilterForm: View {
 struct CreditProfile: View {
   let store: ShelfStore
   let person: Favorite
-  var actress: ActressCredit? = nil
+  var actress: ActressCredit?
   var favoritePortrait: ActressPortrait?
   var fetchPage:
     (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
+  #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compact: Bool { sizeClass == .compact }
+  #else
+    private var compact: Bool { false }
+  #endif
   @State private var pages = CatalogPages()
   @State private var filtering = false
   @State private var loadedFilters: [String] = []
@@ -182,14 +188,14 @@ struct CreditProfile: View {
         if !pages.items.isEmpty || (!loading && !failed) {
           CreditRows(
             client: store.client, person: person, role: selectedRole,
-            items: items, loading: loading, actress: actress)
+            items: items, loading: loading, actress: actress, compact: compact)
         }
         if failed {
           MediaRetry("重新加载") { retry += 1 }
         } else if loading {
           MediaLoading().frame(maxWidth: .infinity)
         }
-      }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
+      }.padding(compact ? 16 : 24).frame(maxWidth: .infinity, alignment: .leading)
     }.onChange(of: kind) { role = "" }.mediaPage().navigationTitle(person.displayName)
       .mediaPanelTheme()
       .task(id: [
@@ -278,7 +284,9 @@ struct CreditRows: View {
   let role: String
   let items: [Clip]
   var loading = false
-  var actress: ActressCredit? = nil
+  var actress: ActressCredit?
+  var compact = false
+
   nonisolated static func groups(_ items: [Clip]) -> [[Clip]] {
     var indices = [String: Int]()
     var groups = [[Clip]]()
@@ -311,7 +319,8 @@ struct CreditRows: View {
       MediaEmptyState("暂无匹配作品", systemImage: "film").frame(maxWidth: .infinity)
     }
     LazyVGrid(
-      columns: [GridItem(.adaptive(minimum: 145), spacing: 16, alignment: .top)], spacing: 22
+      columns: PosterLayout.favoriteColumns(compact: compact, spacing: 16, minimumWidth: 145),
+      spacing: compact ? 16 : 22
     ) {
       ForEach(Self.groups(matches), id: \.first?.id) { group in
         if let item = group.first { tile(item, group: group) }
@@ -340,11 +349,12 @@ struct CreditRows: View {
               ).padding(6)
             }
           }
-          Text(item.series.isEmpty ? item.title : item.series).font(.headline).lineLimit(2)
+          Text(item.series.isEmpty ? item.title : item.series)
+            .font(compact ? .subheadline.weight(.semibold) : .headline).lineLimit(2)
           Text(
             ([String(item.detail("date").prefix(4)), item.detail("rating")] + labels)
               .filter { !$0.isEmpty }.joined(separator: " · ")
-          ).font(.subheadline).foregroundStyle(.secondary)
+          ).font(compact ? .caption : .subheadline).foregroundStyle(.secondary)
         }
       }.buttonStyle(MediaCardButtonStyle())
       ForEach(others, id: \.self) { other in

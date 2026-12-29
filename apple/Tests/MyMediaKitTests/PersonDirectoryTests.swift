@@ -289,3 +289,91 @@ import Testing
   person.kind = "work"
   #expect(person.lookupURL == nil)
 }
+
+@Test func favoritePreviewGroupsVerifiedCreditsWithoutFetchingMorePages() async throws {
+  let person = Favorite.with {
+    $0.kind = "person"
+    $0.name = "林遥"
+    $0.tmdbPersonID = "42"
+  }
+  let items = (0...8).map { index in
+    Clip.with {
+      $0.id = "clip-\(index)"
+      $0.provider = "tmdb"
+      $0.workKey = index < 3 ? "series" : "work-\(index)"
+      $0.fields = [
+        .with {
+          $0.key = "actors"
+          $0.value = "林遥"
+        },
+        .with {
+          $0.key = "_credits"
+          $0.value =
+            index == 0
+            ? #"[{"id":"7","name":"林遥","role":"actors"}]"#
+            : #"[{"id":"42","name":"林遥","role":"actors"}]"#
+        },
+      ]
+    }
+  }
+  let catalog = CatalogClient { request in
+    #expect(request.query == person.name && request.searchGroup == "person")
+    #expect(request.after.isEmpty && request.allLibraries)
+    return .with {
+      $0.items = items
+      $0.next = "more"
+    }
+  }
+  let preview = try await person.previewWorks(in: catalog)
+  #expect(preview.map(\.id) == [1, 3, 4, 5, 6, 7].map { "clip-\($0)" })
+  let work = Favorite.work(items[0])
+  #expect(try await work.previewWorks(in: catalog).isEmpty)
+}
+
+#if os(macOS)
+  @Test @MainActor func favoriteCollectionRendersSingleAndMixedShelves() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let proof = env["MYMEDIA_FAVORITES_PROOF"]
+    let address = env["MYMEDIA_FAVORITES_FIXTURE"] ?? "file:///favorites-\(UUID().uuidString)"
+    let store = ShelfStore(client: PlaybackClient(address: address))
+    let people = ["林遥", "陈舟", "许星河", "安德烈·亚历山大·佩特洛夫"].map { name in
+      Favorite.with {
+        $0.kind = "person"
+        $0.name = name
+      }
+    }
+    let items = ["潮汐", "夜航", "山海之间", "远行", "冬日来信"].enumerated().map { index, name in
+      Clip.with {
+        $0.id = String(index)
+        $0.title = name
+        $0.playable = true
+        $0.thumbnail = "/\(index).png"
+        $0.fields = [
+          .with {
+            $0.key = "actors"
+            $0.value = people[0].name
+          },
+          .with {
+            $0.key = "date"
+            $0.value = String(2025 - index)
+          },
+        ]
+      }
+    }
+    let catalog = CatalogClient { _ in .with { $0.items = items } }
+    for single in [true, false] {
+      var style = AppearanceSettings()
+      style.appearance = single ? .dark : .light
+      for compact in [false, true] {
+        let collection = FavoriteCollection(
+          store: store, favorites: single ? [people[0]] : people + items.map(Favorite.work),
+          cards: Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }), catalog: catalog,
+          compact: compact)
+        let view = NavigationStack { ScrollView { collection } }.mediaPanelTheme()
+          .mediaAppearance(style).frame(width: compact ? 375 : 960)
+        let file = (compact ? "/compact-" : "/") + (single ? "person.png" : "mixed.png")
+        try await render(view, snapshot: proof.map { $0 + file })
+      }
+    }
+  }
+#endif

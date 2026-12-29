@@ -143,6 +143,20 @@ import Testing
   #expect(layout.columns(grid: true).first?.alignment == .top)
 }
 
+@Test func favoritesAndFullCreditsKeepThreePhoneColumnsAtEveryPosterSize() {
+  for width: Int? in [nil, 100, 128, 145, 150, 220] {
+    let columns = PosterLayout.favoriteColumns(compact: true, spacing: 16, minimumWidth: width)
+    #expect(columns.count == 3)
+    #expect(columns.allSatisfy { $0.alignment == .top && $0.spacing == 16 })
+  }
+  let desktop = PosterLayout.favoriteColumns(compact: false, spacing: 16, minimumWidth: 145)
+  guard case .adaptive(let minimum, _) = desktop.first?.size else {
+    Issue.record("Wide filmographies should adapt to the window")
+    return
+  }
+  #expect(minimum == 145)
+}
+
 @Test func desktopAndPhoneShareWorkWallAndKeepEpisodeSearch() {
   let query = CatalogQuery.desktopLibrary("anime", kind: "anime", rules: CatalogRules())
   let wall = CatalogQuery.libraryWall("anime", kind: "anime", rules: CatalogRules())
