@@ -109,6 +109,7 @@ struct CreditProfile: View {
   let store: ShelfStore
   let person: Favorite
   var actress: ActressCredit? = nil
+  var favoritePortrait: ActressPortrait?
   var fetchPage:
     (@MainActor (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse)?
   @State private var pages = CatalogPages()
@@ -132,11 +133,12 @@ struct CreditProfile: View {
     let selectedRole = roles.count > 1 && roles.contains(role) ? role : ""
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
-        HStack(spacing: 20) {
-          CastCard(
-            client: store.client, person: person, role: "", liked: false,
-            lookupPortrait: actress == nil)
-          VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 16) {
+          PersonAvatar(
+            client: store.client, person: person,
+            portrait: actress.map { .identity($0.id) } ?? favoritePortrait, size: 80)
+          VStack(alignment: .leading, spacing: 8) {
+            Text(person.name).font(.title2.bold()).lineLimit(2)
             if person.kind == "person" {
               let liked = store.data.favorites.contains(where: person.matchesIdentity)
               Button(liked ? "取消收藏" : "收藏演职员", systemImage: liked ? "heart.fill" : "heart") {

@@ -13,6 +13,7 @@ pub use refresh::worker;
 
 use storage::Source;
 
+pub(crate) mod actresses;
 pub(crate) mod artwork;
 pub(crate) mod characters;
 pub(crate) mod harvest;

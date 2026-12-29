@@ -1,12 +1,14 @@
 use super::{backfill, history, link};
 use crate::infrastructure::db::{self, ValueRow};
 use crate::library::{catalog, search::Search};
+use crate::metadata::actresses::portrait;
 use crate::mymedia::v1::{CatalogRequest, FieldValue};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use metadata_providers::av::credits::CreditNames;
 use serde_json::json;
-use std::env;
+use std::{env, fs};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -125,4 +127,50 @@ async fn actress_identity_preserves_history_and_separates_homonyms() {
             .iter()
             .all(|item| matching.iter().any(|other| other.id == item.id))
     );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable mymedia_test database and a temporary MYMEDIA_DATA_DIR"]
+async fn portraits_use_the_linked_id_and_reject_ambiguous_or_broken_favorites() {
+    let url = env::var("MYMEDIA_TEST_DATABASE_URL").unwrap();
+    assert!(url.rsplit('/').next().unwrap().starts_with("mymedia_test"));
+    assert!(env::var_os("MYMEDIA_DATA_DIR").is_some());
+    let pool = db::pool(url);
+    let mut conn = db::connection(&pool).await.unwrap();
+    let name = Uuid::new_v4().to_string();
+    let rows = sql_query("WITH library AS (
+        INSERT INTO mymedia.library(id,name,kind,language,roots)
+        VALUES ($1::uuid,$1::text,'movie','zh-CN',ARRAY['/test']) RETURNING id
+    ),film AS (
+        INSERT INTO mymedia.catalog_item(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider)
+        SELECT id,'/test','/test/'||$1::text,'a','','','','','','',$2 FROM library RETURNING id
+    ),people AS (
+        INSERT INTO mymedia.av_actress(library_id,display_name,name_rank,r18_id)
+        SELECT id,$1,1,i FROM library CROSS JOIN generate_series(11,12) i RETURNING id,r18_id
+    )
+    INSERT INTO mymedia.av_actress_item(item_id,position,actress_id,original_name)
+    SELECT film.id,people.r18_id::int,people.id,$1 FROM film CROSS JOIN people
+    RETURNING actress_id AS id, position")
+        .bind::<Text,_>(&name).bind::<Text,_>(CreditNames::PROVIDER)
+        .load::<ValueRow>(&mut conn).await.unwrap();
+    drop(conn);
+    let id = rows
+        .iter()
+        .find(|row| row.data["position"] == 11)
+        .unwrap()
+        .data["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let root = db::data().join("shared/metadata");
+    let digest = "a".repeat(64);
+    let path = format!("/images/posters/{digest}-480-q82-v1.webp");
+    fs::create_dir_all(root.join("actresses")).unwrap();
+    fs::create_dir_all(root.join("posters")).unwrap();
+    fs::write(root.join("actresses/11"), &path).unwrap();
+    assert_eq!(portrait(&pool, Some(id.clone()), None).await.unwrap(), None);
+    let bytes = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap();
+    fs::write(root.join("posters").join(digest), bytes).unwrap();
+    assert_eq!(portrait(&pool, Some(id), None).await.unwrap(), Some(path));
+    assert_eq!(portrait(&pool, None, Some(name)).await.unwrap(), None);
 }

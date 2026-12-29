@@ -71,8 +71,11 @@ extension PlaybackClient {
   func directory<Value: Decodable>(
     name: String? = nil, id: String? = nil, resource: CreditResource = .people
   ) async throws -> Value {
-    let request = URLRequest(
-      url: try directoryURL(name: name, id: id, resource: resource), timeoutInterval: 20)
+    try await directoryRecord(at: directoryURL(name: name, id: id, resource: resource))
+  }
+
+  func directoryRecord<Value: Decodable>(at url: URL) async throws -> Value {
+    let request = URLRequest(url: url, timeoutInterval: 20)
     let (data, response) = try await URLSession.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)

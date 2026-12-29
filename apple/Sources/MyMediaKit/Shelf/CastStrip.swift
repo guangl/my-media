@@ -5,7 +5,6 @@ extension Favorite {
   var castInitial: String {
     String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
   }
-
 }
 
 // Resolve the source links once for the entire strip, including actors with multiple roles.
@@ -114,7 +113,7 @@ struct CastStrip: View {
               CastCard(
                 client: store.client, person: actress.person, role: "女优",
                 liked: store.data.favorites.contains(where: actress.person.matchesIdentity),
-                lookupPortrait: false)
+                actressPortrait: .identity(actress.id))
             }.buttonStyle(MediaCardButtonStyle())
           }
           ForEach(Array(people.prefix(limit).enumerated()), id: \.element) { index, person in
@@ -148,8 +147,7 @@ struct CastCard: View {
   let person: Favorite
   let role: String
   let liked: Bool
-  var lookupPortrait = true
-  @State private var photo: URL?
+  var actressPortrait: ActressPortrait?
   #if os(macOS)
     private let diameter: CGFloat = 102
   #else
@@ -179,13 +177,7 @@ struct CastCard: View {
           #else
             Text(person.castInitial).font(.title.weight(.medium)).foregroundStyle(.secondary)
           #endif
-          if let photo {
-            MediaArtwork(url: photo, pixels: 256) { phase in
-              if let image = phase.image {
-                image.resizable().scaledToFill()
-              }
-            }
-          }
+          CastPhoto(client: client, person: person, actressPortrait: actressPortrait)
         }
         .frame(width: diameter, height: diameter).clipShape(.rect(cornerRadius: portraitRadius))
         .overlay(alignment: .bottomTrailing) {
@@ -220,11 +212,65 @@ struct CastCard: View {
     #endif
     .multilineTextAlignment(.center)
     .contentShape(Rectangle()).accessibilityElement(children: .combine)
-    .task(id: person) {
-      guard lookupPortrait else { return }
+  }
+}
+
+struct PersonAvatar: View {
+  let client: PlaybackClient
+  let person: Favorite
+  let portrait: ActressPortrait?
+  let size: CGFloat
+  @Environment(\.cinemaStyle) private var style
+  @Environment(\.colorScheme) private var scheme
+
+  var body: some View {
+    let accent = Cinema.link(style.tint, scheme: scheme)
+    Circle()
+      .fill(
+        LinearGradient(
+          colors: [accent.opacity(0.38), accent.opacity(0.08)],
+          startPoint: .topLeading, endPoint: .bottomTrailing)
+      )
+      .frame(width: size, height: size)
+      .overlay {
+        Text(person.castInitial).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(
+          .primary)
+        CastPhoto(client: client, person: person, actressPortrait: portrait)
+      }
+      .clipShape(Circle())
+      .overlay { Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 1) }
+      .accessibilityHidden(true)
+  }
+}
+
+struct CastPhoto: View {
+  let client: PlaybackClient
+  let person: Favorite
+  var actressPortrait: ActressPortrait?
+  @State private var photo: URL?
+
+  private struct Request: Hashable {
+    let person: Favorite
+    let actress: ActressPortrait?
+    let address: String
+  }
+
+  var body: some View {
+    MediaArtwork(url: photo, pixels: 320) { phase in
+      if let image = phase.image {
+        image.resizable().scaledToFill()
+      }
+    }
+    .task(id: Request(person: person, actress: actressPortrait, address: client.address)) {
+      photo = nil
+      if let actressPortrait {
+        let record: PortraitRecord? = try? await client.directoryRecord(
+          at: actressPortrait.url(for: client))
+        if let record, !Task.isCancelled { photo = client.portraitURL(record.photo) }
+        return
+      }
       let character = !person.bangumiCharacterID.isEmpty
       var id = character ? person.bangumiCharacterID : person.tmdbPersonID
-      photo = nil
       if id.isEmpty && person.kind == "person" && !person.name.isEmpty {
         guard let matches: [PersonCandidate] = try? await client.directory(name: person.name),
           let match = PersonCandidate.uniqueID(person.name, in: matches)

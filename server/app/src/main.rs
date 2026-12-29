@@ -106,6 +106,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(user::shelf::warm(database.clone(), system.reads.clone()));
     workers.spawn(playback::warm_tracks(database.clone()));
     workers.spawn(storage::monitor(database.clone()));
+    workers.spawn(metadata::actresses::monitor(database.clone()));
     workers.spawn(metadata::artwork::portraits(database.clone()));
     workers.spawn(metadata::artwork::monitor(database.clone()));
     workers.spawn(db::listen(database.clone()));

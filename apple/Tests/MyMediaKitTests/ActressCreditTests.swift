@@ -139,3 +139,46 @@ func actressQueriesMatchLibraryCredits() async throws {
     #expect(pages.items.allSatisfy { $0.actressCredits.contains { $0.id == id } })
   }
 }
+
+@Test func actressPortraitUsesLibraryIdentityAndKeepsLegacyNamesLocal() throws {
+  let client = PlaybackClient(address: "https://example.test/media")
+  let id = try #require(UUID(uuidString: firstID))
+  let url = try ActressPortrait.identity(id).url(for: client)
+  #expect(url.absoluteString == "https://example.test/media/api/actresses/portrait?id=\(firstID)")
+  let name = "甲 & 乙"
+  let favorite = try ActressPortrait.favoriteName(name).url(for: client)
+  #expect(favorite.path == url.path)
+  #expect(
+    URLComponents(url: favorite, resolvingAgainstBaseURL: false)?.queryItems == [
+      URLQueryItem(name: "name", value: name)
+    ])
+  #expect(throws: URLError.self) {
+    try ActressPortrait.identity(id).url(for: PlaybackClient(address: "file:///offline"))
+  }
+}
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_PORTRAIT_ITEM"] != nil))
+  @MainActor func actressPortraitRendersFromLocalCache() async throws {
+    struct Record: Decodable { let photo: String }
+    let env = ProcessInfo.processInfo.environment
+    let address = try #require(env["MYMEDIA_ACTRESS_URL"])
+    let item = try #require(env["MYMEDIA_PORTRAIT_ITEM"])
+    let clips = try await CatalogClient(address).clips([item])
+    let clip = try #require(clips.first)
+    let client = PlaybackClient(address: address)
+    try #require(!clip.actressCredits.isEmpty)
+    for credit in clip.actressCredits {
+      let url = try ActressPortrait.identity(credit.id).url(for: client)
+      let record: Record = try await client.directoryRecord(at: url)
+      let local = try #require(client.portraitURL(record.photo))
+      let (bytes, response) = try await URLSession.shared.data(from: local)
+      #expect(response.mimeType == "image/webp")
+      #expect(bytes.starts(with: Data("RIFF".utf8)))
+    }
+    try await render(
+      NavigationStack { CastStrip(store: ShelfStore.shared(client), item: clip) }
+        .preferredColorScheme(.dark),
+      snapshot: env["MYMEDIA_PORTRAIT_SNAPSHOT"])
+  }
+#endif

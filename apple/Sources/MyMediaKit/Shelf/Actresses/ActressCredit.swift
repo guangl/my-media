@@ -65,3 +65,22 @@ struct ActressLink<Label: View>: View {
     .accessibilityIdentifier("actress.\(actress.id.uuidString.lowercased())")
   }
 }
+
+enum ActressPortrait: Hashable {
+  case identity(UUID)
+  case favoriteName(String)
+
+  func url(for client: PlaybackClient) throws -> URL {
+    guard let base = URL(string: client.address), ["http", "https"].contains(base.scheme),
+      base.host != nil
+    else { throw URLError(.badURL) }
+    let query: URLQueryItem
+    switch self {
+    case .identity(let id):
+      query = URLQueryItem(name: "id", value: id.uuidString.lowercased())
+    case .favoriteName(let name):
+      query = URLQueryItem(name: "name", value: name)
+    }
+    return base.appending(path: "api/actresses/portrait").appending(queryItems: [query])
+  }
+}
