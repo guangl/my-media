@@ -2,6 +2,11 @@ import MyMediaUI
 import SwiftUI
 
 extension Favorite {
+  var favoritePortrait: ActressPortrait? {
+    guard kind == "person", tmdbPersonID.isEmpty, !castInitial.isEmpty else { return nil }
+    return .favoriteName(name)
+  }
+
   var castInitial: String {
     String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
   }

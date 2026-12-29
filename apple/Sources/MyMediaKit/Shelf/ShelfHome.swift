@@ -3,7 +3,6 @@ import MyMediaUI
 import SwiftUI
 
 public struct ShelfHome: View {
-  @Environment(\.cinemaStyle) private var style
   private let store: ShelfStore
   @State private var rows: [HomeRow]
   @State private var libraries: [Mymedia_V1_Library] = []
@@ -318,15 +317,7 @@ extension ShelfHome {
         ShelfPlaylistLinks(store: store, row: row, featured: false)
       #endif
     case .favorites:
-      #if os(macOS)
-        ScrollView(.horizontal, showsIndicators: false) {
-          LazyHStack(alignment: .top, spacing: CGFloat(style.spacing)) {
-            ShelfFavoriteLinks(store: store, row: row, clips: clips)
-          }.padding(.vertical, 5)
-        }
-      #else
-        ShelfFavoriteLinks(store: store, row: row, clips: clips)
-      #endif
+      ShelfFavoriteLinks(store: store, row: row, clips: clips)
     default:
       let items = visibleItems(row)
       if !items.isEmpty {

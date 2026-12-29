@@ -131,6 +131,49 @@ struct PlaybackEntryTests {
     return store
   }
 
+  @Test func homeFavoritesUseTheSamePortraitAsTheProfile() async throws {
+    let person = try Favorite(jsonUTF8Bytes: Data(#"{"kind":"person","name":"林远晴"}"#.utf8))
+    #expect(person.favoritePortrait == .favoriteName("林远晴"))
+    #expect(person.castInitial == "林")
+    let linked = try Favorite(
+      jsonUTF8Bytes: Data(
+        #"{"kind":"person","name":"安德烈·亚历山大·佩特洛夫","tmdbPersonId":"42"}"#.utf8))
+    #expect(linked.favoritePortrait == nil)
+    let clip = try item()
+    let work = Favorite.work(clip)
+    #expect(work.favoritePortrait == nil)
+    let suite = UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: suite))
+    defer { storage.removePersistentDomain(forName: suite) }
+    for favorites in [[person], [linked, person], [work, person], [work]] {
+      let entries = try favorites.map { try $0.jsonString() }.joined(separator: ",")
+      let data = try ShelfData(jsonUTF8Bytes: Data(#"{"favorites":[\#(entries)]}"#.utf8))
+      let store = ShelfStore(client: client, storage: storage) { _ in data }
+      await store.sync()
+      try #require(store.data.visibleFavorites == favorites)
+      let row = HomeRow(.favorites)
+      let cards = ShelfFavoriteLinks(store: store, row: row, clips: ["second": clip])
+      check(cards)
+      check(ShelfFavoriteLinks(store: store, row: row, clips: [:]))
+      if favorites == [person] {
+        check(
+          CreditProfile(store: store, person: person, favoritePortrait: person.favoritePortrait))
+        #if os(iOS)
+          let section = VStack(alignment: .leading, spacing: 14) {
+            MediaHeading("我的收藏")
+            HomeFavoriteCard(client: client, favorite: person, item: nil)
+          }.padding(20).frame(width: 390).background(MediaPalette.background)
+            .environment(\.colorScheme, .dark)
+          let renderer = ImageRenderer(content: section)
+          renderer.scale = 3
+          let image = try #require(renderer.uiImage)
+          #expect(image.size.height >= 150)
+          Attachment.record(try #require(image.pngData()), named: "home-favorite.png")
+        #endif
+      }
+    }
+  }
+
   @Test func personalLibraryAndSavedItems() async throws {
     let store = try await loadedStore()
     let clip = try item()
