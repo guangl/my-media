@@ -83,6 +83,13 @@ class CoverageTests(unittest.TestCase):
             path.write_text("#[cfg(test)]\npub(super) use text::{first, second};\nfn play() {}\n")
             self.assertFalse(check_coverage.declaration_only(path))
             self.assertEqual(list(check_coverage.test_lines(path)), [1, 2])
+            path.write_text('#[cfg(test)]\n#[path = "../../tests/core/discovery/job.rs"]\npub(crate) mod job;\nfn run() {}\n')
+            self.assertFalse(check_coverage.declaration_only(path))
+            self.assertEqual(list(check_coverage.test_lines(path)), [1, 2, 3])
+            path.write_text("struct Provider {\n    #[cfg(test)]\n    fixture: Option<tests::Fixture>,\n    live: bool,\n}\n")
+            self.assertEqual(list(check_coverage.test_lines(path)), [2, 3])
+            path.write_text("    #[cfg(test)]\n    fixture: tests::fixture(),\n    live: true,\n")
+            self.assertEqual(list(check_coverage.test_lines(path)), [1, 2])
 
     def test_browser_suites_merge_distinct_lines_without_double_counting(self):
         with TemporaryDirectory() as directory:

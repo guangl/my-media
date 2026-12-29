@@ -23,15 +23,16 @@ def declaration_only(path):
 
 
 def test_lines(path):
-    # rustfmt closes a #[cfg(test)] module or helper at the attribute's indent.
+    # rustfmt closes test blocks at the attribute's indent. Fields and
+    # initializers can also be gated individually inside production structs.
     indent = None
     for number, line in enumerate(path.read_text().splitlines(), 1):
         if line.strip() == "#[cfg(test)]" and indent is None:
             indent = line.split("#")[0]
         if indent is not None:
             yield number
-            if line in (indent + "}", indent + "mod tests;") or re.fullmatch(
-                re.escape(indent) + r"(?:pub(?:\(\w+\))? )?use [\w:{}, ]+;", line
+            if line == indent + "}" or re.fullmatch(
+                re.escape(indent) + r"(?:pub(?:\(\w+\))? )?(?:(?:use [\w:{}, ]+|mod \w+);|\w+: [^{}]+,)", line
             ):
                 indent = None
     if indent is not None:
