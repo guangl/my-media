@@ -227,6 +227,7 @@
     "season_packs::tests::requires_verified_alias_and_independent_magnet",
     "season_packs::tests::reserves_once_and_delivers_only_the_matching_subtitles",
     "season_packs::tests::searches_only_for_verified_japanese_shows",
+    "snapshot::tests::errors_win_in_either_order_and_completed_jobs_do_not_mask_downloads",
     "snapshot::tests::hints_explain_missing_episodes_and_preview_results",
     "snapshot::tests::readiness_needs_consistent_job_ownership_path_url_and_identity",
     "snapshot::tests::snapshot_limits_private_records_and_projects_people_and_sources",
@@ -274,7 +275,7 @@
     "tests::invalid_arguments_and_help_never_invoke_docker",
     "tests::only_explicit_apply_stops_the_existing_scheduler",
     "tests::output_error_after_cutover_never_restarts_the_old_service",
-    "tests::request_adapter_posts_authenticated_json_and_rejects_bad_responses",
+    "tests::offline_import_requires_the_host_path_and_holds_the_exclusive_lock",
     "tests::restores_policy_and_restarts_only_after_confirming_inactive_state"
   ],
   "compatibility": [

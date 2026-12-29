@@ -2,15 +2,16 @@
 
 import json
 import tempfile
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
+from time import monotonic
 from pathlib import Path
-from threading import Thread
+from uuid import UUID
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-import subscriptions_rpc
 from harness import server, url
 
 
@@ -159,42 +160,31 @@ def seed(db, media):
     return cases
 
 
-@contextmanager
-def service(cases):
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            action, payload = subscriptions_rpc.request(self)
-            assert self.headers["Authorization"] == "Bearer test-only"
-            if action == "quality" and payload["op"] == "plan":
-                return subscriptions_rpc.reply(self, {})
-            if action == "quality":
-                item = payload["_movie"]
-                assert payload["op"] == "upgrade" and "url" not in payload
-                assert item["relative"] == item["kind"] + ".mkv" and not item.get("path")
-                assert item["fingerprint"] and item["kind"] in ("movie", "series")
-                return subscriptions_rpc.reply(self, {"queued": True, "_movie": item})
-            assert action == "state", action
-            assert payload.pop("_readiness") is True and payload in ({}, {"compact": True})
-            body = {"shows": {}, "jobs": {}, "_deliveries": {}}
-            for tag, (kind, proof, _) in cases.items():
-                body["shows"][tag] = {"kind": kind, "season": 2}
-                job = {"tag": tag, "key": tag, "state": "完成"}
-                if kind == "series":
-                    job["n"] = 3
-                if not payload.get("compact") and kind != "av":
-                    job.update(kind=kind, path="/other-mount/video.mkv")
-                body["jobs"][tag] = job
-                body["_deliveries"][tag] = proof
-            subscriptions_rpc.reply(self, body)
-
-    with HTTPServer(("127.0.0.1", 0), Handler) as site:
-        thread = Thread(target=site.serve_forever)
-        thread.start()
-        try:
-            yield "http://127.0.0.1:" + str(site.server_port)
-        finally:
-            site.shutdown()
-            thread.join()
+def seed_state(root, cases):
+    """Generate the host's persisted delivery records, including migrated private entries."""
+    state = dict(live=False, shows={}, jobs={}, history={})
+    for index, (tag, (kind, proof, _)) in enumerate(cases.items(), 1):
+        key = UUID(int=index).hex
+        episode = 3 if kind == "series" else 1
+        show = dict(kind=kind, title="Fixture " + str(index), season=2, ref=f"tmdb:{index}",
+                    year=2025, total=3, skip=[], enabled=False)
+        if kind == "av":
+            show = dict(kind="movie", title="私密影片 · " + key[:8], ref="local:" + key,
+                        enabled=False, notify=False, total=1, season=1, skip=[], updated=5,
+                        image="", originalTitle="", year=0, bgm=0, day=0)
+        state["shows"][key] = show
+        record = dict(path="/other-mount/video.mkv", url="urn:fixture:" + tag)
+        job = dict(tag=tag, key=key, state="完成", n=episode, kind=show["kind"], **record)
+        if kind == "av":
+            job["_legacyShow"] = {"kind": "av"}
+        state["jobs"][tag] = job
+        receipt = dict(identity=proof[-3:], **record)
+        if len(proof) == 4:
+            receipt["device"] = proof[0]
+        state["history"][key] = {str(episode): receipt}
+    path = root / "delivery-state.json"
+    path.write_text(json.dumps(state))
+    return str(path)
 
 
 def check(api, cases, compact=False, locked=False):
@@ -224,14 +214,63 @@ def check(api, cases, compact=False, locked=False):
                 "url": "file:///wrong",
             }).encode(), {"Content-Type": "application/json"})
             try:
-                with urlopen(request, timeout=4) as response:
-                    assert tag != "av" and json.load(response) == {"queued": True}
+                with urlopen(request, timeout=4):
+                    raise AssertionError("a paused owner accepted a download")
             except HTTPError as error:
-                if tag != "av" or error.code != 503:
-                    raise
-                assert json.load(error) == {"detail": "请先匹配作品资料，并确认文件已入库、可播放"}
+                detail = json.load(error)["detail"]
+                if tag == "av":
+                    assert error.code == 503 and detail == "请先匹配作品资料，并确认文件已入库、可播放"
+                else:
+                    assert error.code == 400 and detail == "调度已暂停", (error.code, detail)
         if tag == "seeking" and not locked:
             assert "自动重试" in result["reason"]
+
+
+def check_slow_downloader(root):
+    entered, release = Event(), Event()
+
+    class SlowDownloader(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/api/v2/app/version":
+                entered.set()
+                release.wait(4)
+                data = b"v5.2.1"
+            else:
+                data = b"[]"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(data)
+
+    path = str(root / "slow-state.json")
+    settings = dict(MYMEDIA_SUBSCRIPTIONS_STATE=path, MYMEDIA_SUBSCRIPTION_PREFETCH="0",
+                    MYMEDIA_AUTO_IMPORT="0", MYMEDIA_VALKEY_URL="", QB_USER="", QB_PASSWORD="")
+
+    def post(action, **payload):
+        request = Request(api.base + "/api/subscriptions/" + action, json.dumps(payload).encode(),
+                          {"Content-Type": "application/json"})
+        with urlopen(request, timeout=1) as response:
+            return json.load(response)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), SlowDownloader) as mock:
+        Thread(target=mock.serve_forever, daemon=True).start()
+        try:
+            with server(root, 2, QB_URL=f"http://127.0.0.1:{mock.server_port}", **settings) as api:
+                try:
+                    assert entered.wait(3), "background probe did not start"
+                    start = monotonic()
+                    assert post("interval", minutes=29)["ok"]
+                    with ThreadPoolExecutor(4) as pool:
+                        results = list(pool.map(lambda _: post("state", compact=True), range(12)))
+                    elapsed = monotonic() - start
+                    assert all(row["interval"] == 29 and row["downloader"] is None for row in results)
+                    assert elapsed < 1, elapsed
+                    print(f"12 polls and a durable update during a stalled download probe: {elapsed:.3f}s")
+                finally:
+                    release.set()
+        finally:
+            mock.shutdown()
+    with server(root, 2, **settings) as api:
+        assert post("state")["interval"] == 29
 
 
 def main():
@@ -244,14 +283,15 @@ def main():
         root = Path(tmp).resolve()
         media = root / "media"
         media.mkdir()
-        with service(cases) as endpoint, server(
-            root, 1, MYMEDIA_SUBSCRIPTIONS_URL=endpoint, MYMEDIA_SUBSCRIPTIONS_TOKEN="test-only",
+        with server(root, 1) as api:
+            api("Configure", {"apply": True, "serverName": "订阅状态测试", "cacheGib": 1})
+        with db.transaction():
+            cases.update(seed(db, media))
+        with server(
+            root, 1, MYMEDIA_SUBSCRIPTIONS_STATE=seed_state(root, cases), MYMEDIA_SUBSCRIPTION_PREFETCH="0",
             MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="0", MYMEDIA_AUTO_CAPTION_REVIEW="0",
             MYMEDIA_AUTO_TRANSLATE_LIBRARIES="", MYMEDIA_VALKEY_URL="",
         ) as api:
-            api("Configure", {"apply": True, "serverName": "订阅状态测试", "cacheGib": 1})
-            with db.transaction():
-                cases.update(seed(db, media))
             versions = "SELECT id,xmin::text FROM mymedia.catalog_item ORDER BY id"
             before = db.execute(versions).fetchall()
             check(api, cases)
@@ -262,6 +302,7 @@ def main():
             check(api, cases, compact=True)
             assert db.execute(versions).fetchall() == before
             print(f"Subscription readiness OK for {len(cases)} cases, including lock recovery")
+        check_slow_downloader(root)
 
 
 if __name__ == "__main__":

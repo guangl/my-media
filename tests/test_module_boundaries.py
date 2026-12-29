@@ -147,7 +147,14 @@ class ModuleBoundaries(unittest.TestCase):
         self.assertFalse(app["mymedia-acquisition"]["default-features"])
         controller = manifest("acquisition")
         self.assertEqual(controller["dependencies"]["mymedia-subscriptions"], {"path": "../subscriptions"})
-        self.assertEqual(controller["bin"][0]["required-features"], ["compat"])
+        self.assertNotIn("bin", controller)
+        self.assertFalse((server / "acquisition/src/main.rs").exists())
+        self.assertNotIn("compat", controller.get("features", {}))
+        for file in (server / "app/src").rglob("*.rs"):
+            code = file.read_text()
+            self.assertNotRegex(code, r"SubscriptionsService/Execute|MYMEDIA_SUBSCRIPTIONS_TOKEN", str(file))
+            if "MYMEDIA_SUBSCRIPTIONS_URL" in code:
+                self.assertEqual(file, server / "app/src/subscriptions/host/mod.rs")
         self.assertNotIn("mymedia-acquisition", manifest("subscriptions")["dependencies"])
         for area in ("state", "downloads", "scheduler", "delivery", "recovery", "xunlei/mod"):
             self.assertTrue((server / "acquisition/src" / f"{area}.rs").is_file())

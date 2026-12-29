@@ -27,11 +27,6 @@ fn dependencies() -> impl Iterator<Item = ServiceConfig> {
             Some("MYMEDIA_METADATA_TOKEN"),
         ),
         (
-            "subscriptions",
-            "MYMEDIA_SUBSCRIPTIONS_URL",
-            Some("MYMEDIA_SUBSCRIPTIONS_TOKEN"),
-        ),
-        (
             "translation",
             "MYMEDIA_TRANSLATION_URL",
             Some("MYMEDIA_TRANSLATION_TOKEN"),

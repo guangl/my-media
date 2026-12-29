@@ -395,14 +395,18 @@ pub fn status(service: &Acquisition) -> Value {
     if var("QB_URL").is_empty() {
         return Value::Null;
     }
-    let mut cache = service.downloader.lock().unwrap();
-    if now() - cache.0 >= 10 {
-        *cache = (
-            now(),
-            report().unwrap_or_else(|_| json!({"connected":false})),
-        )
+    service.downloader.lock().unwrap().1.clone()
+}
+
+impl Acquisition {
+    /// A single host worker probes the downloader. A read never waits for its network I/O.
+    pub fn refresh_downloader(&self) {
+        if var("QB_URL").is_empty() || now() - self.downloader.lock().unwrap().0 < 10 {
+            return;
+        }
+        let result = report().unwrap_or_else(|_| json!({"connected":false}));
+        *self.downloader.lock().unwrap() = (now(), result);
     }
-    cache.1.clone()
 }
 pub fn guard_start(st: &Value) -> Result<()> {
     let own: BTreeSet<_> = entries(&st["jobs"]).map(|(tag, _)| tag.as_str()).collect();

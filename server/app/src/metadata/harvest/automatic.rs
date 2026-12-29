@@ -6,7 +6,32 @@ use metadata_providers::{
     source::Candidate,
 };
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::OnceCell;
+
+type Decision = Arc<OnceCell<Option<Choice>>>;
+type Decisions = HashMap<blake3::Hash, (Instant, Decision)>;
+static DECISIONS: LazyLock<Mutex<Decisions>> = LazyLock::new(Mutex::default);
+
+fn decision(cache: &mut Decisions, key: blake3::Hash) -> Decision {
+    cache.retain(|_, (created, _)| created.elapsed() < Duration::from_secs(300));
+    if cache.len() >= 512 && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    cache
+        .entry(key)
+        .or_insert_with(|| (Instant::now(), Decision::default()))
+        .1
+        .clone()
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/app/metadata/harvest/automatic/tests.rs"]
+mod tests;
 
 pub(in crate::metadata) async fn suggest(
     library: &str,
@@ -15,10 +40,20 @@ pub(in crate::metadata) async fn suggest(
     movie: bool,
     sources: Vec<(&str, Vec<Candidate>)>,
 ) -> Option<Choice> {
-    endpoint()
-        .ok()??
-        .resolve_candidates(library, title, year, movie, sources)
+    let remote = endpoint().ok()??;
+    let key = reuse::digest(&[
+        &remote.scope(),
+        &serde_json::to_vec(&(library, title, year, movie, &sources)).ok()?,
+    ]);
+    let slot = decision(
+        &mut DECISIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        key,
+    );
+    slot.get_or_init(|| remote.resolve_candidates(library, title, year, movie, sources))
         .await
+        .clone()
 }
 
 pub(in crate::metadata) async fn translate(

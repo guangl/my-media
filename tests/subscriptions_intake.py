@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 import psycopg
 import translation_rpc
 from harness import server, url, wait_for, wait_for_idle_library
-from subscriptions_readiness import check, identity, service
+from subscriptions_readiness import check, identity, seed_state
 
 FOLDERS = {"movie": "movie", "series": "series"}
 
@@ -90,9 +90,9 @@ def exercise(project, db, root):
     media = root / "media"
     media.mkdir()
     # Leave automatic organization on. The watcher must consume each final path
-    # even when the subscription process has exited and RPC is unavailable.
+    # even when the main server has no subscription owner configured.
     with server(root, 1, MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1", MYMEDIA_AUTO_CAPTION_REVIEW="0",
-                MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_URL="", MYMEDIA_SUBSCRIPTIONS_TOKEN="") as api:
+                MYMEDIA_VALKEY_URL="") as api:
         libraries = prepare(api, db, media)
         targets = publish(project, root)
         assert targets == {"movie": "movie/灯塔.mkv", "series": "series/试播剧/Season 02/试播剧 S02E01.mkv"}, targets
@@ -200,7 +200,7 @@ def exercise_private_arrival(db, root, source):
             requests.append("unexpected translation")
             self.send_error(403)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as site, service(cases) as endpoint:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as site:
         Thread(target=site.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{site.server_port}"
         with server(root, 1, MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1",
@@ -208,8 +208,8 @@ def exercise_private_arrival(db, root, source):
                     MYMEDIA_FIXTURE_PORT=str(site.server_port), MYMEDIA_AUTO_TRANSLATE_LIBRARIES="",
                     MYMEDIA_SUBTITLE_MIRROR=base + "/forbidden", MYMEDIA_TRANSLATION_URL=base,
                     MYMEDIA_TRANSLATION_TOKEN="fixture", MYMEDIA_OPENSUBTITLES_API_KEY="",
-                    MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_URL=endpoint,
-                    MYMEDIA_SUBSCRIPTIONS_TOKEN="test-only") as api:
+                    MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_STATE=seed_state(root, cases),
+                    MYMEDIA_SUBSCRIPTION_PREFETCH="0") as api:
             lib = api(
                 "CreateLibrary",
                 {
@@ -334,7 +334,7 @@ def exercise_managed_arrival(db, root, source):
                     MYMEDIA_SUBTITLE_MIRROR=base + "/mirror", MYMEDIA_TRANSLATION_URL=base,
                     MYMEDIA_TRANSLATION_FALLBACK_URL=base + "/standby",
                     MYMEDIA_TRANSLATION_FALLBACK_TOKEN="backup",
-                    MYMEDIA_VALKEY_URL="", MYMEDIA_SUBSCRIPTIONS_URL="") as api:
+                    MYMEDIA_VALKEY_URL="") as api:
             config = {"name": "Autumn", "kind": "movie", "roots": [str(area)]}
             lib = api("CreateLibrary", dict(**config, provider="local", language="en-GB"))["id"]
             wait_for(api, "completed")
@@ -376,7 +376,7 @@ def exercise_managed_arrival(db, root, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="Rust subscription service checkout")
+    parser.add_argument("project", type=Path, help="Rust acquisition workspace")
     args = parser.parse_args()
     with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
         if not (__debug__ and db.info.dbname.startswith("mymedia_test")) or db.execute(

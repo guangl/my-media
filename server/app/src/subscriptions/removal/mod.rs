@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, env, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 #[cfg(test)]
 #[path = "../../../../tests/app/subscriptions/removal/tests.rs"]
@@ -59,16 +59,11 @@ pub(crate) fn labels(rows: &[Subscription]) -> Vec<&str> {
 }
 
 fn unavailable() -> connectrpc::ConnectError {
-    invalid("无法核对关联订阅，请检查订阅服务或取消勾选“同时删除关联订阅”")
+    invalid("无法核对关联订阅，请检查主服务订阅配置或取消勾选“同时删除关联订阅”")
 }
 
 pub(crate) async fn preview(sources: &[Source<'_>]) -> Result<Vec<Subscription>> {
-    if super::host::local().is_none()
-        && env::var("MYMEDIA_SUBSCRIPTIONS_URL")
-            .unwrap_or_default()
-            .trim()
-            .is_empty()
-    {
+    if super::host::local().is_none() {
         return Ok(Vec::new());
     }
     let sources = sources.iter().map(Source::hints).collect::<Vec<_>>();
@@ -84,7 +79,7 @@ pub(crate) async fn preview(sources: &[Source<'_>]) -> Result<Vec<Subscription>>
 }
 
 pub(crate) async fn execute(rows: &[Subscription]) -> Result<()> {
-    // The subscription service compares these identities under the same lock
+    // The local owner compares these identities under the same lock
     // as the removal. Never expand the confirmed set after unlinking files.
     let expected: BTreeMap<_, _> = rows.iter().map(|row| (&row.key, &row.identity)).collect();
     if exchange("deleteConfirmed", json!({"expected":expected}))

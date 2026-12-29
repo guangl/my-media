@@ -39,11 +39,11 @@ pub struct Acquisition {
     pub(crate) relocated: Box<Relocated>,
     pub(crate) path: PathBuf,
     _lock: StateLock,
-    #[cfg(feature = "compat")]
+    #[cfg(test)]
     pub(crate) token: String,
     pub(crate) preview: bool,
     pub(crate) private: bool,
-    pub(crate) state: RwLock<Value>,
+    pub(crate) state: RwLock<Arc<Value>>,
     pub(crate) writer: Mutex<()>,
     pub(crate) wake: mpsc::SyncSender<()>,
     pub(crate) stopping: AtomicBool,
@@ -60,7 +60,11 @@ impl Acquisition {
         path: PathBuf,
         relocated: impl Fn(&Value) -> Result<bool> + Send + Sync + 'static,
     ) -> Result<(Arc<Self>, mpsc::Receiver<()>)> {
-        let (mut service, rx) = Self::open(path, String::new(), false, false)?;
+        #[cfg(feature = "fixtures")]
+        let preview = crate::var("MYMEDIA_TEST_GATEWAY") == "1";
+        #[cfg(not(feature = "fixtures"))]
+        let preview = false;
+        let (mut service, rx) = Self::open(path, String::new(), preview, false)?;
         let engine = Arc::get_mut(&mut service).unwrap();
         engine.relocated = Box::new(relocated);
         let mut state = engine.read();
@@ -70,8 +74,17 @@ impl Acquisition {
         Ok((service, rx))
     }
 
+    /// Offline ANI-RSS import uses the same exclusive lock as the main server.
+    /// Never reconcile or rewrite an existing library during a dry run.
+    pub fn for_cutover(path: PathBuf) -> Result<Arc<Self>> {
+        if !path.is_absolute() {
+            return Err("需要主服务订阅状态文件的绝对路径");
+        }
+        Ok(Self::open(path, String::new(), false, false)?.0)
+    }
+
     pub fn saved_details(&self, show: &Value) -> Option<Value> {
-        let state = self.state.read().ok()?;
+        let state = self.state.read().ok()?.clone();
         let identity = subscription_core::identity(show);
         let (key, _) = entries(&state["shows"])
             .find(|(_, v)| v["kind"] != "av" && subscription_core::identity(v) == identity)?;
@@ -145,11 +158,11 @@ impl Acquisition {
                 relocated: Box::new(|_| Ok(false)),
                 path,
                 _lock: lock,
-                #[cfg(feature = "compat")]
+                #[cfg(test)]
                 token: _token,
                 preview,
                 private,
-                state: RwLock::new(state),
+                state: RwLock::new(Arc::new(state)),
                 writer: Mutex::new(()),
                 wake,
                 stopping: AtomicBool::new(false),
@@ -165,13 +178,19 @@ impl Acquisition {
     pub fn stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
     }
-    pub(crate) fn read(&self) -> Value {
+    pub(crate) fn revision(&self) -> Arc<Value> {
         self.state.read().unwrap().clone()
+    }
+    pub(crate) fn read(&self) -> Value {
+        (*self.revision()).clone()
     }
     // Called only by a serialized writer. Publish after durable replacement.
     pub(crate) fn commit(&self, st: &Value) -> Result<()> {
         write_json(&self.path, st)?;
-        *self.state.write().unwrap() = st.clone();
+        // Build and release large JSON trees outside the publication lock.
+        let next = Arc::new(st.clone());
+        let previous = std::mem::replace(&mut *self.state.write().unwrap(), next);
+        drop(previous);
         Ok(())
     }
 }

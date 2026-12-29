@@ -79,6 +79,15 @@ def verify_storage_boundary(service):
             } and name not in {"Dockerfile", "Makefile"}:
                 continue
             source = path.read_text()
+            if path.suffix == ".rs" and "tests" not in path.relative_to(service).parts:
+                # No process-wide mutable records, memoized responses, or provider cooldowns.
+                # Connection pools, immutable dictionaries and concurrency guards are allowed.
+                if re.search(r"\bstatic\s+(?:mut\s+)?\w+\s*:[^;=]*(?:Mutex|RwLock|RefCell|DashMap|Atomic\w+|Limit\b)", source):
+                    raise SystemExit(f"Shared state belongs in the main service: {path}")
+                if path.is_relative_to(service / "src") and re.search(
+                    r"NamedTempFile|persist_noclobber|MYMEDIA_SUBTITLES_OUTPUT_DIR|\bfs::(?:write|rename|create_dir_all)|File::create", source
+                ):
+                    raise SystemExit(f"Service RPCs must not publish files: {path}")
             # Workflow step titles can read like SQL ("Select checks from the ...").
             # Commands, environments and dependency declarations are still checked.
             code = source

@@ -27,23 +27,23 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}/instrumented"
 variables=$(cargo llvm-cov show-env --branch --sh)
 eval "$variables"
 cargo llvm-cov clean --workspace
-cargo test --locked --lib --example cutover --test providers --no-run \
+# The linked provider is a separate workspace. Instrument it too, and
+# compile the controller only once with coverage (the lib test harness).
+cargo clean -p mymedia-subscriptions
+export __CARGO_LLVM_COV_RUSTC_WRAPPER_CRATE_NAMES=mymedia_subscriptions,cutover,providers
+cargo test --locked --example cutover --test providers --no-run \
+  --message-format=json-render-diagnostics >coverage/providers.targets
+export __CARGO_LLVM_COV_RUSTC_WRAPPER_CRATE_NAMES=mymedia_subscriptions,mymedia_acquisition
+cargo test --locked --lib --no-run \
   --message-format=json-render-diagnostics >coverage/service.targets
 service=$(executable mymedia_acquisition coverage/service.targets)
-cutover=$(executable cutover coverage/service.targets)
-providers=$(executable providers coverage/service.targets)
+cutover=$(executable cutover coverage/providers.targets)
+providers=$(executable providers coverage/providers.targets)
 "$providers" | tee coverage/providers.log
 "$service" | tee coverage/service.log
 "$cutover" | tee coverage/cutover.log
 MYMEDIA_TEST_INSTRUMENTED_BIN="$service" "$client" | tee coverage/instrumented.log
 
-# Cover the executable adapter as well as the shared library.
-cargo rustc --locked --bin mymedia-subscriptions -- --emit=obj="$PWD/coverage/adapter.o"
-adapter="$CARGO_TARGET_DIR/debug/mymedia-subscriptions"
-fixture=$(mktemp -d "$PWD/coverage/adapter.XXXXXX")
-printf '[[],{}]' | STATE="$fixture/state.json" "$adapter" preview
-rm -f "$fixture/state.json" "$fixture/state.lock"
-rmdir "$fixture"
 cargo rustc --locked --manifest-path ../subscriptions/Cargo.toml --bin mymedia-discovery --features fixtures -- -Cinstrument-coverage -Zcoverage-options=branch -Ccodegen-units=1 --emit=obj="$PWD/coverage/discovery.o"
 python3 ../subscriptions/tests/discovery.py "$CARGO_TARGET_DIR/debug/mymedia-discovery"
 llvm="$("$RUSTC" --print sysroot)/lib/rustlib/$("$RUSTC" -vV | awk '/^host:/ {print $2}')/bin"
@@ -52,5 +52,5 @@ for format in text lcov; do
   extension=json
   if [[ "$format" == lcov ]]; then extension=lcov; fi
   "$llvm/llvm-cov" export -format="$format" -instr-profile=coverage/subscriptions.profdata \
-    -ignore-filename-regex='/tests/' "$service" -object "$cutover" -object "$providers" -object "$PWD/coverage/discovery.o" -object "$PWD/coverage/adapter.o" "$PWD/src" "$PWD/examples" "$(cd ../subscriptions && pwd)/src" > "coverage/subscriptions.$extension"
+    -ignore-filename-regex='/tests/' "$service" -object "$cutover" -object "$providers" -object "$PWD/coverage/discovery.o" "$PWD/src" "$PWD/examples" "$(cd ../subscriptions && pwd)/src" > "coverage/subscriptions.$extension"
 done

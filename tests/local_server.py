@@ -36,6 +36,15 @@ def server(root, number, *, database_url, port=0, release=False, **overrides):
     bind = f"127.0.0.1:{int(port)}"
     env = dict(
         os.environ,
+        MYMEDIA_SUBSCRIPTIONS_STATE="",
+        MYMEDIA_SUBSCRIPTIONS_URL="",
+        MYMEDIA_TEST_GATEWAY="",
+        QB_URL="",
+        XUNLEI_PRIMARY="",
+        WEBHOOK="",
+        TMDB_API_KEY="",
+        MYMEDIA_METADATA_TMDB="",
+        MYMEDIA_SUBTITLES_EXPORT="",
         MYMEDIA_DATA_DIR=str(root / str(number)),
         MYMEDIA_MEDIA_ROOT=str(root / "media"),
         MYMEDIA_DATABASE_URL=database_url,
@@ -60,7 +69,17 @@ def server(root, number, *, database_url, port=0, release=False, **overrides):
             del env[key]
     profile = "release" if release else "debug"
     binary = os.getenv("MYMEDIA_TEST_SERVER_BIN") or repo / "server/target" / profile / "mymedia"
-    p = subprocess.Popen([binary], cwd=repo, env=env)
+    command = [binary]
+    if overrides.get("MYMEDIA_TEST_GATEWAY") == "1":
+        build = subprocess.check_output([
+            "cargo", "test", "--locked", "-p", "mymedia", "--bin", "mymedia",
+            "--features", "mymedia-acquisition/fixtures", "--no-run",
+            "--message-format=json-render-diagnostics",
+        ], cwd=repo / "server", text=True)
+        [test] = [row["executable"] for row in map(json.loads, build.splitlines())
+                  if row.get("executable") and row["profile"]["test"]]
+        command = [test, "--exact", "subscriptions::host::tests::preview_server", "--nocapture"]
+    p = subprocess.Popen(command, cwd=repo, env=env)
     try:
 
         def call(method, data=None, expected=200, origin=None, *, response_sizes=None):

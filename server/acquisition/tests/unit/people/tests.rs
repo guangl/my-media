@@ -378,7 +378,8 @@ fn collects_distinct_valid_works_and_keeps_excluded_codes_in_baseline() {
 fn rejects_missing_rules_private_access_and_unsupported_roles() {
     let dir = TempDir::new().unwrap();
     let app = service(&dir, false, false);
-    app.state.write().unwrap()["people"]["p"] = json!({"kind":"av","role":"actress"});
+    Arc::make_mut(&mut *app.state.write().unwrap())["people"]["p"] =
+        json!({"kind":"av","role":"actress"});
     for req in [
         json!({"op":"refresh","key":"missing"}),
         json!({"op":"unfollow","key":"p"}),
@@ -427,10 +428,10 @@ fn follow_marks_back_catalogue_and_refresh_adds_only_new_works() {
         )
         .unwrap();
         let refresh = json!({"op":"refresh","key":key});
-        app.state.write().unwrap()["live"] = json!(false);
+        Arc::make_mut(&mut *app.state.write().unwrap())["live"] = json!(false);
         command(&app, &refresh, true).unwrap();
         assert_eq!(app.read()["shows"], json!({}));
-        app.state.write().unwrap()["live"] = json!(true);
+        Arc::make_mut(&mut *app.state.write().unwrap())["live"] = json!(true);
         command(&app, &refresh, true).unwrap();
         command(&app, &refresh, false).unwrap();
         assert_eq!(app.read()["people"][&key]["added"], 1);
@@ -454,11 +455,11 @@ fn stale_provider_response_cannot_resurrect_a_rule_and_failure_is_recorded() {
     let app = service(&dir, false, true);
     let refresh = json!({"op":"refresh","key":"p"});
     let rule = json!({"kind":"movie","role":"actor","ref":"tmdb:1","enabled":true});
-    app.state.write().unwrap()["people"]["p"] = rule;
+    Arc::make_mut(&mut *app.state.write().unwrap())["people"]["p"] = rule;
     let concurrent = app.clone();
     with_http(
         move |_| {
-            concurrent.state.write().unwrap()["people"] = json!({});
+            Arc::make_mut(&mut *concurrent.state.write().unwrap())["people"] = json!({});
             reply(json!({"id":1}))
         },
         || command(&app, &refresh, false).unwrap(),
@@ -468,7 +469,7 @@ fn stale_provider_response_cannot_resurrect_a_rule_and_failure_is_recorded() {
         ("movie", "actor", "无效的人物编号，请重新搜索"),
         ("av", "actress", "私密人物来源暂不可用或需验证"),
     ] {
-        app.state.write().unwrap()["people"]["p"] = json!({"kind":kind,"role":role,"ref":"bad","enabled":true,"_pending":{"pending":work("DEMO-101")}});
+        Arc::make_mut(&mut *app.state.write().unwrap())["people"]["p"] = json!({"kind":kind,"role":role,"ref":"bad","enabled":true,"_pending":{"pending":work("DEMO-101")}});
         command(&app, &refresh, false).unwrap();
         assert_eq!(app.read()["people"]["p"]["error"], error);
         assert_eq!(
@@ -504,7 +505,7 @@ fn private_refresh_migrates_old_baselines_and_preserves_pending_deadlines() {
             assert_eq!(rule["_pending"][&new]["ref"], "av:DEMO-102");
             rule["_pending"][&new]["_due"] = json!(9999);
             rule["_pending"]["gone"] = json!({});
-            app.state.write().unwrap()["people"][&key] = rule.clone();
+            Arc::make_mut(&mut *app.state.write().unwrap())["people"][&key] = rule.clone();
             command(&app, &refresh, false).unwrap();
             let updated = app.read()["people"][&key].clone();
             assert!(updated["_pending"]["gone"].is_null());
@@ -512,7 +513,7 @@ fn private_refresh_migrates_old_baselines_and_preserves_pending_deadlines() {
             rule["_fullCredits"] = json!(false);
             for seen in [json!([new]), json!([])] {
                 rule["seen"] = seen.clone();
-                app.state.write().unwrap()["people"][&key] = rule.clone();
+                Arc::make_mut(&mut *app.state.write().unwrap())["people"][&key] = rule.clone();
                 command(&app, &refresh, false).unwrap();
                 let updated = app.read()["people"][&key].clone();
                 assert_eq!(updated["_fullCredits"], true);
@@ -742,7 +743,10 @@ fn private_profile_pins_aliases_across_pages_and_rejects_reused_identifiers() {
     assert_eq!(app.read()["people"][key]["error"], super::PRIVATE_ERROR);
     assert_eq!(app.read()["shows"], json!({}));
     assert_eq!(app.read()["people"][key]["_profile"], rule["_profile"]);
-    crate::remove(&mut app.state.write().unwrap()["people"][key], "_profile");
+    crate::remove(
+        &mut Arc::make_mut(&mut *app.state.write().unwrap())["people"][key],
+        "_profile",
+    );
     with_http(
         |req| html(profile_html(req.url().as_str(), "demo", "DEMO-103", "")),
         || command(&app, &refresh, false).unwrap(),

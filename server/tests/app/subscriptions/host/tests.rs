@@ -10,7 +10,8 @@ fn keeps_one_owner_and_reopens_existing_state() {
     let path = tmp.path().join("state.json");
     assert!(location(Some(path.clone()), true, true).is_err());
     assert!(location(Some("relative".into()), false, false).is_err());
-    assert!(location(None, true, true).unwrap().is_none());
+    assert!(location(None, true, true).is_err());
+    assert!(location(None, true, false).is_err());
     assert!(location(None, false, false).unwrap().is_none());
     assert!(location(None, false, true).unwrap().is_some());
     let path = location(Some(path), false, false).unwrap().unwrap();
@@ -50,4 +51,18 @@ fn stable_receipt_ignores_ctime_changes_and_requires_all_four_fields() {
         Some("12:13:14:15:16:")
     );
     assert!(prefix(&json!({"identity":[13,14,15]})).is_none());
+}
+
+// Loopback browser and Apple fixtures run the real main service in the test executable.
+#[test]
+fn preview_server() {
+    if std::env::var("MYMEDIA_TEST_GATEWAY").as_deref() == Ok("1") {
+        assert!(
+            std::env::var("MYMEDIA_BIND")
+                .unwrap()
+                .starts_with("127.0.0.1:")
+        );
+        assert!(std::env::var("QB_URL").unwrap_or_default().is_empty());
+        crate::main().unwrap();
+    }
 }

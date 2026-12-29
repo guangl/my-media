@@ -1,4 +1,4 @@
-//! Standalone adapter for existing operators. The main binary disables this feature.
+//! Loopback-only harness for legacy wire and state fixtures. Never linked by MyMedia.
 use crate::{Acquisition, Result, config, preview, var};
 use axum::{
     Router,
@@ -122,6 +122,8 @@ async fn serve() -> Startup {
     let preview = var("PREVIEW") == "1";
     let (service, rx) =
         Acquisition::open(std::path::absolute(path)?, var("TOKEN"), preview, false)?;
+    let probe = service.clone();
+    spawn_blocking(move || probe.refresh_downloader()).await?;
     let listener =
         TcpListener::bind(config("MYMEDIA_BIND").unwrap_or("127.0.0.1:8879".into())).await?;
     eprintln!("订阅服务正在监听 {}", listener.local_addr()?);

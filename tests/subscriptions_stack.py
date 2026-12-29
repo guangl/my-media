@@ -1,12 +1,10 @@
-"""Optional end-to-end test against a local media-subscriptions checkout."""
+"""End-to-end preview with the main service and offline discovery fixtures."""
 
 import argparse
 import json
 import os
-import secrets
 import subprocess
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -14,38 +12,6 @@ from coverage_suites import require_swift_cases
 from local_server import repo, server
 from playwright.sync_api import expect, sync_playwright
 from subscriptions_people import check_people_subscriptions
-
-
-@contextmanager
-def subscriptions(project, root):
-    token = secrets.token_urlsafe()
-    build = subprocess.check_output(
-        ["cargo", "test", "--locked", "--no-run", "--message-format=json-render-diagnostics"],
-        cwd=project, text=True,
-    )
-    [binary] = [row["executable"] for row in map(json.loads, build.splitlines())
-                if row.get("executable") and row["profile"]["test"]
-                and row["target"]["name"] == "mymedia_acquisition"]
-    env = dict(
-        PATH=os.environ["PATH"], STATE=str(root / "fixture.json"),
-        LIBRARY=str(root / "library"), STAGE=str(root / "downloads"),
-        TOKEN=token, PREVIEW="1", AV_PREVIEW="1", MYMEDIA_TEST_GATEWAY="1",
-        MYMEDIA_BIND="127.0.0.1:0",
-    )
-    service = subprocess.Popen([binary, "--exact", "tests::gateway_fixture", "--nocapture"],
-                               cwd=project, env=env, stderr=subprocess.PIPE, text=True)
-    try:
-        line = service.stderr.readline().strip()
-        assert line.startswith("订阅服务正在监听 127.0.0.1:"), line
-        endpoint = "http://" + line.split()[-1]
-        yield dict(MYMEDIA_SUBSCRIPTIONS_TOKEN=token, MYMEDIA_SUBSCRIPTIONS_URL=endpoint)
-    finally:
-        service.terminate()
-        try:
-            service.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            service.kill()
-            service.wait()
 
 
 def state(address, **options):
@@ -115,19 +81,15 @@ def browser_test(address):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("project", type=Path, help="MyMedia acquisition directory or subscription provider checkout")
+    parser.add_argument("project", type=Path, nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("--apple", action="store_true", help="also test the Swift service client")
     args = parser.parse_args()
-    project = args.project.resolve()
-    if project == (repo / "server/subscriptions").resolve():
-        project = repo / "server/acquisition"
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         (root / "media").mkdir()
-        with (
-            subscriptions(project, root) as config,
-            server(root, 1, database_url="", MYMEDIA_VALKEY_URL="", **config) as api,
-        ):
+        with server(root, 1, database_url="", MYMEDIA_VALKEY_URL="", MYMEDIA_TEST_GATEWAY="1",
+                    MYMEDIA_SUBSCRIPTIONS_STATE=str(root / "fixture.json"),
+                    LIBRARY=str(root / "library"), STAGE=str(root / "downloads")) as api:
             initial = state(api.base)
             assert initial["preview"] and not initial["live"] and not initial["shows"]
             assert set(initial["kinds"]) == {"anime", "series", "movie"}

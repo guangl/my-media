@@ -43,5 +43,5 @@ pub(crate) async fn handle(database: &Database, input: Request) -> Result<Value,
         .filter(|reply| {
             reply["states"].is_object() && reply["failed"].is_array() && reply["added"].is_u64()
         })
-        .ok_or("无法处理电影订阅，请检查订阅服务")
+        .ok_or("无法处理电影订阅，请检查主服务订阅配置")
 }

@@ -1,10 +1,10 @@
 use super::{
-    BATCH, Delivery, apply, delivery, latest, read_permit,
+    BATCH, Delivery, apply, bounded, delivery, latest, read_permit,
     readiness::{Evidence, Verify},
 };
 use crate::media;
 use serde_json::{Value, json};
-use std::fs;
+use std::{fs, time::Duration};
 use tempfile::tempdir;
 use tokio::sync::{Semaphore, mpsc};
 
@@ -349,4 +349,37 @@ fn local_movies_require_private_evidence_and_keep_artwork_off_the_dashboard() {
     assert_eq!(state["items"][0]["image"], "");
     state["shows"]["one"]["ref"] = json!("local:other");
     assert_eq!(latest(&state, &json!({"film":receipt()}))[0].kind, "movie");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_timed_out_worker_keeps_its_slot_without_blocking_snapshot_reads() {
+    static SLOW: Semaphore = Semaphore::const_new(1);
+    static READ: Semaphore = Semaphore::const_new(1);
+    let (resume, wait) = std::sync::mpsc::channel();
+    let timeout = bounded(&SLOW, Duration::from_millis(20), move || {
+        wait.recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "worker stalled")
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(timeout.0, 504);
+    assert_eq!(SLOW.available_permits(), 0);
+    assert_eq!(
+        bounded(&READ, Duration::from_secs(1), || Ok(42))
+            .await
+            .unwrap(),
+        42
+    );
+    assert_eq!(
+        bounded(&SLOW, Duration::from_secs(1), || Ok(()))
+            .await
+            .unwrap_err()
+            .0,
+        503
+    );
+    resume.send(()).unwrap();
+    let _permit = tokio::time::timeout(Duration::from_secs(1), SLOW.acquire())
+        .await
+        .unwrap()
+        .unwrap();
 }

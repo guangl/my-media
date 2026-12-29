@@ -705,7 +705,7 @@ impl Offer {
 }
 
 impl Acquisition {
-    #[cfg(feature = "compat")]
+    #[cfg(test)]
     pub(crate) fn cycle(&self) -> Result<()> {
         let Some(round) = self.poll()? else {
             return Ok(());

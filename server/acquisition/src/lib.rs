@@ -13,9 +13,10 @@ use std::env::var as config;
 #[cfg(test)]
 use support::config;
 
-#[cfg(feature = "compat")]
-pub use compat::main;
-#[cfg(feature = "compat")]
+#[cfg(test)]
+use compat::main;
+#[cfg(test)]
+#[path = "../tests/unit/compat.rs"]
 mod compat;
 
 mod anime;
@@ -31,7 +32,8 @@ mod model;
 mod notifications;
 mod people;
 mod playback;
-#[cfg(feature = "compat")]
+#[cfg(test)]
+#[path = "../tests/unit/preview/mod.rs"]
 mod preview;
 mod quality;
 mod recovery;

@@ -1,5 +1,6 @@
-use super::decode;
+use super::{decode, export};
 use crate::infrastructure::rpc::mymedia::subtitles::v1::{LookupResponse, Track};
+use std::{fs, path::Path};
 
 #[test]
 fn rejects_oversized_malformed_or_untrusted_remote_candidates() {
@@ -49,4 +50,18 @@ fn rejects_oversized_malformed_or_untrusted_remote_candidates() {
     ] {
         assert!(decode(response(vec![bad])).is_err());
     }
+}
+
+#[test]
+fn only_the_host_publishes_a_scoped_copy_without_overwriting() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(export(Path::new("relative"), "key", "test").is_err());
+    export(dir.path(), "../unsafe", "original").unwrap();
+    assert!(export(dir.path(), "../unsafe", "replace").is_err());
+    let files: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        fs::read_to_string(files[0].as_ref().unwrap().path()).unwrap(),
+        "original"
+    );
 }

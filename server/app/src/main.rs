@@ -158,8 +158,9 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         })
         .await?;
     if let Some(worker) = acquisition {
-        worker
-            .join()
+        tokio::task::spawn_blocking(move || worker.join())
+            .await
+            .map_err(std::io::Error::other)?
             .map_err(|_| std::io::Error::other("订阅调度线程异常"))?;
     }
     // Let short in-flight refreshes release their database slots on restart.

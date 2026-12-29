@@ -8,7 +8,7 @@ use crate::mymedia::v1::Candidate;
 use metadata_providers::source::{self, Executor, Fetch, Response};
 use std::{
     ops::{Deref, DerefMut},
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 mod collection;
@@ -77,8 +77,9 @@ impl Source {
     }
 
     pub(in crate::metadata) fn attach(pool: &db::Db, client: source::Source) -> Self {
+        static RESPONSES: LazyLock<source::Responses> = LazyLock::new(Default::default);
         Self {
-            inner: client.with_executor(
+            inner: client.with_responses(RESPONSES.clone()).with_executor(
                 Arc::new(LibraryRequests(pool.clone())),
                 endpoint().map(|e| e.cloned()),
             ),

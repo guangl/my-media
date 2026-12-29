@@ -2,11 +2,7 @@ use super::{DockerHost, Host, Result, USAGE, main, payload, run};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
     process::{Command, Stdio},
-    thread,
-    time::Duration,
 };
 use tempfile::{TempDir, tempdir};
 
@@ -179,7 +175,7 @@ fn only_explicit_apply_stops_the_existing_scheduler() {
     assert!(
         String::from_utf8(fixture.output)
             .unwrap()
-            .ends_with("已切换。请从旧 Compose 启动列表排除 ani-rss，防止手工启动。\n")
+            .ends_with("已导入。请从旧 Compose 启动列表排除 ani-rss，随后启动片屿主服务。\n")
     );
 }
 
@@ -276,8 +272,8 @@ fn ambiguous_timeout_never_leaves_two_live_schedulers() {
 fn local_host() -> DockerHost {
     DockerHost {
         command: env::current_exe().unwrap(),
-        url: String::new(),
-        token: Some("unit-test".into()),
+        path: None,
+        owner: None,
     }
 }
 
@@ -299,69 +295,22 @@ fn command_adapter_captures_stdout_and_rejects_nonzero_exit() {
 }
 
 #[test]
-fn request_adapter_posts_authenticated_json_and_rejects_bad_responses() {
+fn offline_import_requires_the_host_path_and_holds_the_exclusive_lock() {
     let mut host = local_host();
-    host.token = None;
-    assert_eq!(
-        host.request("state", &json!({})).unwrap_err().to_string(),
-        "缺少 TOKEN"
-    );
-    host.token = Some("unit-test".into());
     assert!(host.request("state", &json!({})).is_err());
-    let socket = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    host.url = format!("http://{}/", socket.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        for (status, body) in [
-            ("200 OK", r#"{"resultJson":"{\"live\":true}"}"#),
-            ("500 Error", "{}"),
-            ("200 OK", "bad"),
-            ("200 OK", "{}"),
-            ("200 OK", r#"{"resultJson":"invalid"}"#),
-        ] {
-            let (mut stream, _) = socket.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
-            let mut reader = BufReader::new(&stream);
-            let mut line = String::new();
-            reader.read_line(&mut line).unwrap();
-            assert_eq!(
-                line,
-                "POST /mymedia.subscriptions.v1.SubscriptionsService/Execute HTTP/1.1\r\n"
-            );
-            let mut headers = String::new();
-            loop {
-                line.clear();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" {
-                    break;
-                }
-                assert!(!line.is_empty());
-                headers.push_str(&line.to_lowercase());
-            }
-            assert!(headers.contains("authorization: bearer unit-test\r\n"));
-            assert!(headers.contains("content-type: application/json\r\n"));
-            assert!(headers.contains("connect-protocol-version: 1\r\n"));
-            let expected = json!({"action":"state","parametersJson":"{}"}).to_string();
-            let mut request = vec![0; expected.len()];
-            reader.read_exact(&mut request).unwrap();
-            assert_eq!(request, expected.as_bytes());
-            write!(
-                stream,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-        }
-    });
-    assert_eq!(
-        host.request("state", &json!({})).unwrap(),
-        json!({"live":true})
-    );
-    for _ in 0..4 {
-        assert!(host.request("state", &json!({})).is_err());
-    }
-    server.join().unwrap();
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("state.json");
+    host.path = Some("relative.json".into());
+    assert!(host.request("state", &json!({})).is_err());
+    host.path = Some(path.clone());
+    assert_eq!(host.request("state", &json!({})).unwrap()["live"], false);
+    assert_eq!(host.request("state", &json!({})).unwrap()["live"], false);
+    let mut second = local_host();
+    second.path = Some(path.clone());
+    assert!(second.request("state", &json!({})).is_err());
+    assert!(!path.exists());
+    drop(host);
+    assert!(second.request("state", &json!({})).is_ok());
 }
 
 #[test]

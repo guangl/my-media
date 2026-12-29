@@ -3,8 +3,18 @@ use crate::infrastructure::db;
 use crate::infrastructure::db::ValueRow;
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl};
-pub(super) use metadata_providers::reuse::{digest, recent};
+use metadata_providers::reuse::Recent;
+pub(super) use metadata_providers::reuse::digest;
 use serde_json::Value;
+use std::sync::LazyLock;
+
+pub(super) async fn recent<E>(
+    key: blake3::Hash,
+    fetch: impl Future<Output = Result<Option<String>, E>>,
+) -> Result<Option<String>, E> {
+    static OWNER: LazyLock<Recent> = LazyLock::new(Recent::default);
+    OWNER.recent(key, fetch).await
+}
 
 pub(super) async fn read(pool: &db::Db, key: blake3::Hash) -> Option<Value> {
     let rows = sql_query(

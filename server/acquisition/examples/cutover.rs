@@ -1,5 +1,5 @@
 //! Host-only migration tool. The subscription service never needs the Docker socket.
-use reqwest::{blocking::Client, redirect::Policy};
+use mymedia_acquisition::Acquisition;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -9,7 +9,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    sync::Arc,
 };
 
 #[cfg(test)]
@@ -27,8 +27,8 @@ trait Host {
 
 struct DockerHost {
     command: PathBuf,
-    url: String,
-    token: Option<String>,
+    path: Option<PathBuf>,
+    owner: Option<Arc<Acquisition>>,
 }
 
 impl Host for DockerHost {
@@ -46,29 +46,14 @@ impl Host for DockerHost {
     }
 
     fn request(&mut self, action: &str, body: &Value) -> Result<Value> {
-        let token = self
-            .token
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .ok_or("缺少 TOKEN")?;
-        let response = Client::builder()
-            .timeout(Duration::from_secs(600))
-            .redirect(Policy::none())
-            .no_proxy()
-            .build()?
-            .post(format!(
-                "{}/mymedia.subscriptions.v1.SubscriptionsService/Execute",
-                self.url.trim_end_matches('/')
-            ))
-            .bearer_auth(token)
-            .header("connect-protocol-version", "1")
-            .json(&json!({"action":action,"parametersJson":body.to_string()}))
-            .send()?
-            .error_for_status()?;
-        let result: Value = response.json()?;
-        Ok(serde_json::from_str(
-            result["resultJson"].as_str().ok_or("订阅响应无效")?,
-        )?)
+        if self.owner.is_none() {
+            let path = self
+                .path
+                .clone()
+                .ok_or("缺少 MYMEDIA_SUBSCRIPTIONS_STATE")?;
+            self.owner = Some(Acquisition::for_cutover(path)?);
+        }
+        Ok(self.owner.as_ref().unwrap().command(action, body)?)
     }
 }
 
@@ -141,7 +126,7 @@ fn run(args: Vec<OsString>, host: &mut dyn Host, out: &mut dyn Write) -> Result<
     }
     writeln!(
         out,
-        "已切换。请从旧 Compose 启动列表排除 ani-rss，防止手工启动。"
+        "已导入。请从旧 Compose 启动列表排除 ani-rss，随后启动片屿主服务。"
     )?;
     Ok(())
 }
@@ -149,8 +134,8 @@ fn run(args: Vec<OsString>, host: &mut dyn Host, out: &mut dyn Write) -> Result<
 fn main() -> Result<()> {
     let mut host = DockerHost {
         command: "docker".into(),
-        url: env::var("FOLLOW_URL").unwrap_or("http://127.0.0.1:8879".into()),
-        token: env::var("TOKEN").ok(),
+        path: env::var_os("MYMEDIA_SUBSCRIPTIONS_STATE").map(PathBuf::from),
+        owner: None,
     };
     run(
         env::args_os().skip(1).collect(),

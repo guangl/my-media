@@ -2081,6 +2081,7 @@ name = "mymedia-acquisition"
 version = "1.0.0"
 dependencies = [
  "chrono",
+ "connectrpc-build",
  "ferrous-opencc",
  "media-organizer-core",
  "mymedia-subscriptions",

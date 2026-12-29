@@ -12,24 +12,14 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
-[[bin]]
-path = "src/main.rs"
-name = "mymedia-subscriptions"
-test = false
-required-features = ["compat"]
-
 [features]
-default=["compat"]
-compat=["dep:connectrpc","dep:buffa","dep:subtle","dep:tokio","dep:axum","dep:connectrpc-build"]
+fixtures = ["mymedia-subscriptions/fixtures"]
 
 [dependencies]
 mymedia-subscriptions = { path = "../subscriptions" }
 subscription-core = { path = "../subscriptions/core" }
 media-organizer-core = { path = "../organizer/core" }
-buffa = { optional=true, version = "0.9.2", features = ["json"] }
-connectrpc = { optional=true, version = "0.10.0", default-features = false, features = ["axum", "json"] }
 serde = { version = "1", features = ["derive"] }
-axum = {version="0.8.9",optional=true}
 chrono = "0.4"
 ferrous-opencc = { version = "0.4", default-features = false, features = ["t2s-conversion"] }
 regex = "1"
@@ -37,14 +27,17 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 rustix = { version = "1", features = ["fs"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha1 = "0.11"
-subtle = {version="2",optional=true}
 tempfile = "3"
-tokio = { optional=true, version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 unicode-normalization = "0.1"
 uuid = {version = "1", features = ["v4"]}
 
 [build-dependencies]
-connectrpc-build = {version="0.10.0",optional=true}
+connectrpc-build = {version="0.10.0"}
 
 [dev-dependencies]
+buffa = { version = "0.9.2", features = ["json"] }
+connectrpc = { version = "0.10.0", default-features = false, features = ["axum", "json"] }
+axum = {version="0.8.9"}
+subtle = {version="2"}
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
 mymedia-subscriptions = { path = "../subscriptions", features = ["fixtures"] }

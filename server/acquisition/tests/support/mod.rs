@@ -9,12 +9,47 @@ use std::{
     io::{BufRead, BufReader},
     net::SocketAddr,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{LazyLock, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 connectrpc::include_generated!();
+
+// Only the unit-test harness contains the loopback adapter.
+pub fn fixture() -> Command {
+    static BINARY: LazyLock<String> = LazyLock::new(|| {
+        if let Ok(binary) = env::var("MYMEDIA_TEST_INSTRUMENTED_BIN") {
+            return binary;
+        }
+        let build = Command::new(env!("CARGO"))
+            .args([
+                "test",
+                "--locked",
+                "--lib",
+                "--no-run",
+                "--message-format=json-render-diagnostics",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        String::from_utf8(build.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+            .find_map(|row| row["executable"].as_str().map(str::to_owned))
+            .expect("unit test executable")
+    });
+    let mut cmd = Command::new(&*BINARY);
+    cmd.args(["--exact", "tests::runtime_fixture", "--nocapture"])
+        .env_clear()
+        .env("MYMEDIA_TEST_RUNTIME", "1");
+    cmd
+}
 
 pub struct Service {
     process: Child,
@@ -27,22 +62,10 @@ impl Service {
     pub fn start(vars: &BTreeMap<String, String>) -> Self {
         assert!(vars.contains_key("STATE"));
         let token = vars["TOKEN"].clone();
-        let mut cmd = if let Some(binary) = env::var_os("MYMEDIA_TEST_INSTRUMENTED_BIN") {
-            let mut command = Command::new(binary);
-            command
-                .args(["--exact", "tests::runtime_fixture", "--nocapture"])
-                .env_clear()
-                .env("MYMEDIA_TEST_RUNTIME", "1")
-                .env(
-                    "LLVM_PROFILE_FILE",
-                    env::var_os("LLVM_PROFILE_FILE").unwrap(),
-                );
-            command
-        } else {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_mymedia-subscriptions"));
-            command.env_clear().env("MYMEDIA_TEST_RUNTIME", "1");
-            command
-        };
+        let mut cmd = fixture();
+        if let Some(profile) = env::var_os("LLVM_PROFILE_FILE") {
+            cmd.env("LLVM_PROFILE_FILE", profile);
+        }
         let http = Client::builder()
             .no_proxy()
             .redirect(Policy::none())

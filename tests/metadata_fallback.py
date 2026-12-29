@@ -13,7 +13,6 @@ from urllib.request import Request, urlopen
 
 import psycopg
 import translation_rpc
-import subscriptions_rpc
 from metadata_service import metadata_service
 from harness import server, url, wait_for, wait_for_idle_library
 
@@ -112,9 +111,10 @@ class Provider(BaseHTTPRequestHandler):
                     "release_date": "2010-01-01",
                 }
             )
-        if req.path == "/wikidata/wiki/Special:EntityData/Q15.json":
+        # Search and the harvest adapter use distinct fixture prefixes.
+        if req.path in ("/wikidata/wiki/Special:EntityData/Q15.json", "/Wikidata/wiki/Special:EntityData/Q15.json"):
             return self.reply({"entities": {"Q15": entity("Q15")}})
-        if req.path == "/wikidata/w/api.php":
+        if req.path in ("/wikidata/w/api.php", "/Wikidata/w/api.php"):
             if query["action"] == ["query"]:
                 title = query["srsearch"][0].split('"')[1]
                 self.server.calls.append(("wiki", title))
@@ -128,15 +128,6 @@ class Provider(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
-        if self.path == subscriptions_rpc.EXECUTE:
-            assert self.headers["Authorization"] == "Bearer subscription-fixture"
-            action, params = subscriptions_rpc.request(self)
-            if action == "quality" and params["op"] == "plan":
-                return subscriptions_rpc.reply(self, {})
-            if action == "discover":
-                return subscriptions_rpc.reply(self, [{"kind": "movie", "ref": "wikidata:Q15", "title": "Moon", "year": 2010}])
-            assert action == "state", action
-            return subscriptions_rpc.reply(self, {"kinds": ["movie"], "shows": [], "jobs": []})
         data = translation_rpc.request(self)
         self.server.calls.append(("translator", self.path))
         assert data["target_language"] == "zh-TW" and not data.get("subtitle")
@@ -179,7 +170,7 @@ def completed(db):
     )
 
 
-def exercise(db, api, folder, fixture):
+def exercise(db, api, folder, fixture, remote):
     api("Configure", {"serverName": "Metadata fallback", "cacheGib": 1, "apply": True})
     db.execute("UPDATE mymedia.work_limit SET slots=0,retries=2,delay=600 WHERE kind='metadata'")
     library = api(
@@ -261,10 +252,15 @@ def exercise(db, api, folder, fixture):
         with urlopen(request, timeout=10) as response:
             return json.load(response)
 
-    [result] = subscription("discover", {"kind": "movie", "q": "Moon"})
-    assert result["ref"] == "wikidata:Q15"
-    details = subscription("details", {"kind": "movie", "ref": result["ref"]})
-    assert result["details"] == details
+    # The remote metadata fixture also serves public discovery. Embedded
+    # discovery would contact the external provider directly.
+    if remote:
+        [result] = subscription("discover", {"kind": "movie", "q": "Moon"})
+        assert result["ref"] == "wikidata:Q15", result
+    details = subscription("details", {"kind": "movie", "ref": "wikidata:Q15"})
+    if remote:
+        assert result["details"] == details
+    assert subscription("details", {"kind": "movie", "ref": "wikidata:Q15"}) == details
     assert details["summary"] == rows["Moon"][2]["summary"]
     assert not any(key.startswith("_") for key in details)
 
@@ -334,8 +330,7 @@ if __name__ == "__main__":
                 MYMEDIA_TMDB_API_KEY="" if metadata["MYMEDIA_METADATA_URL"] else "dummy",
                 MYMEDIA_FIXTURE_PORT=str(fixture.server_port),
                 MYMEDIA_SUBSCRIPTION_PREFETCH="1",
-                MYMEDIA_SUBSCRIPTIONS_URL=base,
-                MYMEDIA_SUBSCRIPTIONS_TOKEN="subscription-fixture",
+                MYMEDIA_SUBSCRIPTIONS_STATE=str(root / "state.json"),
                 MYMEDIA_AUTO_AI_LIBRARIES="",
                 MYMEDIA_AUTO_TRANSLATE_LIBRARIES="*",
                 MYMEDIA_METADATA_TRANSLATION_URL="",
@@ -345,6 +340,6 @@ if __name__ == "__main__":
                 MYMEDIA_TRANSLATION_FALLBACK_URL=base + "/standby",
                 MYMEDIA_TRANSLATION_FALLBACK_TOKEN="secondary",
             ) as api:
-                exercise(db, api, folder, fixture)
+                exercise(db, api, folder, fixture, bool(metadata["MYMEDIA_METADATA_URL"]))
         finally:
             fixture.shutdown()

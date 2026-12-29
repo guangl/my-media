@@ -60,8 +60,7 @@ pub(crate) async fn bind(pool: &Db, input: &Value) -> Result<(Value, PathBuf), &
 const BUSY: &str = "影片正在播放，请停止播放后再替换";
 
 struct Coordinator {
-    url: String,
-    token: String,
+    owner: Arc<mymedia_acquisition::Acquisition>,
     monthly: bool,
 }
 
@@ -72,10 +71,9 @@ impl Coordinator {
         } else {
             Duration::from_secs(30)
         };
-        let reply = super::execute(&self.url, &self.token, "quality", &body, timeout)
+        super::execute(&self.owner, "quality", body, timeout)
             .await
-            .ok()?;
-        Some(reply.value)
+            .ok()
     }
 
     async fn step(&self, database: &Database, pool: &Db) -> Option<u64> {
@@ -120,15 +118,11 @@ impl Coordinator {
 }
 
 pub(crate) async fn worker(database: Arc<Database>) {
-    let Some((url, token)) = super::endpoint() else {
+    let Some(owner) = super::host::local() else {
         return;
     };
-    if super::host::local().is_none() && token.len() < 16 {
-        return;
-    }
     let runner = Coordinator {
-        url,
-        token,
+        owner: owner.clone(),
         monthly: env::var("MYMEDIA_QUALITY_MONTHLY").as_deref() == Ok("1"),
     };
     loop {

@@ -13,7 +13,6 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import psycopg
-import subscriptions_rpc
 from coverage_suites import run_swift_tests
 from harness import choose, collect_coverage, server, url, wait_for
 
@@ -21,33 +20,8 @@ from harness import choose, collect_coverage, server, url, wait_for
 class Catalog(BaseHTTPRequestHandler):
     profile_requests = 0
     artwork_requests = {}
-    subscriptions = {}
-    reject = set()
 
     def do_POST(self):
-        if self.path == subscriptions_rpc.EXECUTE:
-            assert self.headers["Authorization"] == "Bearer movie-set-test-token"
-            action, body = subscriptions_rpc.request(self)
-            if action == "quality" and body["op"] == "plan":
-                return subscriptions_rpc.reply(self, {})
-            assert action == "collection", action
-            states = {}
-            added = 0
-            failed = []
-            for key, show in body["movies"].items():
-                assert key.startswith("tmdb:") and show["title"] and show["year"]
-                if key in body["keys"] and key not in self.subscriptions:
-                    if key in self.reject:
-                        failed.append(key)
-                    else:
-                        self.subscriptions[key] = show
-                        added += 1
-                states[key] = "已订阅" if key in self.subscriptions else "缺失"
-                if self.subscriptions.get(key, {}).get("enabled") is False:
-                    states[key] = "已暂停"
-            return subscriptions_rpc.reply(
-                self, dict(states=states, added=added, failed=failed, live=True, preview=False)
-            )
         assert urlparse(self.path).path == "/bangumi/search/characters"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["keyword"] == "Pilot"
@@ -180,8 +154,7 @@ with (
     shutil.copyfile(origin, area / "second" / "North.mp4")
     shutil.copyfile(origin, area / "South.mp4")
     options = dict(MYMEDIA_TMDB_API_KEY="dummy", MYMEDIA_FIXTURE_PORT=str(mock.server_port),
-                   MYMEDIA_SUBSCRIPTIONS_URL=f"http://127.0.0.1:{mock.server_port}",
-                   MYMEDIA_SUBSCRIPTIONS_TOKEN="movie-set-test-token",
+                   MYMEDIA_SUBSCRIPTIONS_STATE=str(root / "state.json"),
                    MYMEDIA_SUBSCRIPTION_PREFETCH="0")
     with server(root, 1, **options) as api:
         api("Configure", dict(apply=True, serverName="合集", cacheGib=1))
@@ -258,27 +231,43 @@ with (
                           {"Content-Type": "application/json"})
             return json.load(urlopen(req, timeout=8))
 
-        assert fill([])["states"] == {"tmdb:3": "缺失"} and not Catalog.subscriptions
+        def subscriptions():
+            path = root / "state.json"
+            if not path.exists():
+                return {}
+            return {show["ref"]: dict(show, key=key) for key, show in json.loads(path.read_text())["shows"].items()}
+
+        def change_subscription(action, **payload):
+            request = Request(api.base + "/api/subscriptions/" + action, json.dumps(payload).encode(),
+                              {"Content-Type": "application/json"})
+            with urlopen(request, timeout=8) as response:
+                assert json.load(response)["ok"]
+
+        def clear_subscriptions():
+            for show in subscriptions().values():
+                change_subscription("delete", key=show["key"])
+
+        assert fill([])["states"] == {"tmdb:3": "缺失"} and not subscriptions()
         assert fill(keys + ["tmdb:999"])["added"] == 1
-        assert list(Catalog.subscriptions) == ["tmdb:3"]
-        assert Catalog.subscriptions["tmdb:3"]["title"] == "Lost"
-        assert Catalog.subscriptions["tmdb:3"]["year"] == 2015
-        Catalog.subscriptions["tmdb:3"]["enabled"] = False
+        assert list(subscriptions()) == ["tmdb:3"]
+        assert subscriptions()["tmdb:3"]["title"] == "Lost"
+        assert subscriptions()["tmdb:3"]["year"] == 2015
+        change_subscription("toggle", keys=[subscriptions()["tmdb:3"]["key"]], enabled=False)
         repeat = fill(["tmdb:3"])
         assert repeat["added"] == 0 and repeat["states"]["tmdb:3"] == "已暂停"
-        Catalog.subscriptions.clear()
-        Catalog.reject.add("tmdb:3")
+        clear_subscriptions()
+        db.execute("UPDATE mymedia.collection_part SET title='!!!' WHERE external_id='9' AND part='tmdb:3'")
         # A partial failure must not discard successful additions or re-add them on retry.
         extra = [dict(key="tmdb:6", title="Ocean", originalTitle="海", date="2020-07-01", poster="")]
         db.execute("INSERT INTO mymedia.collection_part SELECT s.external_id,s.language,1000,%s,%s,%s,%s,%s FROM mymedia.collection_source s WHERE s.external_id='9'",
                    tuple(extra[0][k] for k in ("key", "title", "originalTitle", "date", "poster")))
         partial = fill(["tmdb:3", "tmdb:6", "tmdb:6"])
         assert partial["added"] == 1 and partial["failed"] == ["tmdb:3"]
-        assert Catalog.subscriptions["tmdb:6"]["originalTitle"] == "海"
-        Catalog.reject.clear()
+        assert subscriptions()["tmdb:6"]["originalTitle"] == "海"
+        db.execute("UPDATE mymedia.collection_part SET title='Lost' WHERE external_id='9' AND part='tmdb:3'")
         assert fill(["tmdb:3", "tmdb:6"])["added"] == 1
-        assert set(Catalog.subscriptions) == {"tmdb:3", "tmdb:6"}
-        Catalog.subscriptions.clear()
+        assert set(subscriptions()) == {"tmdb:3", "tmdb:6"}
+        clear_subscriptions()
         db.execute("DELETE FROM mymedia.collection_part WHERE external_id='9' AND position=1000")
         characters = api.base + "/api/characters"
         assert [c["id"] for c in json.load(urlopen(characters + "?name=Pilot", timeout=5))] == ["81", "82"]
@@ -351,7 +340,7 @@ with (
         change("display", 400, collapsed=True, revision=0)
         change("remove", id=gid, key=keys[1])
         assert report()["groups"][0]["missing"] == 0
-        assert fill(keys)["added"] == 0 and not Catalog.subscriptions
+        assert fill(keys)["added"] == 0 and not subscriptions()
         change("split", id=gid)
         assert report()["groups"][0]["hidden"] and not report()["groups"][0]["queue"]
         change("reset", id=gid)
@@ -413,7 +402,7 @@ with (
                 assert page.locator(".setPicker").get_by_role("menuitem").count() == 2
                 page.get_by_role("menuitem", name="订阅 Lost").click()
                 drawer.get_by_text("已订阅", exact=True).wait_for()
-                assert list(Catalog.subscriptions) == ["tmdb:3"]
+                assert list(subscriptions()) == ["tmdb:3"]
                 drawer.get_by_role("button", name="选择单片订阅").click()
                 page.get_by_role("menuitem", name="订阅 Ocean").wait_for()
                 assert not page.get_by_role("menuitem", name="订阅 Lost").count()
@@ -422,7 +411,7 @@ with (
                 page.locator(".setPicker").wait_for(state="hidden")
                 drawer.get_by_role("button", name="一键补齐缺失作品（1）").click()
                 drawer.get_by_text("暂无可新增的订阅").wait_for()
-                assert set(Catalog.subscriptions) == {"tmdb:3", "tmdb:6"}
+                assert set(subscriptions()) == {"tmdb:3", "tmdb:6"}
                 db.execute("DELETE FROM mymedia.collection_part WHERE external_id='9' AND position=1000")
                 page.keyboard.press("Escape")
                 drawer.wait_for(state="hidden")

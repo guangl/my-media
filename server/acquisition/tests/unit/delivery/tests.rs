@@ -12,7 +12,7 @@ use std::{
     fs::{self, File},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, mpsc},
 };
 use tempfile::TempDir;
 
@@ -443,12 +443,13 @@ fn archive_workers_wait_for_active_jobs_drop_stale_results_and_handle_disconnect
         binding: json!(["old"]),
         worker,
     });
-    service.state.write().unwrap()["jobs"] = json!({"old":{"state":"核验文件"}});
+    Arc::make_mut(&mut *service.state.write().unwrap())["jobs"] =
+        json!({"old":{"state":"核验文件"}});
     let poll = || prepare_archive(&service, &show, &job);
     assert!(poll().unwrap().is_none());
-    service.state.write().unwrap()["jobs"]["old"]["_manual"] = json!(true);
+    Arc::make_mut(&mut *service.state.write().unwrap())["jobs"]["old"]["_manual"] = json!(true);
     assert!(poll().unwrap().is_none());
-    service.state.write().unwrap()["jobs"]["old"]["state"] = json!("完成");
+    Arc::make_mut(&mut *service.state.write().unwrap())["jobs"]["old"]["state"] = json!("完成");
     tx.send(Err(IO)).unwrap();
     assert!(poll().unwrap().is_none());
     assert_eq!(

@@ -1,5 +1,5 @@
 //! Main-process subscription owner. The lock, scheduler and download requests
-//! share one lifetime. No HTTP endpoint or credentials are used in local mode.
+//! share one lifetime. Only the main process can open a subscription state file.
 use crate::{
     infrastructure::db::{self, Database, Db},
     media,
@@ -107,11 +107,15 @@ async fn relocated(pool: &Db, prefix: &str) -> Result<bool, &'static str> {
 }
 
 fn location(path: Option<PathBuf>, remote: bool, configured: bool) -> io::Result<Option<PathBuf>> {
+    if remote {
+        return Err(io::Error::other(
+            "已停用远程订阅调度。请先停止旧实例，备份状态目录，将 MYMEDIA_SUBSCRIPTIONS_STATE 指向原状态文件并移除 MYMEDIA_SUBSCRIPTIONS_URL",
+        ));
+    }
     match path {
-        Some(_) if remote => Err(io::Error::other("订阅状态文件和远程订阅服务不能同时启用")),
         Some(path) if !path.is_absolute() => Err(io::Error::other("订阅状态文件需要绝对路径")),
         Some(path) => Ok(Some(path)),
-        None if !remote && configured => Ok(Some(db::data().join("subscriptions/state.json"))),
+        None if configured => Ok(Some(db::data().join("subscriptions/state.json"))),
         _ => Ok(None),
     }
 }
@@ -125,7 +129,7 @@ pub(crate) fn start(
         env::var_os("MYMEDIA_SUBSCRIPTIONS_STATE")
             .filter(|s| !s.is_empty())
             .map(PathBuf::from),
-        env::var("MYMEDIA_SUBSCRIPTIONS_URL").is_ok_and(|s| !s.is_empty()),
+        env::var("MYMEDIA_SUBSCRIPTIONS_URL").is_ok_and(|s| !s.trim().is_empty()),
         env::var("QB_URL").is_ok_and(|s| !s.is_empty())
             || env::var("XUNLEI_PRIMARY").as_deref() == Ok("1"),
     )?
@@ -149,6 +153,9 @@ pub(crate) fn start(
     LOCAL
         .set(service.clone())
         .map_err(|_| io::Error::other("订阅调度已启动"))?;
+    if env::var("QB_URL").is_ok_and(|url| !url.trim().is_empty()) {
+        runtime.spawn(monitor_downloader(service.clone()));
+    }
     thread::Builder::new()
         .name("media-acquisition".into())
         .spawn(move || {
@@ -162,6 +169,19 @@ pub(crate) fn start(
             }
         })
         .map(Some)
+}
+
+async fn monitor_downloader(service: Arc<Acquisition>) {
+    while !service.stopping() {
+        let owner = service.clone();
+        if tokio::task::spawn_blocking(move || owner.refresh_downloader())
+            .await
+            .is_err()
+        {
+            tracing::warn!("下载器状态刷新失败");
+        }
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
 }
 
 #[cfg(test)]

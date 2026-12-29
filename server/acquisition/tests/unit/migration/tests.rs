@@ -93,6 +93,14 @@ fn restores_only_verified_private_deliveries_once_without_disclosing_identifiers
     assert!(!restore(&mut partial));
     let path = dir.path().join("state.json");
     fs::write(&path, state.to_string()).unwrap();
+    assert!(Acquisition::for_cutover("relative.json".into()).is_err());
+    let offline = Acquisition::for_cutover(path.clone()).unwrap();
+    assert_eq!(
+        offline.read()["_pendingMigration"],
+        state["_pendingMigration"]
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), state.to_string());
+    drop(offline);
     for _ in 0..2 {
         let (host, _) = Acquisition::hosted(path.clone(), |_| Ok(false)).unwrap();
         let saved = host.read();

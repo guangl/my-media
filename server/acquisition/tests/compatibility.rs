@@ -2,13 +2,7 @@
 //! UUIDs and a fixed clock. Keep the input bytes separate from its API responses
 //! so read-only requests also exercise the original on-disk format.
 use serde_json::{Map, Value, json};
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::Write,
-    path::Path,
-    process::{Command, Stdio},
-};
+use std::{collections::BTreeMap, fs, io::Write, path::Path, process::Stdio};
 use support::Service;
 use tempfile::TempDir;
 
@@ -22,11 +16,11 @@ const EXTENDED_CONTRACT: &[u8] = include_bytes!("fixtures/legacy-people-quality-
 #[test]
 fn preview_accepts_legacy_inventory_on_stdin() {
     let dir = TempDir::new().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mymedia-subscriptions"))
-        .arg("preview")
-        .env_clear()
+    let mut child = support::fixture()
+        .env("MYMEDIA_TEST_IMPORT", "1")
         .current_dir(dir.path())
         .stdin(Stdio::piped())
+        .stdout(Stdio::null())
         .spawn()
         .unwrap();
     let input = json!([[{"title":"Show","season":1,"url":"https://example.org/rss","enable":false}],{"Show/1":["Show S01E02.mkv"]}]);

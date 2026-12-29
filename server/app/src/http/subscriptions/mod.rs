@@ -12,8 +12,10 @@ use axum::{
     routing::post,
 };
 use flate2::{Compression, write::GzEncoder};
+use mymedia_acquisition::Acquisition;
 use serde_json::{Value, json};
 use std::{io::Write, sync::Arc, time::Duration};
+use tokio::task::spawn_blocking;
 
 #[cfg(test)]
 #[path = "../../../../tests/app/http/subscriptions/tests.rs"]
@@ -96,52 +98,38 @@ async fn forward(
         .await
         .ok()
         .flatten();
-        let result = result.or_else(|| subscriptions::host::local()?.saved_details(&payload));
+        let result = match result {
+            Some(row) => Some(row),
+            None => subscriptions::exchange("savedDetails", payload).await,
+        };
         return ([("cache-control", "no-store")], Json(result)).into_response();
     }
     if !allowed(&action) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let Some((endpoint, token)) = subscriptions::endpoint() else {
-        return failure("尚未启用订阅，请配置主服务订阅状态文件或远程订阅服务");
+    let Some(owner) = subscriptions::host::local() else {
+        return failure("尚未启用订阅，请在主服务配置 MYMEDIA_SUBSCRIPTIONS_STATE 或下载器");
     };
-    relay(
-        &endpoint,
-        &token,
-        &action,
-        payload,
-        &database,
-        accepts_gzip(&headers),
-    )
-    .await
+    relay(owner, &action, payload, &database, accepts_gzip(&headers)).await
 }
 
-// These fields belong only to the authenticated service-to-service exchange.
-// Scrub both directions, including nested error objects and reflected inputs.
-fn scrub(value: &mut Value) -> bool {
-    let mut changed = false;
+// These fields are reserved for the main service. Never accept them from a client
+// or return them inside nested records.
+fn scrub(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for key in ["_readiness", "_deliveries", "_credits", "_movie"] {
-                changed |= map.remove(key).is_some();
+                map.remove(key);
             }
-            for child in map.values_mut() {
-                changed |= scrub(child);
-            }
+            map.values_mut().for_each(scrub);
         }
-        Value::Array(array) => {
-            for child in array {
-                changed |= scrub(child);
-            }
-        }
+        Value::Array(array) => array.iter_mut().for_each(scrub),
         _ => {}
     }
-    changed
 }
 
 async fn relay(
-    endpoint: &str,
-    token: &str,
+    owner: &Arc<Acquisition>,
     action: &str,
     mut payload: Value,
     database: &Database,
@@ -175,22 +163,20 @@ async fn relay(
     if pool.is_some() {
         payload["_readiness"] = Value::Bool(true);
     }
-    let subscriptions::Reply {
-        value: mut body,
-        raw,
-    } = match subscriptions::execute(endpoint, token, action, &payload, Duration::from_secs(180))
-        .await
-    {
-        Ok(json) => json,
-        Err((status, detail)) => {
-            return (
-                status,
-                [("cache-control", "no-store")],
-                Json(json!({"detail":detail})),
-            )
-                .into_response();
-        }
-    };
+    let discover =
+        action == "discover" && matches!(payload["kind"].as_str(), Some("movie" | "series"));
+    let mut body =
+        match subscriptions::execute(owner, action, payload, Duration::from_secs(180)).await {
+            Ok(json) => json,
+            Err((status, detail)) => {
+                return (
+                    status,
+                    [("cache-control", "no-store")],
+                    Json(json!({"detail":detail})),
+                )
+                    .into_response();
+            }
+        };
     if let Some(path) = rescan
         && let Some(changes) = database.wake.file_changes.get()
     {
@@ -199,9 +185,7 @@ async fn relay(
     let deliveries = body
         .as_object_mut()
         .and_then(|map| map.remove("_deliveries"));
-    let mut changed = scrub(&mut body) || deliveries.is_some();
-    if action == "discover"
-        && matches!(payload["kind"].as_str(), Some("movie" | "series"))
+    if discover
         && prefetch::enabled()
         && let Some(pool) = database.configured()
     {
@@ -210,36 +194,26 @@ async fn relay(
             subscription_prefetch::discover(pool, &mut body),
         )
         .await;
-        changed = true;
     }
     if action == "state"
         && let Some(jobs) = body.get_mut("jobs").and_then(Value::as_object_mut)
     {
         for job in jobs.values_mut().filter_map(Value::as_object_mut) {
-            changed |= job.remove("movieId").is_some();
-            changed |= job.remove("readiness").is_some();
+            job.remove("movieId");
+            job.remove("readiness");
         }
     }
     if let (Some(pool), Some(proofs)) = (pool, deliveries) {
         subscription_prefetch::annotate(&mut body);
         subscriptions::annotate(pool, database.wake.file_changes.get(), &mut body, &proofs).await;
     }
-    // Even a duplicate property hidden by JSON map decoding must not leak
-    // receipts. Keep ordinary responses byte-for-byte when no key can match.
-    let bytes = match raw {
-        Some(raw)
-            if !changed
-                && !raw.contains("_movie")
-                && !raw.contains("_credits")
-                && !raw.contains("_deliveries")
-                && !raw.contains("_readiness")
-                && !raw.contains("\\u") =>
-        {
-            raw.into_bytes()
-        }
-        _ => body.to_string().into_bytes(),
-    };
-    respond(bytes, action == "state", gzip)
+    let state = action == "state";
+    spawn_blocking(move || {
+        scrub(&mut body);
+        respond(body.to_string().into_bytes(), state, gzip)
+    })
+    .await
+    .unwrap_or_else(|_| failure("无法生成订阅响应"))
 }
 
 fn respond(bytes: Vec<u8>, state: bool, gzip: bool) -> Response {

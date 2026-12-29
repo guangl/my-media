@@ -6,7 +6,11 @@ use crate::{
     metadata::harvest,
 };
 use serde_json::Value;
-use std::fs::Metadata;
+use std::{
+    fs::Metadata,
+    sync::{Arc, LazyLock},
+};
+use subtitle_core::providers::Pacing;
 use subtitle_core::{
     Cue, Work,
     discovery::{self, Job, Prefetch, Storage},
@@ -16,6 +20,10 @@ pub(super) mod snapshot;
 
 pub(super) struct Local;
 impl Storage for Local {
+    fn pacing() -> Arc<Pacing> {
+        static PACING: LazyLock<Arc<Pacing>> = LazyLock::new(Arc::default);
+        PACING.clone()
+    }
     fn setting(key: &str) -> Option<String> {
         super::setting(key)
     }

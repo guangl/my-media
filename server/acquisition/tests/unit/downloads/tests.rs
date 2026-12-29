@@ -207,6 +207,8 @@ fn caches_downloader_status_and_checks_responses() {
                 path => panic!("{path}"),
             },
             || {
+                assert!(status(&service).is_null());
+                service.refresh_downloader();
                 assert_eq!(
                     status(&service),
                     json!({"version":"v5.2.1","connected":true,"total":3,"downloading":2})
@@ -216,8 +218,10 @@ fn caches_downloader_status_and_checks_responses() {
         with_http(
             |_| raw("invalid"),
             || {
+                service.refresh_downloader();
                 assert_eq!(status(&service)["connected"], true);
                 service.downloader.lock().unwrap().0 = now() - 11;
+                service.refresh_downloader();
                 assert_eq!(status(&service), json!({"connected":false}));
                 assert_eq!(report(), Err(INVALID));
             },

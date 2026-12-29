@@ -1,18 +1,13 @@
 //! A completed transfer proves delivery, not that the library can play it.
 //! Match only service-issued receipts, never names or container-specific paths.
-use crate::infrastructure::{
-    db::{self, Db, ValueRow},
-    rpc::{
-        self,
-        mymedia::subscriptions::v1::{ExecuteRequest, ExecuteResponse},
-    },
-};
+use crate::infrastructure::db::{self, Db, ValueRow};
 use diesel::result::Error;
 use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
+use mymedia_acquisition::Acquisition;
 use readiness::{Evidence, Verify};
 use reqwest::StatusCode;
 use serde_json::Value;
-use std::{env, path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use subscription_core::readiness::{self as policy, Delivery};
 #[cfg(test)]
 use subscription_core::readiness::{BATCH, delivery};
@@ -36,83 +31,71 @@ static READS: Semaphore = Semaphore::const_new(1);
 const READ_BUDGET: Duration = Duration::from_millis(250);
 const QUEUE_BUDGET: Duration = Duration::from_millis(50);
 
-pub(crate) fn endpoint() -> Option<(String, String)> {
-    if host::local().is_some() {
-        return Some((String::new(), String::new()));
-    }
-    let url = env::var("MYMEDIA_SUBSCRIPTIONS_URL").ok()?;
-    let token = env::var("MYMEDIA_SUBSCRIPTIONS_TOKEN").ok()?;
-    (!url.trim().is_empty()).then_some((url, token))
-}
+// Keep dashboard reads independent of slow provider calls and filesystem writes.
+// Keep the permit in the blocking closure even if the HTTP client disconnects.
+static SNAPSHOTS: Semaphore = Semaphore::const_new(4);
+static COMMANDS: Semaphore = Semaphore::const_new(8);
 
 pub(crate) async fn exchange(action: &str, payload: Value) -> Option<Value> {
-    let (url, token) = endpoint()?;
-    if host::local().is_none() && token.len() < 16 {
-        return None;
-    }
-    let result = execute(&url, &token, action, &payload, Duration::from_secs(10))
+    execute(host::local()?, action, payload, Duration::from_secs(10))
         .await
-        .ok()?;
-    Some(result.value)
+        .ok()
 }
 
-// Local commands already return a parsed value. Preserve the original wire
-// representation only for remote responses that can pass through unchanged.
-pub(crate) struct Reply {
-    pub value: Value,
-    pub raw: Option<String>,
-}
-
-pub(crate) async fn execute(
-    base: &str,
-    token: &str,
-    action: &str,
-    payload: &Value,
-    timeout: Duration,
-) -> Result<Reply, (StatusCode, String)> {
-    if let Some(service) = host::local() {
-        if !payload.is_object() {
-            return Err((StatusCode::BAD_REQUEST, "订阅参数必须为对象".into()));
-        }
-        let (action, body, service) = (action.to_owned(), payload.clone(), service.clone());
-        return tokio::time::timeout(
-            timeout,
-            spawn_blocking(move || service.command(&action, &body)),
-        )
+async fn bounded<T: Send + 'static>(
+    slots: &'static Semaphore,
+    budget: Duration,
+    work: impl FnOnce() -> Result<T, &'static str> + Send + 'static,
+) -> Result<T, (StatusCode, String)> {
+    let permit = timeout(QUEUE_BUDGET, slots.acquire())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .ok_or_else(|| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "订阅任务繁忙，请稍后重试".to_owned(),
+            )
+        })?;
+    let worker = spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    });
+    timeout(budget, worker)
         .await
         .map_err(|_| {
             (
                 StatusCode::GATEWAY_TIMEOUT,
-                "订阅操作超时，请核对任务状态".into(),
+                "订阅操作超时，请核对任务状态".to_owned(),
             )
         })?
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "订阅执行失败".into()))?
-        .map(|value| Reply { value, raw: None })
-        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_owned()));
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "订阅执行失败".to_owned()))?
+        .map_err(|reason| (StatusCode::BAD_REQUEST, reason.to_owned()))
+}
+
+pub(crate) async fn execute(
+    owner: &Arc<Acquisition>,
+    action: &str,
+    payload: Value,
+    budget: Duration,
+) -> Result<Value, (StatusCode, String)> {
+    if !payload.is_object() {
+        return Err((StatusCode::BAD_REQUEST, "订阅参数必须为对象".into()));
     }
-    let request = ExecuteRequest {
-        action: action.to_owned(),
-        parameters_json: payload.to_string(),
-        ..Default::default()
+    let slots = match action {
+        "state" | "savedDetails" => &SNAPSHOTS,
+        _ => &COMMANDS,
     };
-    let reply: ExecuteResponse = rpc::call_with(
-        base,
-        "/mymedia.subscriptions.v1.SubscriptionsService/Execute",
-        &request,
-        token,
-        timeout,
-    )
-    .await?;
-    let value = serde_json::from_str(&reply.result_json).map_err(|_| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "订阅服务返回了无效响应".to_owned(),
-        )
-    })?;
-    Ok(Reply {
-        value,
-        raw: Some(reply.result_json),
+    let service = owner.clone();
+    let action = action.to_owned();
+    bounded(slots, budget, move || {
+        if action == "savedDetails" {
+            Ok(service.saved_details(&payload).unwrap_or(Value::Null))
+        } else {
+            service.command(&action, &payload)
+        }
     })
+    .await
 }
 
 async fn lookup(
