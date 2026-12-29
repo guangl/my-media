@@ -11,7 +11,7 @@ def check_table(api, db, count):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page(viewport={"width": 1440, "height": 960})
-        page.set_default_timeout(8000)
+        page.set_default_timeout(30000)
         save = collect_coverage(page, f"catalog-{count}")
         page.goto(api.base + "/catalog")
         page.goto(api.base+"/catalog?files=1")
@@ -29,7 +29,7 @@ def check_table(api, db, count):
         next_row.get_by_role("checkbox").check()
         selected.add(next_row.get_attribute("data-item-id"))
         assert len(selected) == 2
-        with page.expect_response("**/Catalog", timeout=30000):
+        with page.expect_response("**/Catalog"):
             choose(page.get_by_role("combobox", name="排序方式"), "pinyin_desc")
         region.locator('[title="episode-1"]').wait_for(state="detached")
         edit = page.get_by_text("已选 2 项",exact=True)

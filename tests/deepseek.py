@@ -120,8 +120,8 @@ class Fixture(BaseHTTPRequestHandler):
             if not data["subtitle"]:
                 assert set(data["fields"]) <= {"title", "summary", "episodeTitle", "episodeSummary"}
             if data["target_language"] == "en-US" and {"title", "episodeTitle"} <= set(data["fields"]):
-                # Simulate a rejected mixed response. Accept only isolated retries.
-                self.send_error(502)
+                # A malformed mixed result permits splitting. A provider outage must not be replayed.
+                self.reply({"choices": [{"message": {"content": "{}"}}]})
                 return
             if data["target_language"] == "en-US":
                 result = {
@@ -379,11 +379,11 @@ with (
             filename = "[Fansub] Blue.Planet.S02E03.1080p.mp4"
             expected = {
                 "Blue Planet": shows / "Blue Planet" / "Season 02" / filename,
-                "Rain": area / "Rain.mp4",
+                "Rain": area / "[Group] Rain.2020.1080p.mp4",
             }
             (shows / filename).with_suffix(".en.srt").write_text(english)
             shutil.copyfile(video, shows / filename)
-            shutil.copyfile(video, area / "[Group] Rain.2020.1080p.mp4")
+            shutil.copyfile(video, expected["Rain"])
 
             def ready_at(path, library):
                 return next(
@@ -396,7 +396,8 @@ with (
                 )
 
             episode = wait(lambda: ready_at(expected["Blue Planet"], series))
-            movie = wait(lambda: ready_at(expected["Rain"], lib))
+            # A movie keeps its original filename until matching supplies the Chinese title.
+            movie = wait(lambda: ready_at(area / "雨.mp4", lib))
             assert all(ok for _, ok in discovery) and len(discovery) >= 2, discovery
             assert expected["Blue Planet"].with_suffix(".en.srt").read_text() == english
             batches = [set(t["fields"]) for t in translations if t["target_language"] == "en-US"]
@@ -496,13 +497,18 @@ with (
             alias_file = "[Fansub] 蓝色星球.2x04.1080p.mp4"
             shutil.copyfile(video, shows / alias_file)
             shutil.copyfile(video, shows / alias_file.replace("2x04", "2x07"))
-            alias_path = shows / "Blue Planet" / "Season 02" / alias_file
+            # The series identity survives a locale change. Only new files
+            # follow the Chinese layout, and both arrivals use the same folder.
+            localized = shows / "蓝色星球" / "Season 02"
+            alias_path = localized / "蓝色星球 S02E04.mp4"
             wait(lambda: ready_at(alias_path, series))
             assert db.execute(
                 "SELECT series,external_id,(SELECT string_value FROM mymedia.catalog_property p WHERE p.item_id=catalog.id AND path=ARRAY['_remember','id']) FROM mymedia.catalog WHERE path=%s",
                 (str(alias_path),),
             ).fetchone() == ("Blue Planet", "31", "31")
-            assert not (shows / "蓝色星球").exists()
+            wait(lambda: ready_at(localized / "蓝色星球 S02E07.mp4", series))
+            assert expected["Blue Planet"].exists()
+            assert not (shows / alias_file).exists()
             # Sibling episodes share the work synopsis, including across a restart.
             wait(lambda: db.execute("""SELECT count(*) FROM mymedia.catalog
                 WHERE library_id=%s AND episode IN ('4','7') AND meta_summary='故事'""",

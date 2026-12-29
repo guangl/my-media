@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import time
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -67,6 +68,17 @@ class Journeys(unittest.TestCase):
     def test_web_edit_rescan_search(self):
         with server(self.root, 1) as api, self.browser("edit") as page:
             library, (item, other) = self.library(api, "纠错", "Lantern.mp4", "Wind.mp4")
+            # Local metadata completion advances the revision after the scan.
+            # Open the editor only after that writer has committed.
+            for _ in range(300):
+                if self.db.execute(
+                    "SELECT refreshed_at IS NOT NULL FROM mymedia.catalog WHERE id=%s",
+                    (item,),
+                ).fetchone()[0]:
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("Local metadata did not finish before editing Lantern")
             page.goto(api.base + f"/catalog?library={library}&files=1")
             row = page.locator(f'[data-item-id="{item}"]')
             row.get_by_role("button", name="Lantern").click()
