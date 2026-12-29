@@ -14,9 +14,6 @@ public struct ShelfHome: View {
   @State private var settings = false
   @State private var showsEditor = true
 
-  static func showsEditButton(offset: CGFloat, topInset: CGFloat) -> Bool {
-    offset + topInset < 44
-  }
   @State private var dismissedID: String?
   @AppStorage private var savedRows: Data?
   @State private var playlists = false
@@ -258,7 +255,9 @@ public struct ShelfHome: View {
         }
       #endif
   }
+}
 
+extension ShelfHome {
   private func section(_ row: HomeRow) -> some View {
     VStack(alignment: .leading, spacing: 14) {
       if row.id != .featured {
@@ -282,12 +281,9 @@ public struct ShelfHome: View {
       }
       content(row)
     }
-
     .padding(.horizontal, row.id == .featured ? 0 : Cinema.inset)
   }
-}
 
-extension ShelfHome {
   private func visibleItems(_ row: HomeRow) -> [Clip] {
     row.visible(displayedData ?? store.data, clips: clips).filter {
       row.id != .continuing || $0.id != dismissedID
@@ -316,20 +312,20 @@ extension ShelfHome {
     case .pinned:
       #if os(macOS)
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 16) {
-          playlistLinks(row, featured: true)
+          ShelfPlaylistLinks(store: store, row: row, featured: true)
         }
       #else
-        playlistLinks(row, featured: false)
+        ShelfPlaylistLinks(store: store, row: row, featured: false)
       #endif
     case .favorites:
       #if os(macOS)
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: CGFloat(style.spacing)) {
-            favorites(row)
+            ShelfFavoriteLinks(store: store, row: row, clips: clips)
           }.padding(.vertical, 5)
         }
       #else
-        favorites(row)
+        ShelfFavoriteLinks(store: store, row: row, clips: clips)
       #endif
     default:
       let items = visibleItems(row)
@@ -344,56 +340,6 @@ extension ShelfHome {
     }
   }
 
-  private func playlistLinks(_ row: HomeRow, featured: Bool) -> some View {
-    ForEach(store.data.playlists.prefix(row.limit), id: \.id) { list in
-      NavigationLink {
-        PlaylistView(store: store, id: list.id).mediaDestination()
-      } label: {
-        PlaylistRow(store: store, list: list, featured: featured)
-      }.buttonStyle(MediaCardButtonStyle())
-    }
-  }
-
-  private func favorites(_ row: HomeRow) -> some View {
-    ForEach(store.data.visibleFavorites.prefix(row.limit), id: \.self) { favorite in
-      NavigationLink {
-        if favorite.kind == "work", let item = clips[favorite.itemID] {
-          ClipDetail(client: client, library: item.libraryID, clip: item)
-        } else if favorite.kind != "work" {
-          CreditProfile(store: store, person: favorite)
-        } else {
-          MediaInlineState("作品不可用", icon: "exclamationmark.circle")
-        }
-      } label: {
-        #if os(macOS)
-          Group {
-            if favorite.kind == "work", let item = clips[favorite.itemID] {
-              HomeTile(item: item, client: client, resume: false, libraryWork: true, saved: true)
-            } else {
-              VStack(alignment: .leading, spacing: 7) {
-                RoundedRectangle(cornerRadius: CGFloat(style.radius)).fill(.primary.opacity(0.07))
-                  .aspectRatio(PosterLayout.aspect, contentMode: .fit)
-                  .overlay {
-                    Image(systemName: favorite.kind == "work" ? "film" : "person.crop.circle")
-                      .font(.largeTitle).foregroundStyle(.secondary)
-                  }
-                Text(favorite.displayName).font(.subheadline.weight(.semibold)).lineLimit(1)
-              }
-            }
-          }.frame(width: CGFloat(style.posterWidth ?? 162))
-        #else
-          Label(favorite.displayName, systemImage: favorite.kind == "work" ? "film" : "person")
-        #endif
-      }
-      #if os(macOS)
-        .buttonStyle(MediaCardButtonStyle())
-      #endif
-      .contextMenu {
-        Button("取消收藏") { Task { await store.change("unfavorite", favorite: favorite) } }
-      }
-    }
-  }
-
   private func reload() async {
     // A new SwiftUI task can arrive before the cancelled request has unwound.
     while loading {
@@ -404,6 +350,10 @@ extension ShelfHome {
     // Keep the previous IDs paired with their posters until the new clips arrive.
     if displayedData == nil { displayedData = store.data }
     defer { loading = false }
+    await loadHome()
+  }
+
+  private func loadHome() async {
     let revision = ViewingChanges.shared.revision(client.address)
     let initial = refresh == 0
     async let listing = try? store.directory.load(reuseRecent: initial)

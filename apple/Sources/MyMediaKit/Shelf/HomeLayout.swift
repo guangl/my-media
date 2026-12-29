@@ -244,3 +244,9 @@ struct HomeLayout: View {
     @State private var configuring: HomeSection? = .continuing
   #endif
 }
+
+extension ShelfHome {
+  static func showsEditButton(offset: CGFloat, topInset: CGFloat) -> Bool {
+    offset + topInset < 44
+  }
+}

@@ -313,7 +313,9 @@ final class ShelfStore {
       }
     }
   }
+}
 
+extension ShelfStore {
   func resolve(duplicate: Bool) async {
     guard conflict, let first = pending.first else { return }
     if first.action == "save" {
@@ -345,9 +347,7 @@ final class ShelfStore {
     conflict = false
     await sync(home: true)
   }
-}
 
-extension ShelfStore {
   private func mergeIfIndependent(_ request: ShelfCall) async -> Bool {
     let local = request.playlist
     guard request.action == "save", local.revision > 0,
@@ -367,35 +367,5 @@ extension ShelfStore {
     persist()
     restore()
     return true
-  }
-}
-
-extension Playlist {
-  func merging(base: Playlist, remote: Playlist) -> Playlist? {
-    func combine<Value: Equatable>(_ path: KeyPath<Playlist, Value>) -> Value? {
-      let before = base[keyPath: path]
-      let ours = self[keyPath: path]
-      let theirs = remote[keyPath: path]
-      if ours == before { return theirs }
-      return theirs == before || ours == theirs ? ours : nil
-    }
-    guard let title = combine(\.title), let summary = combine(\.summary),
-      let cover = combine(\.coverID), let pinned = combine(\.pinned)
-    else { return nil }
-    var merged = remote
-    merged.title = title
-    merged.summary = summary
-    merged.coverID = cover
-    merged.pinned = pinned
-    if let combined = combine(\.items) {
-      merged.items = combined
-    } else if items.starts(with: base.items), remote.items.starts(with: base.items) {
-      merged = merged.appending(Array(items.dropFirst(base.items.count)))
-    } else {
-      return nil
-    }
-    guard merged.valid, cover.isEmpty || merged.items.contains(cover) else { return nil }
-    if !merged.items.contains(merged.currentID) { merged.currentID = "" }
-    return merged
   }
 }

@@ -6,17 +6,6 @@ import SwiftUI
   import AppKit
 #endif
 
-extension ScenePhase {
-  var monitorsViewing: Bool {
-    #if os(macOS)
-      // A visible window can be inactive while the user controls another device.
-      self != .background
-    #else
-      self == .active
-    #endif
-  }
-}
-
 public struct MediaShell: View {
   @Environment(\.scenePhase) private var phase
   @State private var locations = CatalogLocations()

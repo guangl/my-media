@@ -44,3 +44,14 @@ enum MediaRoute: Hashable {
 extension EnvironmentValues {
   @Entry var catalogLocations: CatalogLocations?
 }
+
+extension ScenePhase {
+  var monitorsViewing: Bool {
+    #if os(macOS)
+      // A visible window can be inactive while the user controls another device.
+      self != .background
+    #else
+      self == .active
+    #endif
+  }
+}
