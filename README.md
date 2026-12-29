@@ -15,11 +15,11 @@
 
 | 应用 | 本地命令与 ConnectRPC 能力 | 默认端口 |
 | --- | --- | --- |
-| [mymedia-subtitles](server/subtitles/README.md) · [手册](https://guangl.github.io/mymedia-subtitles/) | 双指纹查找、[翻译和下载到指定目录](server/subtitles/src/download.rs)、SRT 校验与平移，命令行支持 PCM 样本校时 | 8791 |
+| [mymedia-subtitles](server/subtitles/README.md) · [手册](https://guangl.github.io/mymedia-subtitles/) | [按影片指纹查找候选字幕和渲染 SRT](server/subtitles/src/rpc.rs)，命令行支持校验、平移与 PCM 样本校时 | 8791 |
 | [mymedia-organizer](server/organizer/README.md) · [手册](https://guangl.github.io/mymedia-organizer/) | 模板改名、移动、复制、硬链接与版本建议 | 8792 |
 | [mymedia-inspector](server/inspector/README.md) · [手册](https://guangl.github.io/mymedia-inspector/) | FFprobe 轨道和 HDR 报告，命令行可直接探测文件 | 8793 |
 
-各服务包含 Cargo 工作区、Dockerfile、Protobuf 契约和测试。构建订阅服务还需检出同级的整理子模块。主服务按配置选择内置库或独立服务。六个子模块的接口、数据边界与升级步骤见[服务间通信](docs/服务间通信.md)。[主服务](server/acquisition/README.md)管理订阅、下载、换源和交付，调用[无状态订阅模块](server/subscriptions/README.md)查询作品和匹配资源。[重试次数和字幕输出配置](docs/服务间通信.md#独立调用与重试)可按需开启。三个应用各自执行 `bash ci/verify.sh`，独立检查行、函数、分支和登记场景的 100% 门槛。
+各服务包含 Cargo 工作区、Dockerfile、Protobuf 契约和测试。订阅查询服务可单独构建。主服务按配置选择内置库或独立服务，负责[字幕翻译和导出](server/app/src/subtitles/process/resolve.rs)。六个子模块的接口、数据边界与升级步骤见[服务间通信](docs/服务间通信.md)。[主服务](server/acquisition/README.md)管理订阅、下载、换源和交付，调用[无状态订阅模块](server/subscriptions/README.md)查询作品和匹配资源。[重试次数和字幕输出配置](docs/服务间通信.md#独立调用与重试)可按需开启。三个应用各自执行 `bash ci/verify.sh`，独立检查行、函数、分支和登记场景的 100% 门槛。
 
 ## 从哪里开始
 
