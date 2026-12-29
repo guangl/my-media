@@ -84,4 +84,8 @@ function fixture(server) {
   });
 }
 await server.listen();
+// Finish cold Vite transforms before Playwright starts timing form interactions.
+const client = server.environments.client;
+await client.transformRequest("/src/main.tsx");
+await client.waitForRequestsIdle();
 console.log(server.resolvedUrls.local[0]);
