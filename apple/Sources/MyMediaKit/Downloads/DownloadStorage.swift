@@ -65,49 +65,86 @@ extension DownloadStore {
   }
 }
 
+struct StorageWork: Identifiable {
+  let id: [String]
+  let copies: [OfflineCopy]
+  var title: String { id.last ?? "" }
+  var bytes: Int64 { copies.reduce(0) { $0 + $1.received } }
+
+  static func grouped(_ copies: [OfflineCopy]) -> [Self] {
+    let groups = Dictionary(grouping: copies) { row in
+      guard let clip = row.clip else { return [row.item] }
+      return [clip.libraryID, clip.workKey, clip.series.isEmpty ? clip.title : clip.series]
+    }
+    let sizes = groups.mapValues { rows in rows.reduce(0) { $0 + $1.received } }
+    return groups.map { Self(id: $0.key, copies: $0.value) }.sorted { lhs, rhs in
+      let left = sizes[lhs.id, default: 0]
+      let right = sizes[rhs.id, default: 0]
+      return left == right ? lhs.id.lexicographicallyPrecedes(rhs.id) : left > right
+    }
+  }
+}
+
+struct DownloadSpace {
+  let used: Int64
+  let watched: Set<UUID>
+  let reclaimable: Int64
+
+  @MainActor init(_ copies: [OfflineCopy], store: DownloadStore) {
+    used = copies.reduce(0) { $0 + $1.received }
+    let eligible = copies.filter { store.removable($0) }
+    watched = Set(eligible.map(\.key))
+    reclaimable = eligible.reduce(0) { $0 + $1.received }
+  }
+}
+
 struct DownloadStorage: View {
   let store: DownloadStore
   let server: String
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var scheme
+  @Environment(\.mediaTint) private var tint
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var selected: Set<UUID> = []
-  @State private var copies = [OfflineCopy]()
+  @State private var works = [StorageWork]()
+  @State private var free: Int64?
   @State private var issue = ""
 
   private func bytes(_ value: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+    value == 0 ? "0 KB" : ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
   }
 
   var body: some View {
-    NavigationStack {
-      List {
-        Section("视频文件") {
-          LabeledContent("本机占用", value: bytes(copies.reduce(0) { $0 + $1.received }))
-          if let free = store.available { LabeledContent("剩余空间", value: bytes(free)) }
-          Button("清理全部已看副本", role: .destructive) { prepare(copies) }.buttonStyle(
-            MediaButtonStyle(.inline)
-          )
-          .disabled(!copies.contains { store.removable($0) })
+    let copies = works.flatMap(\.copies)
+    let space = DownloadSpace(copies, store: store)
+    return NavigationStack {
+      ScrollView {
+        VStack(spacing: works.isEmpty ? 32 : 24) {
           if !issue.isEmpty { MediaNotice(issue, .error) }
-        }
-        let groups = Dictionary(grouping: copies) { row in
-          guard let clip = row.clip else { return [row.item] }
-          return [clip.libraryID, clip.workKey, clip.series.isEmpty ? clip.title : clip.series]
-        }
-        ForEach(groups.keys.sorted { $0.lexicographicallyPrecedes($1) }, id: \.self) { key in
-          let rows = groups[key] ?? []
-          Section(key.last ?? "") {
-            LabeledContent("\(rows.count) 个文件", value: bytes(rows.reduce(0) { $0 + $1.received }))
-            Button("清理该作品已看副本", role: .destructive) { prepare(rows) }.buttonStyle(
-              MediaButtonStyle(.inline)
-            )
-            .disabled(!rows.contains { store.removable($0) })
+          if works.isEmpty && issue.isEmpty { empty }
+          if issue.isEmpty || !works.isEmpty {
+            summary(space)
+            if !works.isEmpty { breakdown(space) }
           }
         }
+        .padding(.horizontal, 20).padding(.vertical, 16)
       }
+      .defaultScrollAnchor(works.isEmpty ? .center : .top, for: .alignment)
+      .scrollBounceBehavior(.basedOnSize)
       .navigationTitle("存储管理")
-      .toolbar { Button("完成") { dismiss() } }
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭", systemImage: "xmark") { dismiss() }
+        }
+      }
       .task(id: store.revision) {
-        do { copies = try store.allCopies(server) } catch { issue = "无法读取本机下载" }
+        do {
+          works = StorageWork.grouped(try store.allCopies(server))
+          free = store.available
+        } catch { issue = "无法读取本机下载" }
       }
       .alert(
         "移除 \(selected.count) 个已看副本？",
@@ -125,9 +162,124 @@ struct DownloadStorage: View {
         Text("只移除本机视频及附属文件，保留 NAS 原文件和观看记录。")
       }
     }
+    #if os(iOS)
+      .presentationDetents(
+        typeSize.isAccessibilitySize || works.count > 2 ? [.large] : [.medium, .large]
+      )
+    #endif
   }
 
-  private func prepare(_ rows: [OfflineCopy]) {
-    selected = Set(rows.filter { store.removable($0) }.map(\.key))
+  private var empty: some View {
+    let color = MediaPalette.fill(tint, scheme: scheme)
+    return VStack(spacing: 8) {
+      ZStack {
+        ForEach([-1.0, 1.0], id: \.self) { side in
+          RoundedRectangle(cornerRadius: 10)
+            .fill(color.opacity(0.34).gradient).frame(width: 46, height: 60)
+            .rotationEffect(.degrees(side * 16)).offset(x: side * 29, y: 1)
+        }
+        RoundedRectangle(cornerRadius: 12)
+          .fill(color.gradient).frame(width: 54, height: 70)
+          .shadow(color: color.opacity(0.26), radius: 10, y: 4)
+          .overlay {
+            Image(systemName: "play.fill")
+              .font(.title2)
+              .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+              .foregroundStyle(MediaPalette.ink(for: tint, scheme: scheme))
+          }
+      }
+      .frame(height: 88).accessibilityHidden(true)
+      Text("还没有下载视频").font(.title3.bold()).padding(.top, 4)
+      Text("下载后，可以在这里清理看过的视频。")
+        .font(.subheadline).foregroundStyle(.primary.opacity(0.7))
+    }
+    .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+  }
+
+  private func summary(_ space: DownloadSpace) -> some View {
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(spacing: 0))
+    return VStack(spacing: 16) {
+      layout {
+        metric("下载占用", value: space.used)
+        if let free {
+          Divider()
+          metric("本机可用", value: free)
+        }
+      }.fixedSize(horizontal: false, vertical: true)
+      if !space.watched.isEmpty {
+        Button {
+          selected = space.watched
+        } label: {
+          ViewThatFits(in: .horizontal) {
+            Label("清理已看视频 · 可释放 \(bytes(space.reclaimable))", systemImage: "trash")
+              .fixedSize()
+            VStack(spacing: 4) {
+              Text("清理已看视频")
+              Text("可释放 \(bytes(space.reclaimable))").font(.footnote)
+            }.padding(.vertical, 8)
+          }.frame(maxWidth: .infinity)
+        }.buttonStyle(MediaButtonStyle())
+      }
+    }
+    .padding(.vertical, 6).mediaCard()
+  }
+
+  private func metric(_ title: String, value: Int64) -> some View {
+    VStack(spacing: 6) {
+      Text(title).font(.subheadline).foregroundStyle(.primary.opacity(0.7))
+      Text(bytes(value)).font(.title2.bold().monospacedDigit())
+        .lineLimit(1).minimumScaleFactor(0.75)
+    }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+  }
+
+  private func breakdown(_ space: DownloadSpace) -> some View {
+    LazyVStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text("作品占用").font(.headline)
+        Text("\(works.count) 部").font(.subheadline).foregroundStyle(.secondary)
+      }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        .padding(.bottom, 6)
+      ForEach(works) { work in
+        if work.id != works.first?.id { Divider() }
+        workRow(work, space: space).padding(.vertical, 14)
+      }
+    }
+  }
+
+  private func workRow(_ work: StorageWork, space: DownloadSpace) -> some View {
+    let watched = space.watched.intersection(work.copies.map(\.key))
+    let layout =
+      typeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+      : AnyLayout(HStackLayout(spacing: 10))
+    return HStack(spacing: 8) {
+      layout {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(work.title).font(.body.weight(.medium)).lineLimit(2)
+          Text(
+            watched.isEmpty
+              ? "\(work.copies.count) 个文件"
+              : "\(work.copies.count) 个文件 · 可清理 \(watched.count) 个"
+          )
+          .font(.footnote).foregroundStyle(.primary.opacity(0.7))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        Text(bytes(work.bytes)).font(.subheadline.weight(.semibold).monospacedDigit())
+          .fixedSize()
+      }.accessibilityElement(children: .combine)
+      if works.count > 1 && !space.watched.isEmpty {
+        if watched.isEmpty {
+          Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
+        } else {
+          Button {
+            selected = watched
+          } label: {
+            Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(MediaButtonStyle(.inline))
+            .accessibilityLabel("清理《\(work.title)》的已看视频")
+        }
+      }
+    }
   }
 }

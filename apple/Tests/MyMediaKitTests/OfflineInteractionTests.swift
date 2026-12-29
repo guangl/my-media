@@ -21,6 +21,37 @@ private func offlineEpisode(_ number: Int) -> Clip {
   }
 }
 
+@Test @MainActor func storageRanksWorksByReceivedBytesAndProtectsActiveCopies() throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let server = "file:///offline"
+  #expect(StorageWork.grouped(try store.allCopies(server)).isEmpty)
+  for index in 1...5 {
+    var clip = offlineEpisode(index)
+    if index == 5 { clip.libraryID = "another-library" }
+    let row = try store.entry(server, clip: clip)
+    row.size = index == 5 ? 1000 : 100
+    row.received = index == 5 ? 350 : 100
+    row.watched = index != 4
+    if index == 2 { store.playing[row.key] = 1 }
+    if index == 3 { row.queued = true }
+  }
+  try store.context.save()
+  let copies = try store.allCopies(server)
+  let works = StorageWork.grouped(copies)
+  #expect(works.map(\.bytes) == [400, 350])
+  #expect(works.map(\.title) == ["测试", "测试"])
+  let space = DownloadSpace(copies, store: store)
+  #expect(space.used == 750 && space.reclaimable == 100)
+  let first = try #require(try store.lookup(server, item: "1"))
+  #expect(space.watched == [first.key])
+  try store.remove(first)
+  let remaining = try store.allCopies(server)
+  #expect(StorageWork.grouped(remaining).map(\.bytes) == [350, 300])
+  #expect(DownloadSpace(remaining, store: store).watched.isEmpty)
+}
+
 @Test @MainActor func offlineMarkSnapshotIncludesAllDownloadPages() async throws {
   let address = "file:///offline-" + UUID().uuidString
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
