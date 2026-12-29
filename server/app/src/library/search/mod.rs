@@ -81,12 +81,23 @@ impl Search {
         if state(pool).await.ok()?.watermark != snapshot.cursor {
             return None;
         }
+        let aliases=sql_query("SELECT DISTINCT i.item_id::text AS data
+            FROM mymedia.av_actress_alias a JOIN mymedia.av_actress_item i ON i.actress_id=a.actress_id
+            JOIN mymedia.catalog_item c ON c.id=i.item_id
+            WHERE lower(a.name)=lower($1) AND NOT c.removed AND ($2='' OR c.library_id=nullif($2,'')::uuid) ORDER BY data")
+            .bind::<Text,_>(q).bind::<Text,_>(library)
+            .load::<db::TextRow>(&mut db::connection(pool).await.ok()?).await.ok()?;
         let library = library.to_owned();
         let q = q.to_owned();
-        let hits = tokio::task::spawn_blocking(move || snapshot.find(&library, &q))
+        let mut hits = tokio::task::spawn_blocking(move || snapshot.find(&library, &q))
             .await
             .ok()?
             .ok()??;
+        for row in aliases {
+            if !hits.contains(&row.data) {
+                hits.push(row.data);
+            }
+        }
         QUERIES.fetch_add(1, Ordering::Relaxed);
         Some(hits)
     }

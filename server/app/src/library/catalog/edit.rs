@@ -1,5 +1,6 @@
 use super::FIELDS;
 use crate::infrastructure::db::{Result, invalid, offline};
+use crate::library::actresses;
 use crate::mymedia::v1::{ChangeItemsRequest, ChangeItemsResponse};
 use crate::{infrastructure::db, library::providers};
 use diesel::sql_query;
@@ -143,6 +144,10 @@ pub async fn change(pool: &db::Db, r: ChangeItemsRequest) -> Result<ChangeItemsR
                   &[json!(write.assign),json!(r.provider),json!(r.external_id),patch["series"].clone(),patch["season"].clone(),patch["episode"].clone(),json!(write.force),json!(write.remove),json!(write.recheck),json!(metadata_core::catalog::LOCAL),json!(write.clear)],
                   &["uuid","text[]"],part)?.execute(conn).await?;
                 if changed!=part.len(){return Err(diesel::result::Error::RollbackTransaction);}
+            }
+            if !changes.is_empty() || write.remove || write.assign {
+                let items=updates.iter().filter_map(|v|v[0].as_str()).collect::<Vec<_>>();
+                actresses::relink(conn,&items,&Value::Null).await?;
             }
             if n < r.ids.len() {
                 return Err(diesel::result::Error::RollbackTransaction);

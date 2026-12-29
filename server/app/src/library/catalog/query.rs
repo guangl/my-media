@@ -7,6 +7,7 @@ use diesel::sql_types::{Array, Bool, Integer, Nullable, Text};
 use diesel::{QueryableByName, sql_query};
 use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(QueryableByName)]
 struct Stats {
@@ -23,6 +24,7 @@ fn criteria(r: &CatalogRequest) -> Result<Vec<(String, String)>> {
     for field in &r.criteria {
         let v = field.value.trim();
         let valid = match field.key.as_str() {
+            "actressId" => db::uuid(v),
             "workKey" => v.starts_with(&format!("{}/", r.library_id)) && !r.library_id.is_empty(),
             "season" => v.parse::<u16>().is_ok(),
             "year" => v.len() == 4 && v.bytes().all(|b| b.is_ascii_digit()),
@@ -200,6 +202,39 @@ fn catalog_item(mut row: Value, episode: bool, display: bool) -> Result<CatalogI
             json!({"itemId":id,"position":position,"watched":watched,"duration":duration});
     }
     serde_json::from_value(row).map_err(offline)
+}
+
+async fn actress_credits(conn: &mut db::Conn, rows: &mut [ValueRow]) -> diesel::QueryResult<()> {
+    let ids = rows
+        .iter()
+        .filter(|r| r.data["fields"]["actresses"].is_string())
+        .filter_map(|r| r.data["id"].as_str())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut credits = HashMap::<String, Vec<Value>>::new();
+    for mut row in db::catalog::children(
+        conn,
+        "SELECT i.item_id,p.id,p.display_name AS name
+        FROM mymedia.av_actress_item i JOIN mymedia.av_actress p ON p.id=i.actress_id
+        WHERE i.item_id=ANY($1::uuid[]) ORDER BY i.item_id,i.position",
+        &ids,
+    )
+    .await?
+    {
+        let id = row.as_object_mut().unwrap().remove("item_id").unwrap();
+        credits
+            .entry(id.as_str().unwrap().to_owned())
+            .or_default()
+            .push(row);
+    }
+    for row in rows {
+        if let Some(list) = row.data["id"].as_str().and_then(|id| credits.remove(id)) {
+            row.data["fields"]["_actressCredits"] = Value::Array(list);
+        }
+    }
+    Ok(())
 }
 
 pub async fn list(
@@ -481,6 +516,7 @@ pub async fn list(
                 .await?;
             } else {
                 db::catalog::load(conn, &mut rows).await?;
+                actress_credits(conn, &mut rows).await?;
             }
             Ok(rows)
         })

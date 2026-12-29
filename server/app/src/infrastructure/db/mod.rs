@@ -49,7 +49,10 @@ const LEGACY: &str = concat!(
     "\n",
     include_str!("../../../../migrations/legacy/upgrade_33_38.sql"),
 );
-const MIGRATIONS: &[&str] = &[include_str!("../../../../migrations/0039_module_facts.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../../../../migrations/0039_module_facts.sql"),
+    include_str!("../../../../migrations/0040_av_actresses.sql"),
+];
 pub const CURRENT: i32 = BASELINE + MIGRATIONS.len() as i32;
 
 // New databases install the baseline and later steps. Existing versions retain

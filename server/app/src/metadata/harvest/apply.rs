@@ -1,8 +1,10 @@
 use super::{CAST_FIELDS, Target, string};
 use crate::infrastructure::db::ValueRow;
 use crate::infrastructure::db::{self, Db, Result, invalid};
+use crate::library::actresses;
 use diesel::{result::Error, sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl};
+use metadata_providers::av::credits::actress_sources;
 use serde_json::{Value, json};
 
 pub(super) async fn save(pool: &Db, v: &Value) -> Result<Value> {
@@ -112,6 +114,8 @@ async fn save_record(
     if written != targets.len() {
         return Err(Error::RollbackTransaction);
     }
+    let items = targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>();
+    actresses::relink(c, &items, &actress_sources(&record).unwrap_or_default()).await?;
     sql_query("UPDATE mymedia.harvest SET applied=now() WHERE id=$1::uuid")
         .bind::<Text, _>(id)
         .execute(c)

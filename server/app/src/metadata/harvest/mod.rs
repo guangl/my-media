@@ -43,7 +43,7 @@ mod records;
 #[path = "../../../../tests/app/metadata/harvest/tests.rs"]
 mod tests;
 
-static CLIENT: LazyLock<Client> = LazyLock::new(|| {
+pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .user_agent("MyMedia/0.1 (home media library)")
         .redirect(reqwest::redirect::Policy::none())

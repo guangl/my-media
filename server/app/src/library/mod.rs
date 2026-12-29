@@ -10,6 +10,7 @@ use paths::validate;
 pub use paths::{check_paths, check_root, directories};
 use std::path::Path;
 
+pub(crate) mod actresses;
 pub(crate) mod catalog;
 pub(crate) mod cron;
 pub(crate) mod manage;

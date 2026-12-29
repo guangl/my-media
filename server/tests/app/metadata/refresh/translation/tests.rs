@@ -1,5 +1,5 @@
 use super::{Candidates, Preview, TranslationIo, translate_fields};
-use metadata_providers::{localization::Texts, refresh::Job};
+use metadata_providers::{av::credits::CreditNames, localization::Texts, refresh::Job};
 use serde_json::json;
 
 struct Translator;
@@ -52,7 +52,14 @@ async fn rejected_recent_translation_does_not_hide_accepted_older_results() {
     job.locked.push("tags".into());
     job.fields = source.clone();
     assert_eq!(
-        translate_fields(&Translator, &mut job, "37", &source).await,
+        translate_fields(
+            &Translator,
+            &mut job,
+            "37",
+            &source,
+            &CreditNames::default()
+        )
+        .await,
         (None, false)
     );
     assert_eq!(job.fields["title"], "有效标题");
@@ -61,20 +68,27 @@ async fn rejected_recent_translation_does_not_hide_accepted_older_results() {
     assert_eq!(job.fields["tags"], "New");
     job.fields = json!({"title":"Moon","summary":"Night sky"});
     assert_eq!(
-        translate_fields(&Translator, &mut job, "37", &source).await,
+        translate_fields(
+            &Translator,
+            &mut job,
+            "37",
+            &source,
+            &CreditNames::default()
+        )
+        .await,
         (None, false)
     );
     job.fields = json!({"genres":"Drama","episodeSummary":"The Night"});
     let raw = job.fields.clone();
     assert_eq!(
-        translate_fields(&Translator, &mut job, "37", &raw).await,
+        translate_fields(&Translator, &mut job, "37", &raw, &CreditNames::default()).await,
         (Some(()), true)
     );
     job.provider = "av".into();
     job.automatic = false;
     assert_eq!(
-        translate_fields(&Translator, &mut job, "37", &raw).await,
-        (None, false)
+        translate_fields(&Translator, &mut job, "37", &raw, &CreditNames::default()).await,
+        (None, true)
     );
 }
 
@@ -96,4 +110,71 @@ fn preview_only_publishes_accepted_translations() {
     assert!(preview().finish(Some(values)).1);
     assert!(!preview().finish(None).1);
     assert!(Preview::new(json!({}), "zh").finish(None).1);
+}
+
+#[tokio::test]
+async fn missing_optional_field_alone_keeps_the_job_pending() {
+    let mut job = Job::new("movie", "Moon", "zh-CN");
+    job.provider = "tmdb".into();
+    job.fields = json!({"actors":"演员みらい"});
+    let source = job.fields.clone();
+    assert!(
+        translate_fields(
+            &Translator,
+            &mut job,
+            "37",
+            &source,
+            &CreditNames::default()
+        )
+        .await
+        .1
+    );
+    assert_eq!(job.fields["actors"], "演员みらい");
+    assert!(
+        translate_fields(
+            &Translator,
+            &mut job,
+            "37",
+            &json!({}),
+            &CreditNames::default()
+        )
+        .await
+        .1
+    );
+    job.locked.push("actors".into());
+    assert!(
+        !translate_fields(
+            &Translator,
+            &mut job,
+            "37",
+            &source,
+            &CreditNames::default()
+        )
+        .await
+        .1
+    );
+}
+
+#[tokio::test]
+async fn verified_credit_survives_missing_private_translator_and_sibling_retries() {
+    let names = CreditNames::parse("cast\t林晴\t林はる\thttps://example.org/person");
+    let mut job = Job::new("movie", "sample", "zh-CN");
+    job.provider = "av".into();
+    job.automatic = false;
+    let source = json!({"actors":"林はる","actresses":"林はる","summary":"未翻訳です"});
+    job.fields = source.clone();
+    assert!(
+        translate_fields(&Translator, &mut job, "37", &source, &names)
+            .await
+            .1
+    );
+    assert_eq!(job.fields["actors"], "林晴");
+    assert_eq!(job.fields["actresses"], "林晴");
+    assert_eq!(job.fields["_machineSource"]["summary"], source["summary"]);
+    job.locked.push("summary".into());
+    assert!(
+        !translate_fields(&Translator, &mut job, "37", &source, &names)
+            .await
+            .1
+    );
 }

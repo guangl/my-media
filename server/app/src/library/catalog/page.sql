@@ -1,4 +1,8 @@
-WITH criteria(key,value) AS (VALUES ($11::text, $12::text)), items AS NOT MATERIALIZED (
+WITH criteria(key,value) AS (VALUES ($11::text, $12::text)), actress_hits AS (
+        SELECT i.item_id FROM mymedia.av_actress_item i
+        JOIN mymedia.av_actress_alias a ON a.actress_id=i.actress_id
+        WHERE $3<>'' AND lower(a.name)=lower($3)
+    ), items AS NOT MATERIALIZED (
         SELECT c.*,sub.caption_state,ratings.selected_score,ratings.selected_votes,l.kind,l.name AS library_name,CASE WHEN c.root=ANY(l.unavailable) THEN 'offline'
           WHEN c.held THEN 'held' WHEN c.missing_since IS NOT NULL THEN 'missing'
           WHEN c.problem<>'' THEN 'error' WHEN c.claim IS NOT NULL THEN 'running'
@@ -29,6 +33,8 @@ WITH criteria(key,value) AS (VALUES ($11::text, $12::text)), items AS NOT MATERI
         AND ((SELECT value FROM criteria WHERE key='season') IS NULL OR c.season=(SELECT value FROM criteria WHERE key='season'))
         AND (NOT EXISTS (SELECT FROM criteria) OR NOT EXISTS (
           SELECT 1 FROM criteria f WHERE key NOT IN ('workKey','season') AND (CASE f.key
+            WHEN 'actressId' THEN EXISTS (SELECT FROM mymedia.av_actress_item ai
+                WHERE ai.item_id=c.id AND ai.actress_id=CASE WHEN f.key='actressId' THEN f.value::uuid END)
             WHEN 'watch' THEN true
             WHEN 'gaps' THEN (f.value='yes')=((c.library_id::text||'/'||length(c.series)::text||'/'||c.series||c.year)
                 =ANY(/* gap keys */ARRAY[]::text[]))
@@ -77,7 +83,7 @@ WITH criteria(key,value) AS (VALUES ($11::text, $12::text)), items AS NOT MATERI
         AND ($7::text[] IS NULL OR c.id=ANY($7::text[]::uuid[]))
         -- A Han/kana/digit literal cannot cross a space between columns.
         -- Avoid lowercasing and joining every row while the index catches up.
-        AND ($7::text[] IS NOT NULL OR $3='' OR $3=$5 OR
+        AND ($7::text[] IS NOT NULL OR c.id IN (SELECT item_id FROM actress_hits) OR $3='' OR $3=$5 OR
           CASE WHEN $3 COLLATE "C" ~ '^[0-9ぁ-ヿ㐀-䶿一-鿿]+$' THEN
             strpos(c.path,$3)>0 OR strpos(c.series,$3)>0
             OR strpos(c.external_id,$3)>0
@@ -100,7 +106,7 @@ WITH criteria(key,value) AS (VALUES ($11::text, $12::text)), items AS NOT MATERI
         WHERE ($4='' OR $4=state)
           AND CASE $8
             WHEN 'episode' THEN episode<>''
-            WHEN 'person' THEN EXISTS (SELECT 1 FROM (VALUES (meta_actors),(meta_directors),(meta_voices)) people(k)
+            WHEN 'person' THEN id IN (SELECT item_id FROM actress_hits) OR EXISTS (SELECT 1 FROM (VALUES (meta_actors),(meta_directors),(meta_voices)) people(k)
               WHERE strpos(lower(k),lower($3))>0 OR strpos(lower(k),$9)>0)
             WHEN 'character' THEN strpos(lower(meta_characters),lower($3))>0
               OR strpos(lower(meta_characters),$9)>0

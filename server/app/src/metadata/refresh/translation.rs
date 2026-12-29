@@ -1,22 +1,29 @@
-use super::super::harvest::automatic;
+use super::super::harvest::{CLIENT, automatic};
 use crate::infrastructure::db;
 use crate::infrastructure::db::ValueRow;
+use crate::library::actresses;
 use crate::library::prefetch::cache;
 use diesel::sql_query;
 use diesel::sql_types::{Bool, Text};
 use diesel_async::RunQueryDsl;
 use futures_util::TryStreamExt;
 use metadata_providers::{
+    av::credits::CreditNames,
     localization::Texts,
     refresh::{
         Job,
         translation::{
-            acceptable, allow_standby, apply_translations, reusable, shareable, translation_inputs,
+            acceptable_field, allow_standby, apply_translations, reusable, shareable,
+            translation_inputs,
         },
     },
 };
 use serde_json::Value;
-use tokio::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tokio::{
+    sync::{Mutex, MutexGuard},
+    time::timeout,
+};
 
 pub(super) fn enabled(var: &str, library: &str) -> bool {
     match std::env::var(var) {
@@ -43,10 +50,127 @@ pub(super) async fn translate(
     id: &str,
     source: &Value,
 ) -> (Option<MutexGuard<'static, ()>>, bool) {
+    if job.provider == CreditNames::PROVIDER && source["_actressSources"].is_object() {
+        job.fields["_actressSources"] = source["_actressSources"].clone();
+    }
     if !enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &job.library_id) {
         return (None, false);
     }
-    translate_fields(&Library(pool), job, id, source).await
+    let names = credit_names(
+        pool,
+        &job.provider,
+        &job.library_id,
+        &job.language,
+        &job.fields,
+    )
+    .await;
+    translate_fields(&Library(pool), job, id, source, &names).await
+}
+
+async fn supplement_names(names: CreditNames) -> CreditNames {
+    struct Directory {
+        refresh: Instant,
+        names: CreditNames,
+    }
+    static CACHE: Mutex<Option<Directory>> = Mutex::const_new(None);
+    let mut cached = CACHE.lock().await;
+    let entry = cached.get_or_insert_with(|| Directory {
+        refresh: Instant::now(),
+        names: CreditNames::default(),
+    });
+    if entry.refresh <= Instant::now() {
+        // Keep the last good roster when the site is slow or changes format.
+        if let Ok(Some(new)) =
+            timeout(Duration::from_secs(5), CreditNames::directory(&CLIENT)).await
+        {
+            entry.names = new;
+            entry.refresh = Instant::now() + Duration::from_secs(86400);
+        } else {
+            entry.refresh = Instant::now() + Duration::from_secs(900);
+        }
+    }
+    names.with_directory(&entry.names)
+}
+
+async fn credit_names(
+    pool: &db::Db,
+    kind: &str,
+    library: &str,
+    language: &str,
+    fields: &Value,
+) -> CreditNames {
+    if !CreditNames::enabled(kind, language) || !db::uuid(library) {
+        return CreditNames::default();
+    }
+    let file = db::data()
+        .join("config/credit-names")
+        .join(format!("{library}.tsv"));
+    let mut names = match tokio::fs::read_to_string(file).await {
+        Ok(text) => {
+            let verified = actresses::saved(library).await.unwrap_or_default();
+            let names = CreditNames::with_evidence(&text, &verified);
+            if text.lines().any(|line| line.trim() == "# aduo")
+                && names.missing(fields).iter().any(|(director, _)| !director)
+            {
+                supplement_names(names).await
+            } else {
+                names
+            }
+        }
+        Err(_) => CreditNames::default(),
+    };
+    actresses::history(pool, library, fields, &mut names).await;
+    let missing = names.missing(fields);
+    if missing.is_empty() || missing.len() > 256 {
+        return names;
+    }
+    let mut query = sql_query(db::values(
+        "WITH names(director,raw) AS (VALUES ($4::boolean, $5::text))
+         SELECT n.director,n.raw,min(t.translated) AS translated
+         FROM names n JOIN mymedia.catalog_translation t ON t.source_text=n.raw
+         JOIN mymedia.catalog_item c ON c.id=t.item_id
+         WHERE c.library_id=$1::uuid AND c.provider=$3 AND NOT c.removed
+         AND c.missing_since IS NULL AND t.target_language=$2
+         AND t.field IN ('actors','actresses','directors') AND (t.field='directors')=n.director
+         AND NOT (t.field=ANY(c.locked)) AND t.translated=CASE t.field
+            WHEN 'actors' THEN c.meta_actors WHEN 'actresses' THEN c.meta_actresses
+            WHEN 'directors' THEN c.meta_directors END
+         GROUP BY n.director,n.raw HAVING count(DISTINCT t.translated)=1",
+        3,
+        &["boolean", "text"],
+        missing.len(),
+    ))
+    .bind::<Text, _>(library)
+    .bind::<Text, _>(language)
+    .bind::<Text, _>(kind)
+    .into_boxed::<diesel::pg::Pg>();
+    for (director, raw) in missing {
+        query = query.bind::<Bool, _>(director).bind::<Text, _>(raw);
+    }
+    if let Ok(mut conn) = db::connection(pool).await
+        && let Ok(rows) = query.load::<ValueRow>(&mut *conn).await
+    {
+        for row in rows {
+            if let (Some(director), Some(raw), Some(translated)) = (
+                row.data["director"].as_bool(),
+                row.data["raw"].as_str(),
+                row.data["translated"].as_str(),
+            ) {
+                names.previous(director, raw, translated);
+            }
+        }
+    }
+    names
+}
+
+pub(super) async fn cached_names(
+    pool: &db::Db,
+    w: &crate::library::prefetch::Work,
+    fields: &mut Value,
+) {
+    credit_names(pool, &w.kind, &w.library, &w.language, fields)
+        .await
+        .apply(fields, &[], &w.language);
 }
 
 struct Library<'a>(&'a db::Db);
@@ -66,7 +190,8 @@ impl TranslationIo for Library<'_> {
                     WHEN 'language' THEN c.meta_language WHEN 'genres' THEN c.meta_genres
                     WHEN 'tags' THEN c.meta_tags WHEN 'companies' THEN c.meta_companies
                     WHEN 'movieSeries' THEN c.meta_movie_series WHEN 'distributors' THEN c.meta_distributors
-                    WHEN 'actors' THEN c.meta_actors WHEN 'directors' THEN c.meta_directors
+                    WHEN 'actors' THEN c.meta_actors WHEN 'actresses' THEN c.meta_actresses
+                    WHEN 'directors' THEN c.meta_directors
                     WHEN 'voices' THEN c.meta_voices WHEN 'characters' THEN c.meta_characters
                     WHEN 'status' THEN c.meta_status END AS current_text
                 FROM mymedia.catalog_item c CROSS JOIN texts t
@@ -118,9 +243,16 @@ fn translated_key(library: &str, language: &str, key: &str, text: &str) -> Strin
     format!("translation:{library}:{language}:{key}:{text}")
 }
 
-pub(super) async fn localize(w: &crate::library::prefetch::Work, fields: Value) -> (Value, bool) {
-    let plan = Preview::new(fields, &w.language);
-    let result =
+pub(super) async fn localize(
+    pool: &db::Db,
+    w: &crate::library::prefetch::Work,
+    mut fields: Value,
+) -> (Value, bool) {
+    let names = credit_names(pool, &w.kind, &w.library, &w.language, &fields).await;
+    let resolved = names.apply(&mut fields, &[], &w.language);
+    let mut plan = Preview::new(fields, &w.language);
+    plan.texts.retain(|field, _| !resolved.contains(field));
+    let mut result =
         if enabled("MYMEDIA_AUTO_TRANSLATE_LIBRARIES", &w.library) && !plan.texts.is_empty() {
             automatic::translate(
                 &w.library,
@@ -132,8 +264,17 @@ pub(super) async fn localize(w: &crate::library::prefetch::Work, fields: Value) 
         } else {
             None
         };
-    let (fields, complete, accepted) = plan.finish(result);
+    if CreditNames::enabled(&w.kind, &w.language)
+        && let Some(values) = &mut result
+    {
+        CreditNames::check_replies(&w.language, &plan.texts, values);
+    }
+    let (mut fields, complete, accepted) = plan.finish(result);
+    names.apply(&mut fields, &[], &w.language);
     for (key, raw, value) in accepted {
+        if fields[key.as_str()] != value {
+            continue;
+        }
         let _ = cache::store(
             &translated_key(&w.library, &w.language, &key, &raw),
             value.as_bytes(),
@@ -192,8 +333,22 @@ async fn translate_fields<T: TranslationIo>(
     job: &mut Job,
     id: &str,
     source: &Value,
+    names: &CreditNames,
 ) -> (Option<T::Permit>, bool) {
+    let resolved = names.apply(&mut job.fields, &job.locked, &job.language);
     let mut missing = translation_inputs(&job.fields, source, &job.locked, &job.language);
+    missing.retain(|field, _| !resolved.contains(field));
+    let result = translate_missing(io, job, id, missing).await;
+    names.apply(&mut job.fields, &job.locked, &job.language);
+    result
+}
+
+async fn translate_missing<T: TranslationIo>(
+    io: &T,
+    job: &mut Job,
+    id: &str,
+    mut missing: Texts,
+) -> (Option<T::Permit>, bool) {
     let mut previous = Candidates {
         language: &job.language,
         values: Texts::new(),
@@ -208,7 +363,7 @@ async fn translate_fields<T: TranslationIo>(
         for (key, text) in &missing {
             if !values.contains_key(key)
                 && let Some(value) = io.cached(job, key, text).await
-                && acceptable(&job.language, &value)
+                && acceptable_field(&job.language, key, &value)
             {
                 values.insert(key.clone(), value);
             }
@@ -238,8 +393,14 @@ async fn translate_fields<T: TranslationIo>(
     } else {
         false
     };
+    if CreditNames::enabled(&job.provider, &job.language) {
+        CreditNames::check_replies(&job.language, &originals, &mut values);
+    }
     let pending = apply_translations(&mut job.fields, &job.language, &originals, &values);
-    (permit, configured && pending)
+    (
+        permit,
+        (configured || CreditNames::enabled(&job.provider, &job.language)) && pending,
+    )
 }
 
 struct Preview<'a> {

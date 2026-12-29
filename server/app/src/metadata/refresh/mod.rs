@@ -5,7 +5,7 @@ use crate::{
         resources,
     },
     library::{
-        self, poster,
+        self, actresses, poster,
         prefetch::{Work, cache},
     },
     media,
@@ -15,6 +15,7 @@ use diesel::sql_types::{BigInt, Bool, Integer, Nullable, Text};
 use diesel::{OptionalExtension, sql_query};
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use host::Library;
+use metadata_providers::av::credits::CreditNames;
 use metadata_providers::refresh::{
     self, Preparation, preparation_key,
     workflow::{Outcome, run, schedule},
@@ -24,6 +25,7 @@ use std::{ops::Deref, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, watch};
 
 mod host;
+mod review;
 mod thumbnail;
 mod translation;
 
@@ -159,6 +161,12 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
     if public_artwork {
         super::artwork::persist(&j.fields).await;
     }
+    let sources = j
+        .input
+        .fields
+        .as_object_mut()
+        .and_then(|fields| fields.remove("_actressSources"))
+        .unwrap_or_default();
     let n = if fresh(&j) {
         // A subtitle worker may publish new media_info while we fetch metadata.
         // On a revision change, compare every other catalogue column with the
@@ -211,6 +219,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
             db::item_notice(conn,&j.id,category,&message).await?;
         }
         if n>0 && let Some(info)=&details {db::probe::fill_missing(conn,&j.id,info).await?;}
+        if n>0 && j.input.provider==CreditNames::PROVIDER {
+            actresses::link(conn,&j.input.library_id,&j.id,&mut j.input.fields,&sources,&j.input.locked,&j.input.language).await?;
+        }
         if n>0 && original!=j.fields {db::catalog::store(conn,&[(serde_json::json!(j.id),j.fields.clone())]).await?;}
         Ok(n)
         }).await.map_err(offline)?
@@ -235,6 +246,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
 
 pub async fn worker(database: Arc<Database>, shutdown: watch::Receiver<()>) {
     let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(review::worker(database.clone(), shutdown.clone()));
     // Both queues use the same nonblocking PostgreSQL advisory lock. Avoid
     // treating contention between our own workers as an empty queue.
     let claim_gate = Arc::new(Mutex::new(()));
@@ -309,8 +321,9 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
     let key = preparation_key(&w.library, &w.language, &provider, &w.id);
     let localized = format!("localized:{key}");
     if let Some(bytes) = cache::read(&localized, 2 * 1024 * 1024).await
-        && let Ok(data) = serde_json::from_slice(&bytes)
+        && let Ok(mut data) = serde_json::from_slice(&bytes)
     {
+        translation::cached_names(pool, w, &mut data).await;
         return Some(data);
     }
     let claim = format!("pre-{}", Utc::now().timestamp_micros());
@@ -327,7 +340,7 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
         .await?;
         if !input.cacheable(&data, poster::is_poster(&string(&data["poster"]))) {
             return Some(if translate {
-                translation::localize(w, data).await.0
+                translation::localize(pool, w, data).await.0
             } else {
                 data
             });
@@ -338,7 +351,7 @@ pub(crate) async fn prepare(pool: &db::Db, w: &Work, translate: bool) -> Option<
     if !translate {
         return Some(data);
     }
-    let (translated, complete) = translation::localize(w, data).await;
+    let (translated, complete) = translation::localize(pool, w, data).await;
     if complete {
         let _ = cache::store(&localized, &serde_json::to_vec(&translated).ok()?).await;
     }
