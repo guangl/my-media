@@ -1,4 +1,4 @@
-use super::{preserve, reconcile, saved};
+use super::{preserve, reconcile, run, saved};
 use crate::infrastructure::db::{self, ValueRow};
 use crate::library::actresses;
 use diesel::{sql_query, sql_types::Text};
@@ -109,4 +109,41 @@ async fn promotion_is_atomic_across_movies_and_replays_saved_evidence_after_inte
     }
     assert_eq!(rows[0].data["meta_title"], "林晴叶主演");
     assert_eq!(rows[1].data["meta_title"], "林叶主演");
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable mymedia_test database and a temporary MYMEDIA_DATA_DIR"]
+async fn credit_review_requires_opt_in_and_preserves_configuration_on_peer_failure() {
+    let url = env::var("MYMEDIA_TEST_DATABASE_URL").unwrap();
+    assert!(url.rsplit('/').next().unwrap().starts_with("mymedia_test"));
+    assert!(env::var_os("MYMEDIA_DATA_DIR").is_some());
+    assert!(env::var_os("MYMEDIA_METADATA_URL").is_none());
+    let pool = db::pool(url);
+    let mut conn = db::connection(&pool).await.unwrap();
+    let library = Uuid::new_v4().to_string();
+    sql_query(
+        "INSERT INTO mymedia.library(id,name,kind,language,roots)
+        VALUES ($1::uuid,$1::text,'movie','zh-CN',ARRAY['/test'])",
+    )
+    .bind::<Text, _>(&library)
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    sql_query("INSERT INTO mymedia.catalog_item(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider)
+        VALUES ($1::uuid,'/test','/test/cover.mp4','a','','','','','','',$2)")
+        .bind::<Text,_>(&library).bind::<Text,_>(CreditNames::PROVIDER).execute(&mut conn).await.unwrap();
+    let file = db::data()
+        .join("config/credit-names")
+        .join(format!("{library}.tsv"));
+    fs::create_dir_all(file.parent().unwrap()).await.unwrap();
+    assert!(run(&pool).await.unwrap());
+    fs::write(&file, "# private").await.unwrap();
+    assert!(run(&pool).await.unwrap());
+    fs::write(&file, "# review").await.unwrap();
+    assert!(run(&pool).await.is_err());
+    assert_eq!(fs::read_to_string(&file).await.unwrap(), "# review");
+    fs::remove_file(&file).await.unwrap();
+    fs::create_dir(&file).await.unwrap();
+    assert!(run(&pool).await.is_err());
+    fs::remove_dir(&file).await.unwrap();
 }

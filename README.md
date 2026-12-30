@@ -19,7 +19,7 @@
 | [mymedia-organizer](server/organizer/README.md) · [手册](https://guangl.github.io/mymedia-organizer/) | 模板改名、移动、复制、硬链接与版本建议 | 8792 |
 | [mymedia-inspector](server/inspector/README.md) · [手册](https://guangl.github.io/mymedia-inspector/) | FFprobe 轨道和 HDR 报告，命令行可直接探测文件 | 8793 |
 
-各服务包含 Cargo 工作区、Dockerfile、Protobuf 契约和测试。订阅查询服务可单独构建。主服务按配置选择内置库或独立服务，负责[字幕翻译和导出](server/app/src/subtitles/process/resolve.rs)。六个子模块的接口、数据边界与升级步骤见[服务间通信](docs/服务间通信.md)。[主服务](server/acquisition/README.md)管理订阅、下载、换源和交付，调用[无状态订阅模块](server/subscriptions/README.md)查询作品和匹配资源。[重试次数和字幕输出配置](docs/服务间通信.md#独立调用与重试)可按需开启。三个应用各自执行 `bash ci/verify.sh`，独立检查行、函数、分支和登记场景的 100% 门槛。
+各服务包含 Cargo 工作区、Dockerfile、Protobuf 契约和测试。订阅查询服务可单独构建。主服务通过内网子服务访问外部来源，负责[字幕翻译和导出](server/app/src/subtitles/process/resolve.rs)。七个服务的接口、数据边界与升级步骤见[服务间通信](docs/服务间通信.md)。[主服务](server/acquisition/README.md)管理订阅、下载、换源和交付，调用[无状态订阅模块](server/subscriptions/README.md)查询作品和匹配资源。[重试次数和字幕输出配置](docs/服务间通信.md#独立调用与重试)可按需开启。三个应用各自执行 `bash ci/verify.sh`，独立检查行、函数、分支和登记场景的 100% 门槛。
 
 ## 从哪里开始
 
@@ -100,6 +100,8 @@
 
 [端到端测试用例](docs/V1端到端测试.md)按 V1 编号列出操作、预期结果和实机补验项。[跨模块测试](tests/journeys.py)使用合成视频、真实服务和 Chrome，覆盖建库、纠错、播放、下载、文件移动和重启后的个人记录。可用 `python3 tests/containers.py --browser --suite journeys` 单独复测，依赖见[构建与验证](#构建与验证)。
 
+[主服务数据库回归](tests/host_regressions.py)使用独立的 PostgreSQL 测试库验证暂停订阅的本地盘点、下载器离线重试、订阅预取、交付凭据、字幕发布、评分更新、头像缓存和人物身份。测试使用本机模拟服务和 FFmpeg 生成的媒体，验证媒体检测失败重试、文件替换、翻译权限撤销和按编号及季号删除关联订阅。运行 `python3 tests/containers.py --suite host_regressions` 可单独检查这些场景。
+
 运行 `python3 tests/test_module_boundaries.py` 检查服务端顶层模块、Web 功能目录及其内部文件之间的循环引用，以及 Apple 各编译目标的依赖方向。完整验证会在启动各端测试前执行这项检查。
 
 [媒体文件版本](server/app/src/media/mod.rs)由扫描、整理和播放共用。播放会话表由播放模块维护。启动时，[main.rs](server/app/src/main.rs) 将播放活跃状态和文件占用查询接入 [resources](server/app/src/infrastructure/resources/mod.rs)。扫描、整理和后台任务使用这两个查询。播放与字幕处理共用[外挂字幕查找](server/app/src/media/sidecars.rs)，只有播放请求包含图形字幕。
@@ -155,6 +157,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 片库元数据采集 | [候选匹配、语言回退与分集核验](server/metadata/providers/src/source/collector)、[来源请求](server/metadata/providers/src/source/mod.rs)、[自动采集请求合并](server/metadata/providers/src/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/metadata/providers/src/refresh/policy.rs)、[目录识别](server/metadata/providers/src/folder)、[发行方作品资料](server/metadata/providers/src/av/publishers)、[发行方头像回退](server/metadata/providers/src/av/publishers/portrait.rs)、[完整分集年度刷新](server/migrations/legacy/upgrade.sql#L787)、[番剧分集映射](server/metadata/providers/src/refresh/mapping.rs)、[映射解析](server/metadata/providers/src/mapping)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/legacy/upgrade.sql#L359)、[入库回归](tests/m2.py) |
 | 作品身份与番剧自动识别 | [作品名索引与季度目录](server/migrations/legacy/upgrade.sql#L702)、[Bangumi 归档同步](server/app/src/metadata/mapping_sync/archive.rs)、[番剧映射批量导入](server/app/src/metadata/mapping_sync/stage.rs)、[篇章核对](server/metadata/providers/src/refresh/chapters.rs)、[片库候选数据](server/app/src/metadata/refresh/chapters.sql)、[图片展示](web/src/features/common/artwork.ts) |
 | AI 自动匹配与补全 | [自动采集补充](server/app/src/metadata/harvest/automatic.rs)、[元数据服务消歧与补全](server/metadata/providers/src/resolution.rs)、[匹配提示词](server/metadata/providers/src/ai/mod.rs)、[模型客户端](server/metadata/providers/src/ai/model.rs)、[启用方法](docs/服务端管理.md#deepseek-自动匹配和翻译) |
+| 子服务连接与集成 | [内网地址校验](server/crates/peers)、[PostgreSQL 连接](server/app/src/infrastructure/db/transport.rs)、[Valkey 地址校验](server/app/src/infrastructure/services/valkey.rs)、[集成适配器](server/integrations)、[订阅查询](server/acquisition/src/discovery.rs)、[元数据传输](server/metadata/providers/src/transfer.rs)、[字幕来源](server/subtitles/core/src/providers/material.rs)、[部署与验证](docs/服务间通信.md) |
 | 独立翻译服务 | [源码仓库](https://github.com/guangl/mymedia-translation)、[ConnectRPC 契约](server/translation/src/rpc.proto)、[调用示例](server/translation/README.md)、[请求和响应](server/app/src/infrastructure/translation_client/wire.rs)、[第三方元数据翻译](server/app/src/infrastructure/translation_client/custom.rs)、[测试夹具](tests/translation_rpc.py)、[片屿调用端](server/app/src/infrastructure/translation_client)、[子模块与联测](#翻译服务联测) |
 | 采集批次与历史 | [来源选择与消歧](server/metadata/providers/src/harvest.rs)、[语言校验](server/metadata/providers/src/localization/quality.rs)、[采集、翻译、纠错和导出](server/app/src/metadata/harvest)、[管理接口](server/app/src/http/harvest.rs)、[采集组件](web/src/features/harvest)、[独立测试页（仅覆盖率构建）](web/tests/component-test.html)、[数据库升级](server/migrations/legacy/upgrade.sql#L218)、[使用说明](docs/服务端管理.md#采集批次与历史)、[联调测试](tests/harvest.py) |
 | 服务维护 | [自动补全](server/migrations/legacy/upgrade.sql#L835)、[字幕检索与回退](server/subtitles/core/src/search)、[任务与原声校验适配](server/app/src/subtitles/process/discover.rs)、[主服务复核档案检索身份](server/app/src/subtitles/host/snapshot.rs)、[OpenSubtitles](server/subtitles/core/src/providers/open.rs)、[射手指纹](server/subtitles/core/src/discovery/shooter.rs)、[档案字幕](server/subtitles/core/src/discovery/archive)、[字幕写入与恢复校验](server/migrations/legacy/upgrade.sql#L892)、[按站点限流](server/subtitles/core/src/providers/rate.rs)、[可选番号字幕源](server/subtitles/core/src/discovery/subtitlecat.rs)、[日语原声校验](server/subtitles/core/src/timing/japanese.rs)、[中文对白校验](server/subtitles/core/src/timing/speech/chinese.rs)、[原声校时](server/subtitles/core/src/timing/review/whisper.rs)、[分段转写与断点恢复](server/app/src/subtitles/process/transcription)、[字幕中断恢复联测](tests/subtitles.py)、[字幕告警](server/migrations/legacy/upgrade.sql#L674)、[统一媒体库匹配与通知](server/migrations/legacy/upgrade.sql#L916)、[管理接口](server/app/src/http/maintenance.rs)、[映射与评分](server/app/src/metadata/mapping_sync)、[通知](server/app/src/monitoring/notifications)、[自动整理](server/app/src/ingestion/files/auto.rs)、[字幕归档](server/app/src/ingestion/scanner/imports.rs)、[数据库升级](server/migrations/legacy/upgrade.sql#L387)、[分集原文与复查](server/migrations/legacy/upgrade.sql#L531)、[播放缓存策略](server/migrations/legacy/upgrade.sql#L561)、[联测](tests/maintenance.py) |
@@ -273,7 +276,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 ## Apprise 通知
 
-设置 `MYMEDIA_APPRISE_URL` 和 `MYMEDIA_APPRISE_KEY`，分别指定 Apprise API 根地址和已有的配置密钥。可用 `MYMEDIA_APPRISE_TAG` 指定单个标签。通知默认关闭，按需将以下开关设为 `1`。
+在集成服务设置 `MYMEDIA_APPRISE_URL` 和 `MYMEDIA_APPRISE_KEY`，分别指定 Apprise API 根地址和已有的配置密钥。可用 `MYMEDIA_APPRISE_TAG` 指定单个标签。通知默认关闭，按需将以下开关设为 `1`。
 
 - `MYMEDIA_APPRISE_SUCCESS` 用于扫描完成或部分完成。
 - `MYMEDIA_APPRISE_FAILURE` 用于扫描失败、字幕失败、深检异常和容量告警。
@@ -312,12 +315,12 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 
 ## 自动入库与纠错
 
-1. 通过 `MYMEDIA_TMDB_API_KEY` 指定 TMDB API Key 或读取令牌。Web 新建视频库自动按字段补全资料。自动匹配时，媒体库内的目录或文件名可用 `[tmdbid=810693]` 指定 TMDB 编号。路径中有多个不同编号时忽略这些标记。中文库优先采用匹配来源中的中文片名、简介、分集标题和分集简介，各字段独立回退，保留手动锁定的内容。片名、年份可能发送给 TMDB、Bangumi 或 TVmaze。公开资料可免凭据查询，电影未配置 TMDB 时保留本地识别。
+1. 在元数据服务通过 `MYMEDIA_TMDB_API_KEY` 指定 TMDB API Key 或读取令牌。Web 新建视频库自动按字段补全资料。自动匹配时，媒体库内的目录或文件名可用 `[tmdbid=810693]` 指定 TMDB 编号。路径中有多个不同编号时忽略这些标记。中文库优先采用匹配来源中的中文片名、简介、分集标题和分集简介，各字段独立回退，保留手动锁定的内容。片名、年份可能发送给 TMDB、Bangumi 或 TVmaze。公开资料可免凭据查询，电影未配置 TMDB 时保留本地识别。
 2. 在“概览”点击媒体库封面，或打开 /catalog。展开“实时监听与扫描规则”，预览纳入与排除结果后再保存。规则按库生效，每行一项。最小时长和大小默认不限。
 3. 在网格和列表间切换，按片名、文件路径、来源 ID 或状态筛选。点击条目可搜索候选、填写来源 ID、调整季集编号或编辑资料。勾选多个文件后用“编辑所选”统一纠正。单条可重刮本集、本季或整部，手改字段自动锁定。
 4. 在“待核实缺失”中核对挂载和排除规则，恢复文件后重新扫描。确认缺失只隐藏记录，源视频始终保留。
 
-主服务按下表中的 `MYMEDIA_QBITTORRENT_*` 环境变量检查下载状态。主服务提交订阅下载时使用 `QB_URL`、`QB_USER` 和 `QB_PASSWORD`。启用 qBittorrent 后，下载器返回的 content_path 须与服务端看到的路径一致。下载器无法查询时暂缓新增或变更文件并按扫描任务策略重试。没有下载器时，建议下载到库外再原子移入，避免写入长暂停被当成已完成。
+集成服务按下表中的 `MYMEDIA_QBITTORRENT_*` 环境变量检查下载状态。集成服务提交订阅下载时使用 `QB_URL`、`QB_USER` 和 `QB_PASSWORD`。启用 qBittorrent 后，下载器返回的 content_path 须与服务端看到的路径一致。下载器无法查询时暂缓新增或变更文件并按扫描任务策略重试。没有下载器时，建议下载到库外再原子移入，避免写入长暂停被当成已完成。
 
 ## 扫描与故障恢复
 
@@ -345,17 +348,21 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_WEB_DIR | 默认 web/dist，禁止覆盖数据目录。支持[独立发布 Web](docs/服务端管理.md#单独更新-web)，无需重启主服务 |
 | MYMEDIA_DATA_DIR | 默认 data，保存 layout.json、config、libraries、private、shared、indexes、cache、runtime、exports 等 |
 | MYMEDIA_CACHE_DIR | 默认数据目录下的 cache。只清理其 mymedia-derived 子目录下的普通文件。容器内需使用独立可写路径 |
-| MYMEDIA_METADATA_URL、MYMEDIA_METADATA_TOKEN | 留空使用内置查询。可配置[独立元数据服务](docs/元数据服务.md)的根地址和访问令牌，重启生效。 |
-| MYMEDIA_TMDB_API_KEY | TMDB API Key 或读取令牌。使用独立元数据服务时在该服务设置。 |
+| MYMEDIA_METADATA_URL、MYMEDIA_METADATA_TOKEN | 留空停用在线元数据查询。配置[独立元数据服务](docs/元数据服务.md)的根地址和访问令牌，重启生效。 |
+| MYMEDIA_TMDB_API_KEY | TMDB API Key 或读取令牌。仅在元数据服务设置。 |
 | MYMEDIA_IMDB_SYNC | 默认 1。有 IMDb 编号时每周更新评分与票数。设为 0 关闭。 |
 | MYMEDIA_ANIME_SYNC | 默认 1。启动后每 24 小时检查一次 Bangumi 与 TMDB 的公开映射，设为 0 停止联网同步并保留已有数据。 |
-| MYMEDIA_BANGUMI_TOKEN | Bangumi 个人访问令牌。使用独立元数据服务时在该服务设置。公开资料无需令牌。 |
-| MYMEDIA_QBITTORRENT_URL | qBittorrent Web UI 根地址。留空关闭下载保护。 |
-| MYMEDIA_QBITTORRENT_USERNAME | qBittorrent 用户名。允许免登录访问时，用户名和密码均留空。 |
-| MYMEDIA_QBITTORRENT_PASSWORD | qBittorrent 登录密码。 |
+| MYMEDIA_BANGUMI_TOKEN | Bangumi 个人访问令牌。仅在元数据服务设置。公开资料无需令牌。 |
+| MYMEDIA_DISCOVERY_URL、MYMEDIA_DISCOVERY_TOKEN | 订阅查询服务内网根地址及令牌。 |
+| MYMEDIA_SUBTITLES_URL、MYMEDIA_SUBTITLES_TOKEN | 字幕服务内网根地址及访问镜像和外部字幕资料所需的令牌。 |
+| MYMEDIA_INTEGRATIONS_URL、MYMEDIA_INTEGRATIONS_TOKEN | 集成服务内网根地址及令牌。下载、通知、版本和自定义翻译的启用开关见[部署和验证](docs/服务间通信.md#部署和验证)。 |
+| MYMEDIA_QBITTORRENT_ENABLED | 主服务设为 1 开启下载保护。启用后无法查询下载器时暂停相关文件操作。 |
+| MYMEDIA_QBITTORRENT_URL | 集成服务使用的 qBittorrent Web UI 根地址。 |
+| MYMEDIA_QBITTORRENT_USERNAME | 集成服务使用的 qBittorrent 用户名。允许免登录访问时，用户名和密码均留空。 |
+| MYMEDIA_QBITTORRENT_PASSWORD | 集成服务使用的 qBittorrent 登录密码。 |
 | MYMEDIA_VALKEY_MEMORY_BUDGET | 可选，候选缓存检查内存余量时使用的实例预算上限，单位为字节 |
-| MYMEDIA_VALKEY_URL | 可选，格式为 `valkey://主机:6379/0`。仅接受 `valkey://`，认证信息可写入连接串。手动探测使用 30 秒过期的专用键。设置 `MYMEDIA_CACHE_CANDIDATES=1` 后启用候选缓存 |
-| MYMEDIA_DATABASE_URL | 可选 PostgreSQL 连接串，优先于 config/database.conf。建议使用专用数据库和角色 |
+| MYMEDIA_VALKEY_URL | 可选，格式为 `valkey://主机:6379/0`。仅接受内网或回环地址的 `valkey://` 连接，认证信息可写入连接串。手动探测使用 30 秒过期的专用键。设置 `MYMEDIA_CACHE_CANDIDATES=1` 后启用候选缓存 |
+| MYMEDIA_DATABASE_URL | 可选 PostgreSQL 连接串，优先于 config/database.conf。建议使用专用数据库和角色。仅连接回环、内网或本地 Unix 套接字，详见[部署限制](docs/服务间通信.md#部署和验证) |
 | MYMEDIA_SCAN_TIMEOUT_SECONDS | 每次扫描尝试的总时限，默认 3600 秒，范围 1–86400 秒 |
 | MYMEDIA_SCAN_RETRIES | 扫描读取失败或超时后的自动重试上限，默认 3，范围 0–10，0 关闭 |
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
@@ -451,6 +458,8 @@ xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destinat
 
 [分页回归](tests/catalog_paging.py)默认只检查分页行为和耗时。需要 PostgreSQL 执行计划时，对该测试设置 `MYMEDIA_EXPLAIN_PAGING=1`。
 
+[集成服务](server/integrations/)的覆盖率检查可在仓库根目录运行 `(cd server/integrations && bash ci/coverage.sh)`。脚本使用 [回环测试](tests/service_egress.py) 验证 RPC 鉴权、下载器会话隔离、上游故障和传输大小限制，并分别核对集成服务和[主服务内网请求库](server/crates/peers/)的行、函数、分支、代码区域及泛型实例覆盖率。
+
 集成测试需安装 psycopg 3。Apple 覆盖率还使用两个独立空库 `PEOPLE_TEST_URL` 和 `ORDER_TEST_URL`，分别联测人物与角色、观看顺序。将 MYMEDIA_TEST_DATABASE_URL 设为含主机、端口、用户和数据库名的完整 PostgreSQL URL，必须使用名为 mymedia_test 开头的全新隔离库。先执行 `python3 tests/outbox.py`，再执行 `python3 tests/m1.py` 验证空库并发初始化和旧开发库拒绝逻辑。测试会写入数据库，每次准备新库，禁止指向正式数据。在另一个全新的测试库上执行 `python3 tests/m2.py`，会用 FFmpeg 生成视频并在回环地址模拟来源。另建空库执行 `python3 tests/m3.py` 验证播放与续播，测试需要支持 libx264、libx265 和动态 HDR 帧探测的 FFmpeg。另建空库执行 `python3 tests/local_media.py` 验证四类本地媒体索引、分页和移动。服务运行无需 Python。
 
 设置 MYMEDIA_TEST_URL 和 MYMEDIA_TEST_TASK 为运行中的测试服务地址和真实任务 ID 后执行 swift test，可核对状态、单条任务与服务端流。GET /healthz 返回进程存活状态，GET /metrics 提供 Prometheus 文本指标。
@@ -533,7 +542,7 @@ python3 tests/check_coverage.py
 
 ## 容器
 
-将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。影片目录默认读写挂载，需允许 UID 65532 读取、写入和进入所选目录。仅用命名卷 mymedia-data 持久化 /var/lib/mymedia 下的应用配置、缓存、元数据和索引。容器根文件系统保持只读。数据库由外部提供。日常 CI 只验证。已发布版本缺少 GHCR 标签时，可从[正式归档恢复镜像](.github/workflows/restore-image.yml)。发布需手动指定已存在的正式版或候选版标签并勾选 publish，见[发布流程](docs/服务端管理.md#构建与发布)。
+主服务容器默认仅接入内部网络。先按[服务间通信](docs/服务间通信.md)接入数据库，按需配置元数据、字幕、订阅查询和集成服务。将 MYMEDIA_MEDIA_PATH 设为已有媒体目录的绝对路径，默认使用 deploy/media。执行 `docker-compose -f deploy/compose.yaml up --build`。宿主机端口默认绑定回环地址，可用 MYMEDIA_HOST_IP 指定可信局域网地址。容器中使用 /media 下的路径。影片目录默认读写挂载，需允许 UID 65532 读取、写入和进入所选目录。仅用命名卷 mymedia-data 持久化 /var/lib/mymedia 下的应用配置、缓存、元数据和索引。容器根文件系统保持只读。数据库由外部提供。日常 CI 只验证。已发布版本缺少 GHCR 标签时，可从[正式归档恢复镜像](.github/workflows/restore-image.yml)。发布需手动指定已存在的正式版或候选版标签并勾选 publish，见[发布流程](docs/服务端管理.md#构建与发布)。
 
 可选的 `translation` 容器从锁定的 [server/translation](server/translation) 子模块构建。启用方法、服务地址和凭据见[翻译服务配置](docs/服务端管理.md#deepseek-自动匹配和翻译)。
 

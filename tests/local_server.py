@@ -6,10 +6,12 @@ import signal
 import socket
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+from service_egress import TOKEN, peer
 
 repo = Path(__file__).resolve().parents[1]
 
@@ -29,6 +31,52 @@ def translation_binary():
 
 @contextmanager
 def server(root, number, *, database_url, port=0, release=False, **overrides):
+    # Give the real service the fixture credentials. No external addresses or
+    # provider secrets are ever forwarded to the application under test.
+    with ExitStack() as services:
+        def launch(name, keys, flags):
+            options = {key: overrides.pop(key) for key in keys.split() if key in overrides}
+            if not any(value.strip() for value in options.values()):
+                return
+            prefix = "MYMEDIA_" + name.upper()
+            for key, feature in flags.items():
+                if options.get(key, "").strip():
+                    overrides.setdefault("MYMEDIA_" + feature + "_ENABLED", "1")
+            if overrides.get(prefix + "_URL"):
+                return
+            token = prefix + "_TOKEN"
+            options[token] = overrides[token] = TOKEN
+            overrides[prefix + "_URL"] = services.enter_context(peer(name, **options))
+
+        launch("integrations",
+               "QB_URL QB_USER QB_PASSWORD MYMEDIA_QBITTORRENT_URL MYMEDIA_QBITTORRENT_USERNAME "
+               "MYMEDIA_QBITTORRENT_PASSWORD WEBHOOK WEBHOOK_AUTHORIZATION XUNLEI_URL XUNLEI_API_KEY "
+               "MYMEDIA_METADATA_TRANSLATION_URL MYMEDIA_METADATA_TRANSLATION_TOKEN "
+               "MYMEDIA_APPRISE_URL MYMEDIA_APPRISE_KEY MYMEDIA_RELEASE_URL",
+               {"QB_URL": "QB", "MYMEDIA_QBITTORRENT_URL": "QBITTORRENT", "WEBHOOK": "WEBHOOK",
+                "MYMEDIA_METADATA_TRANSLATION_URL": "METADATA_TRANSLATION",
+                "MYMEDIA_APPRISE_URL": "APPRISE", "MYMEDIA_RELEASE_URL": "RELEASE"})
+        launch("subtitles", "MYMEDIA_SUBTITLE_MIRROR MYMEDIA_SUBTITLE_FALLBACK_MIRRORS "
+               "MYMEDIA_OPENSUBTITLES_API_KEY MYMEDIA_TEST_SHOOTER_PORT",
+               {"MYMEDIA_SUBTITLE_MIRROR": "SUBTITLE_MIRROR",
+                "MYMEDIA_SUBTITLE_FALLBACK_MIRRORS": "SUBTITLE_FALLBACK"})
+        launch("metadata", "MYMEDIA_TMDB_API_KEY MYMEDIA_BANGUMI_TOKEN MYMEDIA_FIXTURE_PORT "
+               "MYMEDIA_MAPPING_FIXTURE_PORT", {})
+        if overrides.get("MYMEDIA_TEST_GATEWAY") == "1":
+            target = repo / "server/target"
+            subprocess.run([
+                "cargo", "build", "--locked", "--features", "fixtures", "--bin", "mymedia-discovery",
+                "--target-dir", target,
+            ], cwd=repo / "server/subscriptions", check=True)
+            overrides["MYMEDIA_DISCOVERY_TOKEN"] = TOKEN
+            overrides["MYMEDIA_DISCOVERY_URL"] = services.enter_context(
+                peer("discovery", binary=target / "debug/mymedia-discovery", TOKEN=TOKEN, MYMEDIA_TEST_GATEWAY="1")
+            )
+        yield services.enter_context(_server(root, number, database_url, port, release, overrides))
+
+
+@contextmanager
+def _server(root, number, database_url, port, release, overrides):
     if not port:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -61,7 +109,13 @@ def server(root, number, *, database_url, port=0, release=False, **overrides):
     env.pop("MYMEDIA_CACHE_DIR", None)
     # Never use a developer's live service credentials in a disposable instance.
     for name in tuple(env):
-        if name.startswith(("MYMEDIA_QBITTORRENT_", "MYMEDIA_APPRISE_", "MYMEDIA_TMDB_", "MYMEDIA_BANGUMI_")):
+        if name.startswith((
+            "MYMEDIA_INTEGRATIONS_", "MYMEDIA_DISCOVERY_", "MYMEDIA_QBITTORRENT_",
+            "MYMEDIA_APPRISE_", "MYMEDIA_TMDB_", "MYMEDIA_BANGUMI_", "MYMEDIA_METADATA_",
+            "MYMEDIA_SUBTITLES_", "MYMEDIA_RELEASE_", "MYMEDIA_QB_", "MYMEDIA_WEBHOOK_",
+            "MYMEDIA_SUBTITLE_MIRROR", "MYMEDIA_SUBTITLE_FALLBACK_", "MYMEDIA_OPENSUBTITLES_", "MYMEDIA_TRANSLATION_",
+            "XUNLEI_API_KEY", "QB_USER", "QB_PASSWORD", "WEBHOOK_AUTHORIZATION",
+        )):
             del env[name]
     env.update(overrides)
     for key in tuple(env):

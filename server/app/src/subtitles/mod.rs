@@ -127,7 +127,7 @@ pub(crate) async fn list(
     let jobs = ValueRow::list(rows);
     Ok(json!({"jobs":jobs,
         "inbox":setting("MYMEDIA_SUBTITLE_INBOX").is_some(),
-        "mirror":setting("MYMEDIA_SUBTITLE_MIRROR").is_some(),
+        "mirror":providers::mirrors_enabled(),
         "translation":Endpoint::shared().is_some(),
         "whisper":setting("MYMEDIA_WHISPER_MODEL").is_some()}))
 }

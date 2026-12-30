@@ -1,0 +1,20 @@
+syntax = "proto3";
+package mymedia.integrations.v1;
+
+service IntegrationsService {
+  rpc Execute(ExecuteRequest) returns (ExecuteResponse);
+}
+
+// Operation names are relative to an adapter and checked against its allowlist.
+message ExecuteRequest {
+  string operation = 1;
+  string verb = 2;
+  string query = 3;
+  string media_type = 4;
+  bytes payload = 5;
+}
+message ExecuteResponse {
+  uint32 status = 1;
+  bytes payload = 2;
+  string media_type = 3;
+}

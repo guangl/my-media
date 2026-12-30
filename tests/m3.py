@@ -1,8 +1,10 @@
 """End-to-end playback using a fresh database, generated local media and FFmpeg."""
 
+import gzip
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -15,6 +17,27 @@ import psycopg
 from coverage_suites import require_swift_cases, run_swift_tests
 from dynamic_hdr import check_dynamic_hdr
 from harness import choose, collect_coverage, server, url, wait_for, wait_for_idle_library
+
+
+def pgs_track():
+    # 2x2 opaque white subtitle at (10,10), cleared at 1 second.
+    def packet(pts, kind, data=b""):
+        return struct.pack(">2sIIBH", b"PG", pts, 0, kind, len(data)) + data
+
+    def display(pts, seq, visible):
+        header = struct.pack(">HHBHBBBB", 320, 180, 0x10, seq, 0x80 if visible else 0, 0, 0, int(visible))
+        obj = struct.pack(">HBBHH", 0, 0, 0, 10, 10) if visible else b""
+        return packet(pts, 0x16, header + obj)
+
+    return b"".join([
+        display(0, 0, True),
+        packet(0, 0x17, struct.pack(">BBHHHH", 1, 0, 10, 10, 2, 2)),
+        packet(0, 0x14, bytes([0, 0, 1, 235, 128, 128, 255])),
+        packet(0, 0x15, struct.pack(">HBB", 0, 0, 0xc0) + bytes([0, 0, 12, 0, 2, 0, 2, 1, 1, 0, 0, 1, 1, 0, 0])),
+        packet(0, 0x80),
+        display(90000, 1, False),
+        packet(90000, 0x80),
+    ])
 
 
 def media(args):
@@ -1034,16 +1057,31 @@ with (
                 "-i", str(hevc_dir / "Test.mkv"), "-map", "0:v:0", "-map", "0:a:0",
                 "-c:v", "copy", "-c:a", codec, "-ar", "48000", str(hevc_dir / f"Dolby{codec}.mkv"),
             ])
+        subtitles = root / "two-dots.sup"
+        subtitles.write_bytes(pgs_track())
+        media(["-i", str(hevc_dir / "Test.mkv"), "-f", "sup", "-i", str(subtitles),
+               "-map", "0:v", "-map", "0:a", "-map", "1:s", "-c", "copy", str(hevc_dir / "Bitmap.mkv")])
         hevc_lib = api("CreateLibrary", {
             "kind": "movie", "name": "HEVC", "language": "zh-CN",
             "roots": [str(hevc_dir)],
         })["id"]
         wait_for(api, "completed", api("ManageTask", dict(action="scan", id=hevc_lib))["id"])
         items = api("Catalog", {"libraryId": hevc_lib})["items"]
-        assert len(items) == 4
+        assert len(items) == 5
         assert not list(root.rglob("*.clusters"))
         styled = b" subtitles " in media(["-filters"])
         for item in items:
+            if Path(item["path"]).stem == "Bitmap":
+                reply = api("Playback", {"player": "apple", "itemId": item["id"], "mode": "remux"})
+                window = (api.base + reply["url"]).rsplit("/", 1)[0] + "/sub-0-0"
+                with urlopen(Request(window, method="HEAD"), timeout=10) as response:
+                    assert response.headers["Content-Type"] == "application/octet-stream"
+                    assert not response.read()
+                frames = fetch(window)
+                assert frames.count(b"\x89PNG\r\n\x1a\n") == 32
+                assert int.from_bytes(frames[16:20], "big") == 960
+                state("close", session=reply["session"])
+                continue
             if Path(item["path"]).stem.startswith("Dolby"):
                 reply = api("Playback", {"player": "apple", "itemId": item["id"], "mode": "remux"})
                 endpoint = api.base + reply["url"]
@@ -1075,6 +1113,16 @@ with (
                     overlay = fetch(base + "sub-0-0")
                     if styled:
                         assert overlay.count(b"\x89PNG\r\n\x1a\n") == 128
+                        window = base + "sub-0-0"
+                        headers = {"Accept-Encoding": "gzip"}
+                        with urlopen(Request(window, headers=headers, method="HEAD"), timeout=10) as head:
+                            assert head.headers.get("Content-Encoding") == "gzip"
+                            assert head.read() == b""
+                        for _ in range(2):
+                            with urlopen(Request(window, headers=headers), timeout=20) as response:
+                                assert response.headers.get("Content-Encoding") == "gzip"
+                                assert gzip.decompress(response.read()) == overlay
+                        assert fetch(window) == overlay
                     else:
                         assert "字幕测试" in overlay.decode()
                 init = fetch(base + "init.mp4")

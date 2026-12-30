@@ -1,5 +1,6 @@
 """Check explicit discovery, season identity and private artwork with an in-memory service."""
 
+import json
 import os
 import re
 from pathlib import Path
@@ -57,7 +58,7 @@ def check_video_subscriptions(page, address):
             if payload["q"] == "错误":
                 return route.fulfill(status=502, json={"detail": "测试来源不可用"})
             if payload["q"] == "空列表":
-                return route.fulfill(json=[])
+                return route.fulfill(content_type="application/json", body="[]")
             if payload["kind"] == "series":
                 return route.fulfill(json=[movie, series, dict(series, season=2)])
             result = private if payload["kind"] == "av" else movie
@@ -66,14 +67,15 @@ def check_video_subscriptions(page, address):
         if action == "people":
             op = payload["op"]
             if op == "search":
-                return route.fulfill(json=[person] if payload["q"] == person["name"] else [])
+                matches = [person] if payload["q"] == person["name"] else []
+                return route.fulfill(content_type="application/json", body=json.dumps(matches))
             if op == "works":
                 works = [movie, private]
                 if state.get("canPrepare"):
                     works.append(dict(private, title="ABC-124", ref="av:ABC-124"))
                 if payload.get("includeFC2"):
                     works.append(dict(private, title="FC2-PPV-1234567", ref="av:FC2-PPV-1234567"))
-                return route.fulfill(json=works)
+                return route.fulfill(content_type="application/json", body=json.dumps(works))
             if op == "follow":
                 state["people"] = [dict(payload, key="rule", enabled=True, added=0, at=1, error="")]
             elif op == "toggle":
@@ -93,7 +95,7 @@ def check_video_subscriptions(page, address):
             if payload["key"] == "series1":
                 # The source was disabled by the server while discovery was open.
                 state["kinds"].remove("series")
-        route.fulfill(json={})
+        route.fulfill(content_type="application/json", body="{}")
 
     def artwork(route):
         images.append((route.request.url, route.request.headers.get("referer")))

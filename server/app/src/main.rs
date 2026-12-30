@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 use axum::serve::ListenerExt;
 use infrastructure::cache;
 use infrastructure::db;
@@ -37,6 +39,15 @@ mod user;
 connectrpc::include_generated!();
 
 fn main() -> std::io::Result<()> {
+    // Do not silently drop download protection after upgrading an old deployment.
+    for legacy in ["MYMEDIA_QBITTORRENT_URL", "QB_URL", "XUNLEI_API_KEY"] {
+        if env::var(legacy).is_ok_and(|v| !v.trim().is_empty()) {
+            return Err(std::io::Error::other(format!(
+                "请将 {legacy} 迁移至集成服务，按 docs/服务间通信.md 启用下载保护或下载器"
+            )));
+        }
+    }
+
     resources::observe_playback(resources::PlaybackUsage {
         active: playback::active,
         in_use: playback::live::in_use,
@@ -100,15 +111,17 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     }
     let database = &system.database;
     workers.spawn(updates::monitor());
-    workers.spawn(metadata::mapping_sync::monitor(database.clone()));
-    workers.spawn(metadata::mapping_sync::archive::monitor(database.clone()));
-    workers.spawn(metadata::mapping_sync::imdb(database.clone()));
+    if infrastructure::services::metadata_configured() {
+        workers.spawn(metadata::mapping_sync::monitor(database.clone()));
+        workers.spawn(metadata::mapping_sync::archive::monitor(database.clone()));
+        workers.spawn(metadata::mapping_sync::imdb(database.clone()));
+        workers.spawn(metadata::actresses::monitor(database.clone()));
+        workers.spawn(metadata::artwork::portraits(database.clone()));
+        workers.spawn(metadata::artwork::monitor(database.clone()));
+    }
     workers.spawn(user::shelf::warm(database.clone(), system.reads.clone()));
     workers.spawn(playback::warm_tracks(database.clone()));
     workers.spawn(storage::monitor(database.clone()));
-    workers.spawn(metadata::actresses::monitor(database.clone()));
-    workers.spawn(metadata::artwork::portraits(database.clone()));
-    workers.spawn(metadata::artwork::monitor(database.clone()));
     workers.spawn(db::listen(database.clone()));
     workers.spawn(notifications::monitor(database.clone()));
     // Load durable subscription receipts before scans or pending intake can move files.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tempfile::TempDir;
 
 fn credits(rule: &Value, refresh: bool) -> Result<Vec<Value>> {
-    super::credits(crate::gateways::sources(), rule, refresh, &mut Value::Null)
+    super::credits(rule, refresh, &mut Value::Null)
 }
 
 fn private_works(site: &str, key: &str, person: &str) -> Result<Vec<Value>> {
@@ -46,19 +46,19 @@ fn validates_names_and_limits_private_search_to_recognized_pages_and_exact_names
     }
     assert_eq!(name(&json!("  Test   Person ")).unwrap(), "Test Person");
     for query in ["https://example.invalid/", "%2f", "／"] {
-        assert!(search(crate::gateways::sources(), "av", query).is_err());
+        assert!(search("av", query).is_err());
     }
     let profile = "https://www.javdatabase.com/idols/test/";
     with_http(
         |_| Err("unavailable"),
         || {
-            assert!(search(crate::gateways::sources(), "av", profile).is_err());
-            assert!(search(crate::gateways::sources(), "av", "Demo").is_err());
+            assert!(search("av", profile).is_err());
+            assert!(search("av", "Demo").is_err());
         },
     );
     with_http(
         |_| html("<h1>Other</h1>"),
-        || assert!(search(crate::gateways::sources(), "av", profile).is_err()),
+        || assert!(search("av", profile).is_err()),
     );
     with_http(
         |req| match req.url().path() {
@@ -72,11 +72,11 @@ fn validates_names_and_limits_private_search_to_recognized_pages_and_exact_names
         },
         || {
             assert_eq!(
-                search(crate::gateways::sources(), "av", profile).unwrap(),
+                search("av", profile).unwrap(),
                 json!([{"name":"Test","ref":"javdatabase:test","hint":"JavDatabase · Test"}])
             );
             assert_eq!(
-                search(crate::gateways::sources(), "av", "demo").unwrap(),
+                search("av", "demo").unwrap(),
                 json!([{"name":"demo","ref":"javdb:a","hint":""}])
             );
         },
@@ -186,7 +186,7 @@ fn wiki_person_search_and_credits_require_correct_claims() {
                 },
                 || {
                     assert_eq!(
-                        search(crate::gateways::sources(), "movie", "Demo").unwrap(),
+                        search("movie", "Demo").unwrap(),
                         json!([{"ref":"wikidata:Q1","name":"Demo","hint":""}])
                     );
                     let mut rule = json!({"kind":"movie","role":"actor","ref":"wikidata:Q1"});
@@ -235,7 +235,7 @@ fn tvmaze_only_confirms_regular_appearances_and_unambiguous_single_seasons() {
                 },
                 || {
                     assert_eq!(
-                        search(crate::gateways::sources(), "series", "Demo").unwrap(),
+                        search("series", "Demo").unwrap(),
                         json!([{"ref":"tvmaze:1","name":"Demo","hint":"UK · 2000-01-01"}])
                     );
                     let works = credits(&json!({"kind":"series","ref":"tvmaze:1"}), false).unwrap();
@@ -277,7 +277,7 @@ fn tmdb_hides_adult_results_and_sorts_verified_cast_or_director_credits() {
             },
             || {
                 assert_eq!(
-                    search(crate::gateways::sources(), "movie", "Demo").unwrap(),
+                    search("movie", "Demo").unwrap(),
                     json!([{"name":"Demo","ref":"tmdb:1","hint":"One、Two"}])
                 );
                 assert_eq!(
@@ -675,7 +675,6 @@ fn profile_lookup_validates_aliases_links_and_approved_slug() {
     for invalid in ["-start", "end-", "double--dash"] {
         assert!(
             search(
-                crate::gateways::sources(),
                 "av",
                 &format!("https://www.javdatabase.com/idols/{invalid}/")
             )
@@ -701,7 +700,7 @@ fn profile_lookup_validates_aliases_links_and_approved_slug() {
         move |_| html(profile_html(url, "Demo", "DEMO-101", "")),
         || {
             assert_eq!(
-                search(crate::gateways::sources(), "av", url.trim_end_matches('/')).unwrap(),
+                search("av", url.trim_end_matches('/')).unwrap(),
                 json!([{"ref":"javdatabase:test","name":"示例甲","hint":"JavDatabase · Demo"}])
             );
             assert!(private_works("javdatabase", "test", "ＤＥＭＯ").is_ok());

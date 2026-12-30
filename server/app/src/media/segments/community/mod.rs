@@ -120,7 +120,7 @@ pub(super) async fn lookup(entry: &Entry) -> Results {
     };
     let query = public_query(entry, season, episode).await;
     let result = match metadata_endpoint() {
-        Ok(endpoint) => query.lookup(endpoint).await.unwrap_or_default(),
+        Ok(endpoint) => query.lookup(Some(&endpoint)).await.unwrap_or_default(),
         Err(_) => Results::default(),
     };
     *cached = Some((Instant::now() + result.ttl(), result.clone()));

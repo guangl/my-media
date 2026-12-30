@@ -2090,6 +2090,9 @@ fn ranks_anime_packs_by_the_verified_episode_and_binds_the_selection() {
         let file = |i, name| json!({"file_index":i,"name":name,"size_bytes":1048576});
         let listing = json!({"complete":true,"url":"public","resources":[{"name":"Season","resources":[file(9,second),file(4,first),file(5,sub)]}]});
         assert_eq!(selection::xunlei(&job, &listing), Ok(json!([4, 5])));
+        job["_selectFeature"]["kind"] = json!("movie");
+        assert_eq!(selection::xunlei(&job, &listing), Err(selection::INVALID));
+        job["_selectFeature"]["kind"] = json!("anime");
         for (field, bad) in [
             ("size", json!(3)),
             ("path", json!("elsewhere")),
@@ -2147,6 +2150,13 @@ fn rejects_ambiguous_or_incomplete_anime_ranges() {
     let one = "Ocean - 01 [1080p].mkv";
     let two = "Ocean - 02 [1080p].mkv";
     assert!(resolve(&[one, two], 2).is_none());
+    assert!(resolve(&["Ocean - 01.mkv", "Ocean - 02.mkv"], 1).is_some());
+    assert!(resolve(&["Ocean - 01 extra.mkv", "Ocean - 02.mkv"], 1).is_none());
+    assert!(resolve(&["Ocean 2x4 - 01.mkv", "Ocean 2x4 - 02.mkv"], 1).is_none());
+    assert_eq!(quality_episode(release.clone(), 1, 3), Ok(None));
+    let mut foreign = release.clone();
+    foreign["url"] = json!("https://other.invalid/x");
+    assert_eq!(quality_episode(foreign, 1, 1), Ok(None));
     assert!(resolve(&[one], 1).is_none());
     for bad in [
         "Ocean - 01 [720p].mkv",
@@ -2185,6 +2195,11 @@ fn higher_resolution_does_not_excuse_size_bitrate_or_lossless_audio_regression()
     assert!(safe(&old, &new, &Value::Null, true).is_err());
     new["bitrate"] = json!(8100);
     assert!(safe(&old, &new, &Value::Null, true).is_ok());
+    assert!(best_version(&[new.clone()], &old).is_some());
+    let mut bilingual = old.clone();
+    bilingual["audioCount"] = json!(2);
+    new["audioCount"] = json!(1);
+    assert!(safe(&bilingual, &new, &Value::Null, true).is_err());
     new["audio"] = json!("jpn AAC 2 声道");
     assert!(safe(&old, &new, &Value::Null, true).is_err());
 }
@@ -2274,7 +2289,7 @@ fn abandoned_upgrade_forgets_only_confirmed_stopped_files_and_expires_stall() {
             app,
             &mut st,
             json!([task(tag, "stoppedDL")]),
-            json!([{"name":"part.mkv","size":10,"priority":1}]),
+            json!([{"name":"part.mkv","size":10,"priority":1},{"name":"not-started.mkv","size":8,"priority":1}]),
             true,
         );
         assert!(base.join("part.mkv").exists());
@@ -2404,4 +2419,235 @@ fn imports_only_known_legacy_failures_and_expires_only_the_proven_stall() {
         "Demo1080",
         "y"
     ));
+}
+
+#[test]
+fn preserves_prior_attempts_and_ignores_unknown_monthly_outcomes() {
+    let mut q = json!({"recent":[
+        {"movieId":"a","state":"下载停滞","at":7,"version":{"title":"Demo"}},
+        {"movieId":"a","state":"下载停滞","at":8},
+        {"movieId":"a","state":"下载停滞","version":{"title":"Demo"}},
+        {"movieId":"b","state":"检查失败"},
+        {"movieId":"c","state":"资源不可用"},
+        {"movieId":"d","state":"任务超时"}],
+        "rejected":{"a":{"versions":{"one":"demo","two":"demo"},"attempts":{"one":{"at":3}}}}});
+    failover::retain_legacy(&mut q);
+    assert_eq!(q["rejected"]["a"]["cooldown"], json!({"two":86407}));
+    assert_eq!(rows(&q["failures"]).len(), 6);
+    assert!(public(&json!({"_expected":"hash"}))["downloader"].is_null());
+    let mut st = json!({"_quality":{"remaining":["x"]}});
+    finish(&mut st, "x", "未找到更优版本", false);
+    finish(&mut st, "y", "任务失败", false);
+    assert!(rows(&st["_quality"]["recent"]).is_empty());
+    st["_upgrades"]["z"] = json!({"_stopping":true});
+    finish(&mut st, "z", "已暂停", false);
+    assert!(num(&st["_quality"]["recent"][0]["stoppedAt"]) > 0);
+}
+
+#[test]
+fn distinguishes_failed_undersized_and_almost_complete_downloads() {
+    with_media(|app, root, item| {
+        let initial = identity(&root.join("movie/Demo.mkv")).unwrap();
+        for (status, size, at, progress, reason) in [
+            ("error", 0, now(), 0.1, "下载失败"),
+            ("downloading", 1, now(), 0.1, "核验未通过"),
+            ("downloading", 0, 0, 0.1, ""),
+            ("downloading", 0, now() - 86500, 0.95, ""),
+        ] {
+            let mut st = app.read();
+            st["live"] = json!(true);
+            let mut j = job(&item);
+            merge(
+                &mut j,
+                json!({"tag":REJECTED,"_expected":"a".repeat(40),"at":at,
+                "version":{"height":2160,"title":"Demo 4K","size":size}}),
+            );
+            st["_upgrades"]["k"] = j;
+            let mut t = task(REJECTED, status);
+            t["progress"] = json!(progress);
+            let result = with_provider(json!([]), json!([t]), || {
+                run(app, &mut st, &item, "advance", "").unwrap()
+            });
+            if reason.is_empty() {
+                assert_eq!(st["_upgrades"]["k"]["state"], "下载中");
+                assert!(st["_quality"]["cleanup"][REJECTED].is_null());
+            } else {
+                assert!(s(&result["reason"]).starts_with(reason), "{result}");
+                assert_eq!(st["_quality"]["cleanup"][REJECTED]["partial"], true);
+            }
+            assert_eq!(identity(&root.join("movie/Demo.mkv")).unwrap(), initial);
+        }
+    });
+}
+
+#[test]
+fn cleans_partial_receipts_when_no_staging_directory_was_created() {
+    with_media(|app, _, _| {
+        let mut st = pending(app);
+        st["_quality"]["cleanup"][REJECTED]["partial"] = json!(true);
+        cleanup_run(
+            app,
+            &mut st,
+            json!([task(REJECTED, "pausedDL")]),
+            Value::Null,
+            true,
+        );
+        assert_eq!(st["_quality"]["cleanup"][REJECTED]["files"], json!({}));
+        st["_quality"]["cleanup"][REJECTED]["retry"] = json!(0);
+        cleanup_run(app, &mut st, json!([]), Value::Null, false);
+        assert!(st["_quality"]["cleanup"][REJECTED].is_null());
+    });
+}
+
+#[test]
+fn anime_search_keeps_mikan_results_when_anibt_pack_is_offline() {
+    with_media(|app, root, mut item| {
+        fs::hard_link(root.join("movie/Demo.mkv"), root.join("anime/Demo.mkv")).unwrap();
+        merge(
+            &mut item,
+            json!({"kind":"anime","ref":"bangumi:123","episode":"1","season":"1"}),
+        );
+        with_http(
+            |req| match req.url().path() {
+                "/rss/anime.xml" => raw(
+                    r#"<rss><channel><item><title>Demo [01-02 合集]</title><episode>1</episode><episodeKey>1-2</episodeKey><torrentUrl>https://anibt.net/api/torrent/rel_Demo.torrent</torrentUrl></item></channel></rss>"#,
+                ),
+                "/api/torrent/rel_Demo.torrent" => Err("合集下载失败"),
+                "/Home/Search" => raw("/Home/Bangumi/1"),
+                "/Home/Bangumi/1" => raw("https://bgm.tv/subject/123/"),
+                "/RSS/Bangumi" => raw(format!(
+                    "<rss><channel><item><title>Demo S01E01 1080p</title><link>https://mikanani.me/Download/2/{}.torrent</link></item></channel></rss>",
+                    "a".repeat(40)
+                )),
+                _ => Err("offline"),
+            },
+            || {
+                let result = run(app, &mut app.read(), &item, "search", "").unwrap();
+                assert_eq!(result["versions"][0]["source"], "蜜柑", "{result}");
+                assert!(
+                    rows(&result["errors"]).contains(&json!("合集下载失败")),
+                    "{result}"
+                );
+            },
+        );
+    });
+}
+
+fn xunlei_upgrade(item: &Value) -> Value {
+    let hash = "a".repeat(40);
+    let mut j = job(item);
+    merge(
+        &mut j,
+        json!({
+            "tag":REJECTED,"kind":"movie","_expected":hash,
+            "url":format!("magnet:?xt=urn:btih:{hash}"),
+            "_selectFeature":{"kind":"movie"},"version":{"title":"Demo 4K"},
+            "_xl":{"id":"t","digest":hash,"dest":"dir","indices":[0]}
+        }),
+    );
+    j
+}
+
+#[test]
+fn xunlei_upgrade_preserves_uncertain_submissions_and_abandons_known_failures() {
+    with_media(|app, _, item| {
+        with_env(&[("XUNLEI_API_KEY", "test")], || {
+            for case in ["pending", "failed", "confirmed", "qb"] {
+                let mut st = app.read();
+                st["live"] = json!(true);
+                let mut j = xunlei_upgrade(&item);
+                j["verificationRetries"] = json!(3);
+                if case == "pending" || case == "failed" {
+                    j["_xl"]["id"] = Value::Null;
+                } else if case == "qb" {
+                    j["_xl"] = Value::Null;
+                    j["state"] = json!("下载中");
+                }
+                st["_upgrades"]["k"] = j;
+                with_http(
+                    move |req| match (case, req.url().path()) {
+                        ("pending", "/v1/tasks") => Err("timeout"),
+                        ("failed", "/v1/tasks") => reply(json!({"operation":{"status":"failed"}})),
+                        ("confirmed", "/v1/tasks/t") | ("qb", "/api/v2/torrents/info") => {
+                            Err("offline")
+                        }
+                        other => panic!("{other:?}"),
+                    },
+                    || run(app, &mut st, &item, "advance", "").unwrap(),
+                );
+                if case == "pending" {
+                    assert_eq!(st["_upgrades"]["k"]["state"], "等待迅雷确认");
+                    assert_eq!(st["_upgrades"]["k"]["tag"], REJECTED);
+                    assert!(num(&st["_quality"]["retry"]["k"]) > now());
+                } else {
+                    assert!(st["_upgrades"]["k"].is_null());
+                }
+                assert_eq!(
+                    st["_quality"]["cleanup"][REJECTED]["partial"] == true,
+                    matches!(case, "confirmed" | "qb")
+                );
+            }
+        });
+    });
+}
+
+#[test]
+fn stalled_xunlei_upgrades_recheck_activity_and_confirm_pause_before_switching() {
+    with_media(|app, root, item| {
+        let mount = root.join("xl");
+        fs::create_dir_all(mount.join(REJECTED)).unwrap();
+        fs::write(mount.join(".media-subscriptions-root"), "").unwrap();
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_upgrades"]["k"] = xunlei_upgrade(&item);
+        let url = st["_upgrades"]["k"]["url"].clone();
+        assert_eq!(
+            failover::stalled(
+                app,
+                &mut st,
+                &Qb::disconnected(),
+                "k",
+                &json!({"state":"downloading","progress":0.3,"dlspeed":42})
+            ),
+            Ok(false)
+        );
+        assert!(st["_upgrades"]["k"]["_watch"].is_null());
+        let mut status = "running";
+        with_env(
+            &[
+                ("XUNLEI_STAGE", mount.to_str().unwrap()),
+                ("XUNLEI_API_KEY", "test"),
+            ],
+            || {
+                with_http(
+                    move |req| match req.url().path() {
+                        "/v1/tasks/t" => reply(
+                            json!({"id":"t","destination_id":"dir","url":url,"status":status,"progress":30,"speed_bytes_per_second":0}),
+                        ),
+                        "/v1/device" => reply(json!({"logged_in":true,"online":true})),
+                        "/v1/tasks/t/pause" => {
+                            assert_eq!(status, "running");
+                            status = "paused";
+                            reply(json!({"operation":{"status":"confirmed"}}))
+                        }
+                        path => panic!("{path}"),
+                    },
+                    || {
+                        run(app, &mut st, &item, "advance", "").unwrap();
+                        assert!(st["_upgrades"]["k"]["_watch"].is_object());
+                        st["_upgrades"]["k"]["_watch"]["since"] = json!(now() - 1000);
+                        fs::write(mount.join(REJECTED).join("working.xltd"), "data").unwrap();
+                        run(app, &mut st, &item, "advance", "").unwrap();
+                        assert!(num(&st["_upgrades"]["k"]["_watch"]["since"]) > now() - 60);
+                        st["_upgrades"]["k"]["_watch"]["since"] = json!(now() - 1000);
+                        let result = run(app, &mut st, &item, "advance", "").unwrap();
+                        assert_eq!(result["retrying"], true, "{result}");
+                        assert_eq!(st["_quality"]["switch"]["k"]["downloader"], "迅雷");
+                        assert!(st["_quality"]["switch"]["k"]["stoppedAt"].is_number());
+                        assert_eq!(app.read()["_upgrades"]["k"]["_stopping"], true);
+                    },
+                );
+            },
+        );
+    });
 }

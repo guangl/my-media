@@ -12,11 +12,12 @@ use super::{
     plan::{self, primary_audio},
 };
 use crate::infrastructure::resources::{self, INTERACTIVE_WINDOW};
+use crate::media::bandwidth::{Input, Source};
 use crate::media::discs::{Extent, Layout};
 use crate::media::version;
 use crate::media::{
     captions::sidecar_key,
-    probe::{probe_file, usable_probe},
+    probe::{self, probe_file, usable_probe},
     range::{READ_BLOCK, original, range},
 };
 use crate::mymedia::v1::PlaybackRequest;
@@ -31,6 +32,7 @@ use std::os::unix::fs::symlink;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::{NamedTempFile, tempdir};
+use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::sync::{Mutex, Semaphore};
 
@@ -75,7 +77,7 @@ async fn probe_queue_bounds_waiters_and_releases_slots() {
 async fn missing_video_cannot_produce_a_keyframe_index() {
     let path = "/dev/null/missing.mp4";
     assert!(inspect(path).await.is_err());
-    assert!(boundaries("", path, 12., 0.).await.is_err());
+    assert!(boundaries("", Source::File(path), 12., 0.).await.is_err());
 }
 
 #[test]
@@ -1023,6 +1025,33 @@ async fn embedded_ass_seek_and_reopen_preserve_frames() {
 }
 
 #[tokio::test]
+async fn local_filenames_cannot_grant_http_access_to_media_tools() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let path = format!("http://{}/track.mkv", listener.local_addr().unwrap());
+    let checks = async {
+        assert!(
+            probe::inspect(&path)
+                .await
+                .is_some_and(|out| !out.status.success())
+        );
+        assert!(probe_bytes(&path).await.is_err());
+        assert!(boundaries("", Source::File(&path), 12., 0.).await.is_err());
+        let mut assets = Assets::default();
+        assert!(
+            assets
+                .prepare(Source::File(&path), "h264", Audio::All, &[], 1.0)
+                .await
+                .is_err()
+        );
+    };
+    tokio::select! {
+        biased;
+        _ = listener.accept() => panic!("a local filename triggered a network request"),
+        () = checks => {}
+    }
+}
+
+#[tokio::test]
 async fn cached_tracks_are_reused_only_for_matching_regular_files() {
     let path = "/nonexistent/mymedia-playback-cache-test.mkv";
     super::inspection::remember(
@@ -1030,21 +1059,18 @@ async fn cached_tracks_are_reused_only_for_matching_regular_files() {
         "test:1",
         Bytes::from_static(br#"{"streams":[{"codec_name":"hevc"}]}"#),
     );
-    let (info, pending) = super::inspection::load(path, "test:1", path, false)
-        .await
-        .unwrap();
+    let (info, pending) = super::inspection::load(path, "test:1", None).await.unwrap();
     assert_eq!(info["streams"][0]["codec_name"], "hevc");
     assert!(pending.is_none());
+    let reader = Input::start("test", "test", path.into(), "test:1".into(), 1)
+        .await
+        .unwrap();
     assert!(
-        super::inspection::load(path, "test:1", path, true)
+        super::inspection::load(path, "test:1", Some(&reader))
             .await
             .is_err()
     );
-    assert!(
-        super::inspection::load(path, "test:2", path, false)
-            .await
-            .is_err()
-    );
+    assert!(super::inspection::load(path, "test:2", None).await.is_err());
 }
 
 #[test]
@@ -1257,7 +1283,10 @@ async fn apple_download_keeps_aac_and_exports_subtitles_in_source_order() {
         Audio::All
     ));
     let mut assets = Assets::default();
-    assets.prepare(path, "h264", audio, &[], 1.0).await.unwrap();
+    assets
+        .prepare(Source::File(path), "h264", audio, &[], 1.0)
+        .await
+        .unwrap();
     let (output, _) = assets.video.as_ref().unwrap();
     let result = inspect(output).await.unwrap();
     assert_eq!(result["streams"][0]["codec_name"], "h264");

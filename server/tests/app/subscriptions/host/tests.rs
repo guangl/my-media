@@ -1,8 +1,16 @@
-use super::{SeasonRow, location, mapped_season, prefix};
+use super::{LOCAL, SeasonRow, anime_guide, location, mapped_season, prefix, relocated};
+use crate::subscriptions::removal::{self, Metadata, Source};
+use crate::{infrastructure::db, media::version};
+use diesel::{sql_query, sql_types::Text};
+use diesel_async::RunQueryDsl;
 use media_organizer_core::intake::Work;
 use mymedia_acquisition::Acquisition;
 use serde_json::json;
 use std::path::Path;
+use std::{env, fs};
+use std::{process::Command, thread};
+use tempfile::tempdir;
+use uuid::Uuid;
 
 #[test]
 fn keeps_one_owner_and_reopens_existing_state() {
@@ -112,4 +120,104 @@ fn mapped_anime_requires_one_consistent_season_and_all_air_dates() {
     ] {
         assert!(mapped_season(&show, &[invalid]).is_err());
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable mymedia_test database"]
+async fn checks_delivery_receipts_against_current_disk_and_mount_state() {
+    let url = env::var("MYMEDIA_TEST_DATABASE_URL").unwrap();
+    assert!(url.rsplit('/').next().unwrap().starts_with("mymedia_test"));
+    let pool = db::pool(url);
+    assert!(anime_guide(&pool, &json!({})).await.is_err());
+    assert!(
+        anime_guide(&pool, &json!({"bgm":42}))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("delivery.mp4");
+    fs::write(&path, b"receipt").unwrap();
+    let fp = format!("{}:fixture", version(&path.metadata().unwrap()));
+    let prefix = fp.split(':').take(5).collect::<Vec<_>>().join(":") + ":";
+    assert!(!relocated(&pool, &prefix).await.unwrap());
+    let mut conn = db::connection(&pool).await.unwrap();
+    let id = Uuid::new_v4().to_string();
+    sql_query(
+        "INSERT INTO mymedia.library(id,name,kind,language,roots)
+        VALUES ($1::uuid,$1::text,'movie','zh-CN',ARRAY[$2])",
+    )
+    .bind::<Text, _>(&id)
+    .bind::<Text, _>(root.to_str().unwrap())
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    sql_query("INSERT INTO mymedia.catalog_item(library_id,root,path,fingerprint,series,season,episode,year,technical,problem,provider)
+        VALUES ($1::uuid,$2,$3,$4,'','','','','','','auto')")
+        .bind::<Text,_>(&id).bind::<Text,_>(root.to_str().unwrap()).bind::<Text,_>(path.to_str().unwrap())
+        .bind::<Text,_>(&fp).execute(&mut conn).await.unwrap();
+    assert!(relocated(&pool, &prefix).await.unwrap());
+    fs::write(&path, b"different file").unwrap();
+    assert!(relocated(&pool, &prefix).await.is_err());
+    fs::remove_file(&path).unwrap();
+    assert!(!relocated(&pool, &prefix).await.unwrap());
+    sql_query("UPDATE mymedia.library SET unavailable=roots WHERE id=$1::uuid")
+        .bind::<Text, _>(&id)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert!(relocated(&pool, &prefix).await.is_err());
+}
+
+#[tokio::test]
+async fn linked_removal_is_bound_to_the_confirmed_season_and_rechecks_busy_jobs() {
+    const CHILD: &str = "MYMEDIA_REMOVAL_TEST";
+    let Ok(mode) = env::var(CHILD) else {
+        for mode in ["busy", "idle"] {
+            assert!(
+                Command::new(env::current_exe().unwrap())
+                    .args(["--exact", thread::current().name().unwrap()])
+                    .env(CHILD, mode)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        return;
+    };
+    let root = tempdir().unwrap();
+    let path = root.path().join("state.json");
+    let show = |season| {
+        json!({"kind":"series","ref":"tmdb:42","title":"Show","season":season,
+        "year":2025,"total":3,"skip":[],"enabled":false})
+    };
+    let state = json!({"live":false,"shows":{"a":show(2),"b":show(3)},
+        "jobs":{"j":{"key":if mode=="busy" {"a"}else{"b"},"state":"下载中","n":3}}});
+    fs::write(&path, state.to_string()).unwrap();
+    let (service, _wake) = Acquisition::hosted(path.clone(), |_| Ok(false)).unwrap();
+    assert!(LOCAL.set(service).is_ok());
+    let metadata: Metadata = serde_json::from_value(json!({"kind":"series","provider":"tmdb",
+        "external_id":"42","tmdb":"42","bangumi":""}))
+    .unwrap();
+    let sources = [Source {
+        metadata: &metadata,
+        path: Path::new("/root/private/episode.mkv"),
+        root: Path::new("/root"),
+        season: "02",
+        episode: "03",
+        fingerprint: "1:2:3:4:5:6:7:0",
+    }];
+    let result = removal::preview(&sources).await;
+    if mode == "busy" {
+        assert!(result.err().unwrap().to_string().contains("未结束"));
+        return;
+    }
+    let rows = result.unwrap();
+    assert_eq!(removal::labels(&rows), ["电视剧 · Show · 第 2 季"]);
+    removal::execute(&rows).await.unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert!(saved["shows"].get("a").is_none());
+    assert_eq!(saved["shows"]["b"]["season"], 3);
+    assert!(removal::execute(&rows).await.is_err());
 }

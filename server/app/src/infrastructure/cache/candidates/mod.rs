@@ -23,14 +23,16 @@ pub(crate) struct Cache {
 // The full digest in each value keeps slot collisions from returning unrelated hits.
 impl Cache {
     pub(crate) async fn open(fields: &[&str]) -> Option<Self> {
-        let url = services::valkey_connection()?;
-        let connection = timeout(
-            DEADLINE,
-            Client::open(url).ok()?.get_multiplexed_async_connection(),
-        )
+        let connection = timeout(DEADLINE, async {
+            let info = services::valkey_connection().await?;
+            Client::open(info)
+                .ok()?
+                .get_multiplexed_async_connection()
+                .await
+                .ok()
+        })
         .await
-        .ok()?
-        .ok()?;
+        .ok()??;
         let data = serde_json::to_vec(&(
             fields,
             EPOCH.load(Relaxed),

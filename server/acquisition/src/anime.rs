@@ -8,7 +8,7 @@ impl Acquisition {
         let mut cache = self.calendar.lock().unwrap();
         let time = now();
         if time - cache.0 >= 300 {
-            let items = anime::weekly();
+            let items = crate::discovery::weekly();
             if !items.is_empty() {
                 *cache = (time, items);
             }
@@ -80,7 +80,7 @@ pub fn metadata(
                 sequels: vec![],
             }
         }
-        _ => anime::episodes(crate::gateways::sources(), id, show["renew"] == true)?,
+        _ => crate::discovery::episodes(id, show["renew"] == true)?,
     };
     let range = data
         .numbering

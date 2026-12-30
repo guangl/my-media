@@ -198,7 +198,7 @@ pub(super) async fn find(
     let auto = search::enabled(
         setting("MYMEDIA_AUTO_SUBTITLE_SOURCES").as_deref(),
         setting("MYMEDIA_SUBSCRIPTIONS_STATE").is_some()
-            || setting("QB_URL").is_some()
+            || mymedia_peers::enabled("MYMEDIA_QB_ENABLED")
             || setting("XUNLEI_PRIMARY").as_deref() == Some("1"),
         t.auto_fill && !t.private_media() && library::subscription_root(Path::new(&t.root)),
     );

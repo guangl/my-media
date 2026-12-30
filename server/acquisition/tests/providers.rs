@@ -45,8 +45,8 @@ provider_cases!(
     requires_one_complete_identified_episode_or_movie,
     filters_ranges_specials_links_and_automatic_resolution,
     applies_group_version_soft_preferences_and_subtitle_weights,
-    protects_api_keys_and_rejects_untrusted_indexer_settings,
-    sends_public_indexer_ids_and_filters_category_and_protocol,
+    rejects_sensitive_search_terms_and_malformed_index_responses,
+    movies_and_series_use_the_same_public_torrents_index,
     retains_only_safe_unique_public_magnets_and_matching_provider_ids,
     retries_with_verified_wikidata_english_alias_only_when_empty,
     feed_requires_one_valid_magnet_and_consistent_display_name,
@@ -55,6 +55,14 @@ provider_cases!(
     private_sources_retry_cold_results_and_skip_excluded_or_unsafe_rows,
     treats_special_markers_as_part_of_an_identified_movie_only,
 );
+mod manifest {
+    mod tests {
+        #[test]
+        fn rejects_unbounded_or_unrelated_episode_ranges() {
+            mymedia_subscriptions::season_packs::manifest::tests::rejects_unbounded_or_unrelated_episode_ranges()
+        }
+    }
+}
 mod support {
     #[test]
     fn isolates_nested_configuration_and_replies() {

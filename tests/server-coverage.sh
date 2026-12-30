@@ -33,6 +33,9 @@ if [[ -z "${MYMEDIA_TEST_METADATA_BIN:-}" ]]; then
   cargo build --locked --manifest-path metadata/Cargo.toml --target-dir metadata/target
   export MYMEDIA_TEST_METADATA_BIN="$PWD/metadata/target/debug/mymedia-metadata"
 fi
+cargo build --locked --manifest-path integrations/Cargo.toml --target-dir integrations/target
+cargo build --locked --manifest-path subscriptions/Cargo.toml --target-dir subscriptions/target
+(cd integrations && cargo llvm-cov --locked --lcov --output-path ../../coverage/integrations.info)
 # The embedded libraries have independent test workspaces.
 for app in metadata subtitles organizer inspector subscriptions translation; do
   (cd "$app/core" && cargo llvm-cov --locked --all-features --lib --lcov --output-path "../../../coverage/$app-core.info")
@@ -42,7 +45,7 @@ source ../coverage/cargo-env.sh
 # Cargo may reuse a binary built before the coverage wrapper was enabled.
 cargo clean --profile dev -p mymedia -p mymedia-core \
   -p media-format-core -p media-probe-core -p media-organizer-core \
-  -p media-fingerprint-core -p subtitle-core -p metadata-core -p subscription-core -p translation-core
+  -p media-fingerprint-core -p mymedia-peers -p subtitle-core -p metadata-core -p subscription-core -p translation-core
 cargo llvm-cov clean --profraw-only
 cargo test --locked --workspace
 # Keep the cached binary outside target until the clean and unit tests finish.
@@ -94,6 +97,8 @@ else
   python3 tests/coverage_suites.py --with-migrations --workers "$MYMEDIA_COVERAGE_WORKERS"
 fi
 (cd server && cargo llvm-cov report --lcov --output-path ../coverage/server.info)
+printf '\n' >> coverage/server.info
+cat coverage/integrations.info >> coverage/server.info
 llvm-profdata merge -sparse "$optical"/*.profraw -o "$optical/disc.profdata"
 for app in metadata subtitles organizer inspector subscriptions translation; do
   printf '\n' >> coverage/server.info

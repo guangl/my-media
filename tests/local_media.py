@@ -1,6 +1,8 @@
 """Exercise non-video indexing, user edits and identity on a fresh test DB."""
 
 import os
+import shlex
+import shutil
 import subprocess
 import tempfile
 import time
@@ -71,6 +73,29 @@ def wait_for_initial_scan(api, db, library_id):
     wait_for(api, "completed", task)
 
 
+def fallback_tools(directory):
+    # Leave all other operations intact, including source poster validation.
+    directory.mkdir()
+    encoders = subprocess.check_output(["ffmpeg", "-hide_banner", "-encoders"], timeout=10)
+    if b" libwebp " in encoders:
+        tools = ("vips", "cwebp")
+    elif shutil.which("cwebp"):
+        tools = ("vips",)
+    else:
+        tools = ()
+    for name in tools:
+        binary = shutil.which(name)
+        wrapper = directory / name
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in *"/shared/images/catalog/v2-"*) '
+            f'touch {shlex.quote(str(directory / (name + ".failed")))}; exit 1;; esac\n'
+            + (f'exec {shlex.quote(binary)} "$@"\n' if binary else "exit 127\n")
+        )
+        wrapper.chmod(0o700)
+    return str(directory) + os.pathsep + os.environ["PATH"], tools
+
+
 def check_posters(api, db, media):
     # Two titles share the same artwork. A truncated image with plausible
     # dimensions must not prevent the second extension from being tried.
@@ -104,13 +129,23 @@ def check_posters(api, db, media):
     else:
         raise AssertionError(images)
     fields = {Path(i["path"]).stem: {f["key"]: f.get("value") for f in i.get("fields", [])} for i in rows}
+    # A missing metadata peer must not block local poster processing or
+    # consume the retries of an unrelated automatic lookup.
+    assert db.execute("""
+        SELECT EXISTS (SELECT 1 FROM mymedia.catalog_item
+          WHERE provider='auto' AND refresh_at IS NOT NULL AND claim IS NULL
+          AND refresh_failures=0 AND NOT removed AND missing_since IS NULL)
+    """).fetchone()[0]
     assert images["North"].endswith("-1440-q90-v1.webp")
     digest = images["North"].removesuffix("-1440-q90-v1.webp")
     assert fields["North"]["still"] == fields["North"]["logo"] == digest + "-480-q82-v1.webp"
     assert not fields["South"].get("still")
     assert images["North"] == images["South"]
     assert images["North"].startswith("/images/posters/")
-    assert all(images[k].startswith("/images/catalog/") for k in ("East", "West"))
+    for key in ("East", "West"):
+        assert images[key].startswith("/images/catalog/")
+        with urlopen(api.base + images[key], timeout=10) as response:
+            assert response.read(12)[8:] == b"WEBP"
 
     def fetch_width(width):
         address = api.base + digest + f"-{width}-q82-v1.webp"
@@ -270,7 +305,9 @@ with (
     root = Path(folder).resolve()
     media = root / "media"
     video, cue = samples(media)
-    with server(root, 1, MYMEDIA_NON_VIDEO="1") as api:
+    tools = root / "tools"
+    search_path, failures = fallback_tools(tools)
+    with server(root, 1, MYMEDIA_NON_VIDEO="1", PATH=search_path) as api:
         api("Configure", {"serverName": "Test", "cacheGib": 10, "apply": True})
 
         def scan(library_id):
@@ -458,5 +495,7 @@ with (
             "Animation OK: moved episode 6, added episode 7, locked season, two scans"
         )
         check_posters(api, db, media)
+        for name in failures:
+            assert (tools / f"{name}.failed").exists()
         check_tracks(api, db, media)
         check_hls(api, db, media)

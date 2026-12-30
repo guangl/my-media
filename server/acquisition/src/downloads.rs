@@ -148,6 +148,17 @@ pub struct Qb {
     base: String,
     cookie: String,
 }
+fn enabled() -> bool {
+    #[cfg(test)]
+    {
+        !var("QB_URL").is_empty()
+    }
+    #[cfg(not(test))]
+    {
+        mymedia_peers::enabled("MYMEDIA_QB_ENABLED")
+    }
+}
+
 impl Qb {
     pub(crate) fn available(&self) -> bool {
         !self.base.is_empty()
@@ -174,34 +185,32 @@ impl Qb {
         Self::connect_with(network::builder(timeout))
     }
     fn connect_with(builder: ClientBuilder) -> Result<Self> {
-        let base = var("QB_URL");
-        if base.is_empty() {
+        if !enabled() {
             return Err("下载器未配置");
         }
+        #[cfg(test)]
+        let base = var("QB_URL");
+        #[cfg(not(test))]
+        let (base, _) = mymedia_peers::integration("qb")?;
         let mut qb = Self {
             base: format!("{}/api/v2/", base.trim_end_matches('/')),
             http: builder.build().map_err(|_| "下载器连接失败")?,
             cookie: String::new(),
         };
-        let user = var("QB_USER");
-        if !user.is_empty() {
+        #[cfg(test)]
+        let login = (!var("QB_USER").is_empty()).then(|| {
+            qb.post("auth/login").form(&[
+                ("username", var("QB_USER")),
+                ("password", var("QB_PASSWORD")),
+            ])
+        });
+        #[cfg(not(test))]
+        let login = Some(qb.post("auth/login"));
+        if let Some(req) = login {
             let err = "下载器登录失败";
-            let res = network::send(
-                qb.post("auth/login")
-                    .form(&[("username", user), ("password", var("QB_PASSWORD"))]),
-            )
-            .map_err(|_| err)?;
-            qb.cookie = res
-                .headers()
-                .get_all("set-cookie")
-                .iter()
-                .filter_map(|h| h.to_str().ok()?.split(';').next())
-                .find(|c| {
-                    c.split_once('=').is_some_and(|(k, v)| {
-                        !v.is_empty() && (k == "SID" || k.starts_with("QBT_SID"))
-                    })
-                })
-                .unwrap_or("")
+            let res = network::send(req).map_err(|_| err)?;
+            qb.cookie = mymedia_peers::adapter::qb_session(res.headers())
+                .unwrap_or_default()
                 .into();
             if !(res.status() == 204 && !qb.cookie.is_empty()
                 || res.status() == 200 && res.text().is_ok_and(|x| x.trim() == "Ok."))
@@ -214,11 +223,13 @@ impl Qb {
     pub fn post(&self, path: &str) -> RequestBuilder {
         self.http
             .post(format!("{}{path}", self.base))
+            .bearer_auth(var("MYMEDIA_INTEGRATIONS_TOKEN"))
             .header("Cookie", &self.cookie)
     }
     pub fn get(&self, path: &str) -> RequestBuilder {
         self.http
             .get(format!("{}{path}", self.base))
+            .bearer_auth(var("MYMEDIA_INTEGRATIONS_TOKEN"))
             .header("Cookie", &self.cookie)
     }
     pub fn tasks(&self) -> Result<Vec<Value>> {
@@ -297,7 +308,7 @@ impl Qb {
             let data = if job["_file"].is_object() {
                 crate::archive::torrent(&job)?
             } else {
-                network::fetch(url)?
+                crate::discovery::payload(url)?
             };
             (torrent_hash(&data).ok_or("种子内容无效")?, Some(data))
         };
@@ -421,7 +432,7 @@ fn report() -> Result<Value> {
     )
 }
 pub fn status(service: &Acquisition) -> Value {
-    if var("QB_URL").is_empty() {
+    if !enabled() {
         return Value::Null;
     }
     service.downloader.lock().unwrap().1.clone()
@@ -430,7 +441,7 @@ pub fn status(service: &Acquisition) -> Value {
 impl Acquisition {
     /// A single host worker probes the downloader. A read never waits for its network I/O.
     pub fn refresh_downloader(&self) {
-        if var("QB_URL").is_empty() || now() - self.downloader.lock().unwrap().0 < 10 {
+        if !enabled() || now() - self.downloader.lock().unwrap().0 < 10 {
             return;
         }
         let result = report().unwrap_or_else(|_| json!({"connected":false}));

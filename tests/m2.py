@@ -390,7 +390,6 @@ with (
     for n in range(101):
         (media / f".notes-{n}.txt").touch()
     metadata_env.update(
-        MYMEDIA_TMDB_API_KEY="" if metadata_env["MYMEDIA_METADATA_URL"] else "dummy",
         MYMEDIA_QBITTORRENT_URL=f"http://127.0.0.1:{http.server_port}",
         MYMEDIA_QBITTORRENT_USERNAME="tester", MYMEDIA_QBITTORRENT_PASSWORD="dummy",
     )
@@ -997,8 +996,8 @@ with (
             (automatic,),
         ).fetchone()[0] == 4)
         paths = [urlparse(p).path for p in calls[batch_start:]]
-        # A remote service owns one request per episode. Embedded lookups share the host cache.
-        requests = 4 if metadata_env["MYMEDIA_METADATA_URL"] else 1
+        # Each independent episode lookup starts with a fresh provider context.
+        requests = 4
         for path in ("/tmdb/tv/10", "/bangumi/subjects/42/characters", "/tvmaze/shows/5"):
             assert paths.count(path) == requests, paths
         assert paths.count("/tmdb/tv/10/season/2") == requests, paths
@@ -1152,10 +1151,11 @@ with (
         checks = [p for p in mapped_calls if p.startswith("/api/v2/torrents/info")]
         assert checks.count("/api/v2/torrents/info?filter=all") == 2, checks
         assert len(logins) - login_start <= 1
-        # Embedded lookups reuse the host's persisted show response across
-        # restarts. Independent RPCs only share complete results via the host.
-        expected_shows = 2 if metadata_env["MYMEDIA_METADATA_URL"] else 0
-        assert mapped_paths.count("/tmdb/tv/10") == expected_shows, mapped_paths
+        # The host shares the verified special across the two mapped episodes.
+        # E99 fails once. Its separate work-only fallback fills missing series
+        # fields without retrying the episode or retaining the failed RPC's data.
+        assert mapped_paths.count("/tmdb/tv/10/season/2/episode/99") == 1, mapped_paths
+        assert mapped_paths.count("/tmdb/tv/10") == 3, mapped_paths
         assert "TMDB" in missing and "S02E99" in missing and "HTTP 404" in missing
         assert "fixture-secret" not in missing
         db.execute("""INSERT INTO mymedia.anime_identification
@@ -1247,7 +1247,21 @@ with (
             (prefix+["2"], "number", None, -1.25, None), (prefix+["3"], "string", "片\t屿\n\\N", None, None),
             (prefix+["4"], "array", None, None, None), (prefix+["5"], "object", None, None, None),
         ]
-    print("Mapping COPY, atomic rollback and retry OK")
+    # A replica may serve a valid but older release after a successful update.
+    # Do not replace the newer rows or change the last successful installation time.
+    previous = db.execute("SELECT revision,synced_at FROM mymedia.anime_mapping_release").fetchone()
+    last_log = db.execute("SELECT max(id) FROM mymedia.sync_log").fetchone()[0]
+    assets = snapshot_assets("a")
+    with server(root, 1, **sync_env):
+        until(lambda: db.execute("""SELECT 1 FROM mymedia.sync_log
+            WHERE id>%s AND source='Bangumi' AND result='成功' AND revision=%s""",
+            (last_log, "c"*40)).fetchone())
+    assert db.execute("SELECT revision,synced_at FROM mymedia.anime_mapping_release").fetchone() == previous
+    for kind in ("episode", "subject"):
+        assert db.execute(f"SELECT tmdb_id FROM mymedia.{kind}_target ORDER BY position").fetchall() == [
+            (10,), (99,), (99,)
+        ]
+    print("Mapping COPY, atomic rollback, retry and stale release protection OK")
     print("Metadata graceful restart OK")
     print(
         "M2 OK: inspection, metadata, refresh, provider race, locks, watch, scope and missing-file protection"

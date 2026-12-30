@@ -560,3 +560,19 @@ async fn unlabelled_subrip_requires_a_unique_video_and_reliable_dialogue() {
         assert_eq!(inventory[&videos[0].path].target, expected, "{locale}");
     }
 }
+
+#[test]
+fn caption_publication_preserves_conflicting_and_redirected_destinations() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let target = root.join("track.srt");
+    imports::publish(&target, b"manual").unwrap();
+    imports::publish(&target, b"manual").unwrap();
+    assert!(imports::publish(&target, b"update").is_err());
+    assert!(imports::publish(&target, b"longer replacement").is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"manual");
+    let link = root.join("link");
+    symlink(&root, &link).unwrap();
+    assert!(imports::publish(&link.join("new.srt"), b"content").is_err());
+    assert!(!root.join("new.srt").exists());
+}

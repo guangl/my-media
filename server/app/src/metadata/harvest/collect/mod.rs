@@ -11,6 +11,11 @@ pub(super) mod localization;
 pub(super) struct Library;
 
 impl Host for Library {
+    fn private_peer(&self) -> Result<Option<metadata_providers::api::Endpoint>, String> {
+        crate::metadata::endpoint()
+            .map(Some)
+            .map_err(|_| "元数据服务不可用".into())
+    }
     fn backend(&self) -> Result<Backend, String> {
         backend().map_err(|_| "无法读取来源配置".into())
     }

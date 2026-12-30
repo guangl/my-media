@@ -32,6 +32,7 @@ fn main() {
     connectrpc_build::Config::new()
         .files(&[
             "inspector.proto",
+            "integrations.proto",
             "organizer.proto",
             "subscriptions.proto",
             "subtitles.proto",

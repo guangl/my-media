@@ -62,7 +62,8 @@ impl Host for Library<'_> {
     }
     async fn import_cover(&self, url: &str) -> Option<String> {
         let bytes =
-            metadata_providers::artwork::cover(crate::metadata::endpoint().ok()?, url).await?;
+            metadata_providers::artwork::cover(Some(&crate::metadata::endpoint().ok()?), url)
+                .await?;
         crate::library::poster::import_cover(bytes, self.claim).await
     }
     fn ai_enabled(&self, library: &str) -> bool {

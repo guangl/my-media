@@ -472,12 +472,16 @@ async fn claim_and_run(
         .bind::<Text,_>(&r.token).load::<ValueRow>(conn).await?;
     let selection=sql_query("SELECT item_id AS id,revision FROM mymedia.plan_selection WHERE plan_id=$1::uuid ORDER BY position")
         .bind::<Text,_>(&r.token).load::<ValueRow>(conn).await?;
-    let subs=sql_query("SELECT key,label,kind,title,ref,bgm,year,season FROM mymedia.plan_subscription_item WHERE plan_id=$1::uuid ORDER BY position")
-        .bind::<Text,_>(&r.token).load::<ValueRow>(conn).await?;
-    let subscriptions=subs.into_iter().map(|mut row|{
-        let key=row.data["key"].take();
-        let label=row.data["label"].take();
-        row.data.as_object_mut().unwrap().retain(|_,v|!v.is_null());
+    // Keep the same six identity fields as acquisition::removal::identity.
+    // The plan stores year and Bangumi ID as text, but the owner compares
+    // integers and explicit nulls before it removes a subscription.
+    let subs = sql_query("SELECT key,label,kind,title,ref,bgm::bigint AS bgm,year::bigint AS year,season
+        FROM mymedia.plan_subscription_item WHERE plan_id=$1::uuid ORDER BY position")
+        .bind::<Text, _>(&r.token).load::<ValueRow>(conn).await?;
+    let subscriptions = subs.into_iter().map(|mut row| {
+        let fields = row.data.as_object_mut().unwrap();
+        let key = fields.remove("key");
+        let label = fields.remove("label");
         json!({"key":key,"label":label,"identity":row.data})
     }).collect::<Vec<_>>();
     let plan=json!({"action":header["action"],"roots":header["plan_roots"],"files":file_rows(rows),"subscriptions":subscriptions});

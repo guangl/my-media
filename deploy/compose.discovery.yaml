@@ -1,0 +1,19 @@
+services:
+  discovery:
+    build: ../server/subscriptions
+    networks: [backend, upstream]
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+    environment:
+      TOKEN: ${MYMEDIA_DISCOVERY_TOKEN:?Set MYMEDIA_DISCOVERY_TOKEN}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      VIDEO_SEASON_PACKS: ${VIDEO_SEASON_PACKS:-}
+      VIDEO_INTERNET_ARCHIVE: ${VIDEO_INTERNET_ARCHIVE:-}
+      VIDEO_DVD_EPISODES: ${VIDEO_DVD_EPISODES:-}
+      VIDEO_PUBLIC_TRACKERS: ${VIDEO_PUBLIC_TRACKERS:-}
+      MIN_GIB: ${MIN_GIB:-5}
+  mymedia:
+    environment:
+      MYMEDIA_DISCOVERY_URL: http://discovery:8879
+      MYMEDIA_DISCOVERY_TOKEN: ${MYMEDIA_DISCOVERY_TOKEN:?Set MYMEDIA_DISCOVERY_TOKEN}

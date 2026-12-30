@@ -1,9 +1,8 @@
 use crate::{
     Acquisition, Result,
     anime::{AnimeGuide, episode_offset},
-    catalog,
     commands::event,
-    delivery,
+    delivery, discovery,
     downloads::{self, Qb},
     entries, feeds, merge,
     model::{active, busy, upcoming},
@@ -144,7 +143,7 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
     let mut errors = vec![];
     let mut aired = BTreeSet::new();
     if v["kind"] == "series" {
-        match catalog::season(crate::gateways::sources(), v) {
+        match discovery::season(v) {
             Ok((count, episodes)) => {
                 total = count;
                 aired = episodes;
@@ -155,7 +154,9 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
     }
     let known =
         |n: &i64| have.contains(n) || busy.contains(n) || rows(&v["skip"]).contains(&json!(n));
-    let mut data = if anime && !service.preview && complete(v, &st["status"][key], &have) {
+    // A previous feed outage must not force another fetch after inventory is complete.
+    let mut data = if anime && !service.preview && inventory_complete(v, &st["status"][key], &have)
+    {
         vec![]
     } else if anime {
         let (data, issues) = feeds::releases(service, v);
@@ -372,7 +373,11 @@ pub fn preview(service: &Acquisition, key: &str) -> Result<Value> {
     Ok(json!({"ok":true}))
 }
 fn complete(v: &Value, info: &Value, have: &BTreeSet<i64>) -> bool {
-    if v["upgrade"] == true || v["renew"] == true || !rows(&info["errors"]).is_empty() {
+    rows(&info["errors"]).is_empty() && inventory_complete(v, info, have)
+}
+
+fn inventory_complete(v: &Value, info: &Value, have: &BTreeSet<i64>) -> bool {
+    if v["upgrade"] == true || v["renew"] == true {
         return false;
     }
     let end = num(&v["end"]);
@@ -710,6 +715,10 @@ impl Offer {
     }
 }
 
+fn no_guide(_: &Value) -> Result<Option<AnimeGuide>> {
+    Ok(None)
+}
+
 impl Acquisition {
     #[cfg(test)]
     pub(crate) fn cycle(&self) -> Result<()> {
@@ -726,7 +735,7 @@ impl Acquisition {
         }
         let start = self.read();
         if let Some(msg) = start["outbox"][0].as_str()
-            && !var("WEBHOOK").is_empty()
+            && crate::notifications::enabled()
             && notifications::notify(msg).is_ok()
         {
             let _guard = self.writer.lock().unwrap();
@@ -798,7 +807,7 @@ impl Acquisition {
     }
 
     pub fn discover_due(&self, mut accept: impl FnMut(Offer) -> Result<()>) -> Result<()> {
-        self.discover_with_guide(|_| Ok(None), &mut accept)
+        self.collect_due(&no_guide, &mut accept)
     }
     pub fn discover_with_guide(
         &self,

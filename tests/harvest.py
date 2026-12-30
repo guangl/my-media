@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import socket
 import subprocess
 import tempfile
 import time
@@ -29,6 +30,9 @@ class Sources(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         calls.append(path)
+        if path == "/images/t/p/original/poster.png" and getattr(self.server, "image_error", None):
+            self.send_error(self.server.image_error)
+            return
         if path.startswith("/images/"):
             image = base64.b64decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aX8AAAAASUVORK5CYII="
@@ -48,7 +52,9 @@ class Sources(BaseHTTPRequestHandler):
             assert "Connect-Protocol-Version" not in self.headers
             assert self.headers["Authorization"] == "Bearer local"
             assert "confidential" not in str(body) and ".private-video" not in str(body)
-            data = {"translations": ["亚历克斯、李" if v == "Alex、Lee" and body["target_language"]=="zh-CN"
+            # The cast and the individual actress credit must agree.
+            credits = {"Alex、Lee": "亚历克斯、李", "Alex": "亚历克斯", "Lee": "李"}
+            data = {"translations": [credits.get(v, "译文" + v) if body["target_language"] == "zh-CN"
                                      else "译文" + v for v in body["texts"]]}
         elif path == "/match":
             assert "targets" not in str(body) and "source_files" not in str(body)
@@ -296,9 +302,14 @@ with (
         )["batch"]
         assert call("pause", batch=batch)["count"] == 5
         assert len(call("list", status="paused")) == 5
-    with server(root, 1, MYMEDIA_AUTO_IMPORT="1", **env) as api:
+    with server(root, 1, MYMEDIA_ANIME_SYNC="1", MYMEDIA_IMDB_SYNC="1", MYMEDIA_AUTO_IMPORT="0",
+                MYMEDIA_METADATA_URL="", MYMEDIA_METADATA_TOKEN="") as api:
         assert call("resume", batch=batch)["count"] == 5
         db.execute("UPDATE mymedia.work_limit SET slots=2 WHERE kind='metadata'")
+        time.sleep(2.1)  # Let a full polling interval elapse without a metadata peer.
+        rows = call("list", batch=batch)
+        assert len(rows) == 5 and all(row["status"] == "queued" for row in rows), rows
+    with server(root, 1, MYMEDIA_AUTO_IMPORT="1", **env) as api:
         rows = wait(batch, ["done"] * 4 + ["review"])
         # The Wikidata and direct TVmaze jobs independently resolve show 5 in separate stateless requests.
         assert calls.count("/TVmaze/shows/5") == 2, calls
@@ -724,5 +735,69 @@ with (
                 WHERE c.id=%s""", (candidate[0],)).fetchall())
         assert not loose.exists()
         assert not any("example.test" in path or "4K" in path for path in calls)
+    # Restart in the gap between collection and automatic export. Only text
+    # exports can finish without the metadata service.
+    db.execute("""UPDATE mymedia.harvest SET output='pending',due=now(),claim=NULL
+                  WHERE batch=%s""", (auto,))
+    db.execute("""UPDATE mymedia.harvest SET output='pending',due=now(),claim=NULL,
+                  has_export=true, export_metadata=true WHERE id=%s""", (ready,))
+    with server(root, 1, MYMEDIA_METADATA_URL="", MYMEDIA_METADATA_TOKEN="") as api:
+        for _ in range(100):
+            local = call("list", batch=again)[0]["output"]
+            if local != "pending":
+                break
+            time.sleep(0.1)
+        assert local.startswith("exports/"), local
+        assert call("list", batch=auto)[0]["output"] == "pending"
+
+    def assert_export_deferred(path, previous):
+        for _ in range(100):
+            if db.execute("""SELECT due>now() AND claim IS NULL FROM mymedia.harvest
+                             WHERE batch=%s""", (auto,)).fetchone()[0]:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("offline export was not rescheduled")
+        assert call("list", batch=auto)[0]["output"] == "pending"
+        assert (root / "1" / path).read_bytes() == previous
+
+    # A configured but unreachable peer must not replace a good ZIP with a partial one.
+    previous = (root / "1" / output).read_bytes()
+    with socket.socket() as offline:
+        offline.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{offline.getsockname()[1]}"
+        with server(root, 1, MYMEDIA_METADATA_URL=address, MYMEDIA_METADATA_TOKEN="test-only-token-123") as api:
+            assert_export_deferred(output, previous)
+    db.execute("UPDATE mymedia.harvest SET due=now() WHERE batch=%s", (auto,))
+    with server(root, 1, **env) as api:
+        for _ in range(100):
+            restored = call("list", batch=auto)[0]["output"]
+            if restored != "pending":
+                break
+            time.sleep(0.1)
+        assert restored.startswith("exports/"), restored
+        with zipfile.ZipFile(root / "1" / restored) as archive:
+            assert any(name.endswith(".png") for name in archive.namelist())
+        # Transient upstream failures also preserve a previously published ZIP.
+        src.image_error = 503
+        previous = (root / "1" / restored).read_bytes()
+        before = calls.count("/images/t/p/original/poster.png")
+        db.execute("""UPDATE mymedia.harvest SET output='pending',due=now(),claim=NULL
+                      WHERE batch=%s""", (auto,))
+        assert_export_deferred(restored, previous)
+        assert calls.count("/images/t/p/original/poster.png") > before
+        # A real source miss should be listed in the manifest, without retrying forever.
+        src.image_error = 404
+        db.execute("""UPDATE mymedia.harvest SET output='pending',due=now(),claim=NULL
+                      WHERE batch=%s""", (auto,))
+        for _ in range(100):
+            missing = call("list", batch=auto)[0]["output"]
+            if missing != "pending":
+                break
+            time.sleep(0.1)
+        assert missing.startswith("exports/"), missing
+        with zipfile.ZipFile(root / "1" / missing) as archive:
+            manifest = json.loads(archive.read(next(n for n in archive.namelist() if n.endswith("files.json"))))
+            assert len(manifest["failed"]) == 1 and manifest["failed"][0].endswith("/poster.png"), manifest
     src.shutdown()
     print("Harvest OK")

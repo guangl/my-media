@@ -2048,6 +2048,7 @@ dependencies = [
  "metadata-providers",
  "mymedia-acquisition",
  "mymedia-core",
+ "mymedia-peers",
  "notify",
  "pinyin",
  "redis",
@@ -2081,10 +2082,12 @@ dependencies = [
 name = "mymedia-acquisition"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "connectrpc-build",
  "ferrous-opencc",
  "media-organizer-core",
+ "mymedia-peers",
  "mymedia-subscriptions",
  "regex",
  "reqwest",
@@ -2103,6 +2106,19 @@ name = "mymedia-core"
 version = "1.0.0-rc.38"
 dependencies = [
  "tokio",
+]
+
+[[package]]
+name = "mymedia-peers"
+version = "1.0.0-rc.38"
+dependencies = [
+ "base64 0.22.1",
+ "http",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -3469,10 +3485,12 @@ dependencies = [
 name = "subtitle-core"
 version = "1.0.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "chrono",
  "encoding_rs",
  "ferrous-opencc",
+ "http",
  "isolang",
  "libc",
  "md-5",

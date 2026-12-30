@@ -79,13 +79,21 @@ pub(super) fn published(st: &mut Value, job: &Value, kind: &str, copy: Value) {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/unit/quality/cleanup/tests.rs"]
+mod tests;
+
+fn relative<'a>(base: &Path, path: &'a Path) -> Result<&'a str> {
+    path.strip_prefix(base)
+        .map_err(|_| UNSAFE)?
+        .to_str()
+        .ok_or(UNSAFE)
+}
+
 // The last entry is the video. Earlier entries are the exact sidecars
 // installed with it. Library and download files must be independent.
 fn verify_copy(base: &Path, kind: &str, copy: &Value, required: &mut Value) -> Result<()> {
-    let source = Path::new(s(&copy[0]))
-        .strip_prefix(base)
-        .map_err(|_| UNSAFE)?;
-    let name = source.to_str().ok_or(UNSAFE)?;
+    let name = relative(base, Path::new(s(&copy[0])))?;
     let dst = Path::new(s(&copy[2]));
     let root = delivery::root(kind)?;
     if !valid(name) || !dst.starts_with(&root) || copy[1] == copy[3] {
@@ -176,8 +184,10 @@ fn clear_xunlei(
     required: &mut Value,
 ) -> Result<bool> {
     let mut paths = vec![];
-    if base.try_exists().map_err(|_| IO)? {
-        delivery::files(base, 12, true, &mut paths)?;
+    match base.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => delivery::files(base, 12, true, &mut paths)?,
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        _ => return Err(UNSAFE),
     }
     let receipt = st["_quality"]["cleanup"][tag].clone();
     let mut xl = receipt["transfer"].clone();
@@ -200,11 +210,7 @@ fn clear_xunlei(
             return Ok(false);
         }
         for path in &paths {
-            let name = path
-                .strip_prefix(base)
-                .map_err(|_| UNSAFE)?
-                .to_str()
-                .ok_or(UNSAFE)?;
+            let name = relative(base, path)?;
             let source = name.strip_suffix(".xltd").unwrap_or(name);
             let stamp = fingerprint(path)?.ok_or(UNSAFE)?;
             let manifest = &xl["_xl"]["files"];

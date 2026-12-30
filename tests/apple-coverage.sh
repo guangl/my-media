@@ -20,6 +20,7 @@ else
   python3 tests/m3.py
 fi
 if [[ -n "${MYMEDIA_PEOPLE_TEST_DATABASE_URL:-}" ]]; then
+  cargo build --locked --manifest-path server/metadata/Cargo.toml
   profiles+=(coverage/people.profdata)
   MYMEDIA_TEST_DATABASE_URL="$MYMEDIA_PEOPLE_TEST_DATABASE_URL" \
     MYMEDIA_TEST_APPLE_PEOPLE=1 python3 tests/movie_sets.py &

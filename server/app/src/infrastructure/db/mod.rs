@@ -7,7 +7,7 @@ use diesel::{QueryableByName, sql_query};
 use diesel_async::{AsyncConnection, SimpleAsyncConnection};
 use diesel_async::{
     AsyncPgConnection, RunQueryDsl,
-    pooled_connection::{AsyncDieselConnectionManager, bb8::Pool},
+    pooled_connection::{AsyncDieselConnectionManager, ManagerConfig, bb8::Pool},
 };
 pub(crate) use parameters::{batch, execute_batches, insert, values};
 pub(crate) use parameters::{document, properties};
@@ -34,6 +34,7 @@ pub(crate) mod subtitle_filters;
 #[cfg(test)]
 #[path = "../../../../tests/app/infrastructure/db/tests.rs"]
 mod tests;
+mod transport;
 mod wake;
 
 #[derive(QueryableByName)]
@@ -115,10 +116,14 @@ pub fn media() -> PathBuf {
 }
 
 pub fn pool(url: String) -> Db {
+    let mut config = ManagerConfig::default();
+    config.custom_setup = Box::new(|url| Box::pin(transport::establish(url)));
     Pool::builder()
         .max_size(4)
         .connection_timeout(Duration::from_secs(2))
-        .build_unchecked(AsyncDieselConnectionManager::<AsyncPgConnection>::new(url))
+        .build_unchecked(
+            AsyncDieselConnectionManager::<AsyncPgConnection>::new_with_config(url, config),
+        )
 }
 
 pub async fn connection(pool: &Db) -> Result<PooledConn> {
@@ -297,13 +302,12 @@ fn url(r: &ConfigureRequest) -> Result<String> {
         || [r.user.as_str(), &r.database, &r.host]
             .iter()
             .any(|v| v.trim().is_empty() || v.len() > 255)
-        || !r
-            .host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c))
         || r.password.len() > 2048
     {
         return Err(invalid("请检查主机、端口、用户和数据库名称"));
+    }
+    if !super::valid_storage_host(&r.host) {
+        return Err(invalid("PostgreSQL 必须使用内网地址或内网服务名"));
     }
     let quote = |s: &str| s.replace('\\', "\\\\").replace('\'', "\\'");
     Ok(format!(
@@ -351,13 +355,11 @@ async fn configure(
             inspect(&mut c).await?;
         } else {
             let endpoint = url(&r)?;
-            let mut c = tokio::time::timeout(
-                Duration::from_secs(3),
-                AsyncPgConnection::establish(&endpoint),
-            )
-            .await
-            .map_err(offline)?
-            .map_err(offline)?;
+            let mut c =
+                tokio::time::timeout(Duration::from_secs(3), transport::establish(&endpoint))
+                    .await
+                    .map_err(offline)?
+                    .map_err(offline)?;
             inspect(&mut c).await?;
         }
         return Ok(());

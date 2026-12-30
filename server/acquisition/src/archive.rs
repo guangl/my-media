@@ -1,3 +1,5 @@
+pub(crate) use crate::discovery::{archive as search, archive_torrent as torrent};
+use crate::network::{bytes, read};
 use crate::{
     Result, delivery,
     downloads::{self, Qb},
@@ -6,8 +8,6 @@ use crate::{
 use mymedia_subscriptions::archive::{INVALID, disc_path, disc_title, episode, root};
 #[cfg(test)]
 use mymedia_subscriptions::archive::{item, link, metadata, public, same};
-pub(crate) use mymedia_subscriptions::archive::{search, torrent};
-use mymedia_subscriptions::network::{bytes, read};
 use rustix::fs::statvfs;
 use serde_json::Value;
 use sha1::{Digest, Sha1};

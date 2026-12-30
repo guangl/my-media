@@ -1,5 +1,6 @@
 # Optional Connect services. Only mymedia mounts the media library.
 x-tool: &tool
+  networks: [backend]
   read_only: true
   cap_drop: [ALL]
   restart: unless-stopped
@@ -13,8 +14,12 @@ services:
     build: ../server/organizer
   subtitles:
     <<: *tool
+    networks: [backend, upstream]
     build: ../server/subtitles
     environment:
+      MYMEDIA_SUBTITLES_TOKEN: ${MYMEDIA_SUBTITLES_TOKEN:?Set MYMEDIA_SUBTITLES_TOKEN}
+      MYMEDIA_SUBTITLE_MIRROR: ${MYMEDIA_SUBTITLE_MIRROR:-}
+      MYMEDIA_SUBTITLE_FALLBACK_MIRRORS: ${MYMEDIA_SUBTITLE_FALLBACK_MIRRORS:-}
       MYMEDIA_OPENSUBTITLES_API_KEY: ${MYMEDIA_OPENSUBTITLES_API_KEY:-}
   mymedia:
     depends_on: [inspector, organizer, subtitles]
@@ -22,3 +27,6 @@ services:
       MYMEDIA_INSPECTOR_URL: http://inspector:8793
       MYMEDIA_ORGANIZER_URL: http://organizer:8792
       MYMEDIA_SUBTITLES_URL: http://subtitles:8791
+      MYMEDIA_SUBTITLES_TOKEN: ${MYMEDIA_SUBTITLES_TOKEN:?Set MYMEDIA_SUBTITLES_TOKEN}
+      MYMEDIA_SUBTITLE_FALLBACK_ENABLED: "${MYMEDIA_SUBTITLE_FALLBACK_MIRRORS:+1}"
+      MYMEDIA_SUBTITLE_MIRROR_ENABLED: "${MYMEDIA_SUBTITLE_MIRROR_ENABLED:-${MYMEDIA_SUBTITLE_MIRROR:+1}}"

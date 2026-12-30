@@ -10,7 +10,11 @@ use crate::{
     infrastructure::db::{TupleRow, ValueRow},
     infrastructure::resources::{prioritize_playback, yield_to_playback},
     media::segments::analysis,
-    media::{self, bandwidth::Input, discs},
+    media::{
+        self,
+        bandwidth::{Input, Source},
+        discs,
+    },
     mymedia::v1::{Chapter, PlaybackRequest, PlaybackResponse},
 };
 use diesel::{
@@ -132,15 +136,13 @@ pub async fn start(
     } else {
         None
     };
-    let source = reader
-        .as_ref()
-        .map_or(path.as_str(), |input| input.url.as_str());
+    let source = reader.as_ref().map_or(Source::File(&path), Source::Reader);
     // Directory walks and the cold container probe are independent on a NAS.
     let file_id = field("file");
     let subtitle_mode = field("subtitleMode");
     let locale = v["language"].as_str().unwrap_or_default();
     let (raw, companions, (mut sidecars, preferences)) = tokio::join!(
-        inspection::load(&path, &fp, source, disc.is_some()),
+        inspection::load(&path, &fp, reader.as_ref()),
         async {
             if playlist.is_some() || r.download && r.player != "mpv" && r.mode != "auto" {
                 Vec::new()
@@ -223,7 +225,7 @@ pub async fn start(
             .captions(
                 &mut sidecars,
                 (r.download && r.mode == "auto" && disc.is_none())
-                    .then_some((source, streams.as_slice())),
+                    .then_some((path.as_str(), streams.as_slice())),
             )
             .await;
     }

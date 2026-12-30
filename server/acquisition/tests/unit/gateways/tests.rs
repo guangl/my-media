@@ -57,8 +57,8 @@ fn localization_preserves_first_title_on_missing_config_or_failed_batch() {
 }
 
 #[test]
-fn provider_labels_follow_metadata_configuration() {
-    mymedia_subscriptions::catalog::tests::provider_labels_follow_metadata_configuration(sources)
+fn provider_labels_follow_discovery_configuration() {
+    mymedia_subscriptions::catalog::tests::provider_labels_follow_discovery_configuration()
 }
 
 #[test]

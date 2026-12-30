@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "server"
-SERVICES = ("inspector", "metadata", "organizer", "subscriptions", "subtitles", "translation")
+SERVICES = ("integrations", "inspector", "metadata", "organizer", "subscriptions", "subtitles", "translation")
 DATABASE_DRIVERS = {
     "diesel", "diesel-async", "postgres", "tokio-postgres", "pq-sys", "redis", "valkey",
     "fred", "redis-rs", "redis-cluster-async", "deadpool-redis", "bb8-redis", "valkey-glide",
@@ -82,7 +82,7 @@ def verify_storage_boundary(service):
             if path.suffix == ".rs" and "tests" not in path.relative_to(service).parts:
                 # No process-wide mutable records, memoized responses, or provider cooldowns.
                 # Connection pools, immutable dictionaries and concurrency guards are allowed.
-                if re.search(r"\bstatic\s+(?:mut\s+)?\w+\s*:[^;=]*(?:Mutex|RwLock|RefCell|DashMap|Atomic\w+|Limit\b)", source):
+                if re.search(r"\bstatic\s+(?:mut\s+)?\w+\s*:[^;=]*(?:Mutex|RwLock|RefCell|DashMap|Atomic\w+|Limit\b|Recent\b)", source):
                     raise SystemExit(f"Shared state belongs in the main service: {path}")
                 if path.is_relative_to(service / "src") and re.search(
                     r"NamedTempFile|persist_noclobber|MYMEDIA_SUBTITLES_OUTPUT_DIR|\bfs::(?:write|rename|create_dir_all)|File::create", source

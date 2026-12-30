@@ -2,13 +2,16 @@ use super::Result;
 use crate::infrastructure::db::{self, TextRow};
 use diesel::sql_query;
 use diesel_async::{AsyncConnection, RunQueryDsl};
-use metadata_providers::mapping;
+use metadata_providers::transfer::Query;
 use serde_json::json;
 
 pub(super) async fn refresh(pool: &db::Db) -> Result<()> {
     let ids=sql_query(crate::infrastructure::db::projection::render("SELECT DISTINCT x.external_id data FROM mymedia.catalog_identifier x JOIN mymedia.catalog_item c ON c.id=x.item_id WHERE NOT c.removed AND x.provider=@{ratings} AND x.external_id ~ @{rating_id}"))
  .load::<TextRow>(&mut *db::connection(pool).await.map_err(|_|"pool")?).await.map_err(|_|"catalog")?.into_iter().map(|row|row.data).collect();
-    let data = mapping::ratings(ids).await?;
+    let data: Vec<serde_json::Value> = crate::metadata::endpoint()
+        .map_err(|_| "元数据服务不可用")?
+        .transfer(Query::Ratings(ids))
+        .await?;
     let rows = data
         .iter()
         .map(|v| json!([v["id"], v["score"], v["votes"]]))

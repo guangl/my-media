@@ -41,7 +41,7 @@ def check_subscription_settings(page, address):
                                       skipped=0 if "link" in payload else 2)
                 if "link" not in payload:
                     state["anibt"]["error"] = "测试订阅部分条目不可用"
-        route.fulfill(json={})
+        route.fulfill(content_type="application/json", body="{}")
 
     pattern = "**/api/subscriptions/*"
     page.route(pattern, fixture)

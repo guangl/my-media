@@ -329,13 +329,23 @@ def check_saturated_arrivals(root, db):
             self.wfile.write(b"[]")
 
         def do_POST(self):
-            assert self.path.endswith("/Subscription")
-            self.rfile.read(int(self.headers["Content-Length"]))
+            assert self.path == "/mymedia.subscriptions.v1.SubscriptionsService/Execute"
+            assert self.headers["Authorization"] == "Bearer fixture-discovery"
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert request["action"] == "query"
+            query = json.loads(request["parametersJson"])["query"]
+            if query == "Labels":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"resultJson": json.dumps(["TMDB", "TMDB"])}).encode())
+                return
+            assert query == {"Seasons": "tmdb:42"}
             calls.append(self.path)
             if len(calls) == 8:
                 entered.set()
             release.wait(15)
-            info = {"id": 42, "seasons": [{"id": 101, "season_number": 1}]}
+            info = [1]
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -356,7 +366,8 @@ def check_saturated_arrivals(root, db):
             root, 1, MYMEDIA_SUBSCRIPTIONS_STATE=str(state), MYMEDIA_SUBSCRIPTION_PREFETCH="0",
             MYMEDIA_AUTO_IMPORT="0", MYMEDIA_AUTO_ORGANIZE="1", MYMEDIA_AUTO_CAPTION_REVIEW="0",
             MYMEDIA_METADATA_URL=f"http://127.0.0.1:{site.server_port}", MYMEDIA_METADATA_TOKEN="fixture",
-            MYMEDIA_METADATA_TMDB="1", MYMEDIA_VALKEY_URL="",
+            MYMEDIA_DISCOVERY_URL=f"http://127.0.0.1:{site.server_port}", MYMEDIA_DISCOVERY_TOKEN="fixture-discovery",
+            MYMEDIA_VALKEY_URL="",
             QB_URL=f"http://127.0.0.1:{site.server_port}", QB_USER="", QB_PASSWORD="",
         ) as api:
             config = dict(name="Arrivals", kind="movie", language="zh-CN", provider="local",
@@ -388,14 +399,18 @@ def check_saturated_arrivals(root, db):
                 assert [f.result() for f in futures] == [200] * 8
             target = area / "Movies" / fresh.name
             deadline = monotonic() + 25
-            while monotonic() < deadline and not target.exists():
+            # The rename precedes the plan commit. Scan idleness alone does
+            # not guarantee that the intake transaction has finished.
+            while True:
+                plans = db.execute(
+                    "SELECT status FROM mymedia.file_plan WHERE library_id=%s AND plan_scope='intake'", (lib,)
+                ).fetchall()
+                if (target.is_file() and plans == [("done",)]) or monotonic() >= deadline:
+                    break
                 sleep(.1)
             wait_for_idle_library(db, lib)
             assert identity(area / delivered.name)[0] == proof
             assert target.is_file()
-            plans = db.execute(
-                "SELECT status FROM mymedia.file_plan WHERE library_id=%s AND plan_scope='intake'", (lib,)
-            ).fetchall()
             assert plans == [("done",)], plans
             print("Saturated command queue preserved the exact receipt and organized only the new film")
 

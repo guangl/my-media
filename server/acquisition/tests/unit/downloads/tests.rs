@@ -1,6 +1,6 @@
 use super::{
-    INVALID, Qb, completed, control, digest, guard_start, info_bytes, magnet, remote, report,
-    selection, skip, status, submission_url, task, torrent_hash,
+    INVALID, Qb, Transfer, completed, control, digest, guard_start, info_bytes, magnet, remote,
+    report, selection, skip, status, submission_url, task, torrent_hash,
 };
 use crate::{
     Acquisition, Result, merge, now, s,
@@ -798,5 +798,74 @@ fn offline_and_rejected_requests_are_distinct_from_unknown_submissions() {
             };
             assert_eq!(transfer.qbittorrent(), Err("迅雷任务尚未确认"));
         });
+    });
+}
+
+#[test]
+fn rejected_upgrades_recheck_free_space_before_qb_fallback() {
+    mounted(|app, _| {
+        let qb = Qb::connect(1).unwrap();
+        with_env(
+            &[("XUNLEI_API_KEY", "test"), ("TEST_QUALITY_DISK", "1")],
+            || {
+                with_http(
+                    |req| {
+                        assert_eq!(req.url().path(), "/v1/tasks");
+                        reply(json!({"operation":{"status":"failed"}}))
+                    },
+                    || {
+                        for size in [0, 1024, 60u64 << 30] {
+                            let mut state = app.read();
+                            state["_upgrades"]["k"] = json!({
+                                "movieId":"k","kind":"movie","tag":format!("upgrade-{}", "a".repeat(32)),
+                                "_expected":HASH,"url":format!("magnet:?xt=urn:btih:{HASH}"),
+                                "_selectFeature":{"kind":"movie"},"version":{"size":size},
+                                "_xl":{"dest":"d","digest":HASH,"indices":[0]}
+                            });
+                            let transfer = Transfer {
+                                service: &app,
+                                state: &mut state,
+                                qb: &qb,
+                                section: "_upgrades",
+                                index: "k",
+                                payload: None,
+                            };
+                            if size > 1024 {
+                                assert!(matches!(
+                                    transfer.try_xunlei(),
+                                    Err("迅雷拒绝任务，等待可用下载器")
+                                ));
+                                assert!(state["_upgrades"]["k"].is_null());
+                            } else {
+                                assert!(transfer.try_xunlei().unwrap().is_some());
+                                assert!(state["_upgrades"]["k"]["_xl"].is_null());
+                                assert_eq!(state["_upgrades"]["k"]["_expected"], HASH);
+                            }
+                        }
+                    },
+                );
+            },
+        );
+        with_http(
+            |req| match req.url().path() {
+                "/api/torrent/rel_private.torrent" => raw(b"d4:infod7:privatei1eee".to_vec()),
+                "/api/v2/torrents/add" => raw("Ok."),
+                path => panic!("{path}"),
+            },
+            || {
+                let url = "https://anibt.net/api/torrent/rel_private.torrent";
+                let mut state = app.read();
+                qb.submit(
+                    &app,
+                    &mut state,
+                    "k",
+                    json!({"kind":"anime","movieId":"k","url":url}),
+                    &[],
+                )
+                .unwrap();
+                assert_eq!(state["_upgrades"]["k"]["url"], url);
+                assert!(state["_upgrades"]["k"]["_xl"].is_null());
+            },
+        );
     });
 }

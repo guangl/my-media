@@ -14,13 +14,10 @@ use diesel::{
 use diesel_async::{AsyncConnection, RunQueryDsl};
 pub(crate) use export::archive;
 use metadata_core::{CAST_FIELDS, OutputOptions};
+use metadata_providers::api::{Backend, Validate};
 use metadata_providers::folder;
 use metadata_providers::harvest::manual::Request;
 use metadata_providers::providers::media::MediaProvider;
-use metadata_providers::{
-    Catalog,
-    api::{Backend, Validate},
-};
 pub(super) use private::private_movie;
 pub(crate) use private::{private_flat_number, private_number_matches, private_organized_stem};
 use reqwest::Client;
@@ -45,6 +42,7 @@ mod tests;
 
 pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
+        .no_proxy()
         .user_agent("MyMedia/0.1 (home media library)")
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
@@ -160,19 +158,13 @@ async fn query(pool: &Db, sql: &str, v: &Value) -> Result<Value> {
 
 async fn matching_configured() -> bool {
     match endpoint() {
-        Ok(Some(service)) => service.matching_configured().await,
+        Ok(service) => service.matching_configured().await,
         _ => false,
     }
 }
 
 fn backend() -> Result<Backend> {
-    if let Some(endpoint) = endpoint()? {
-        return Ok(Backend::Remote(endpoint.clone()));
-    }
-    let catalog = Catalog::with_credentials(CLIENT.clone(), |source| {
-        source.managed_key().unwrap_or_default()
-    });
-    Ok(Backend::Local(Box::new(catalog)))
+    Ok(Backend::Remote(endpoint()?))
 }
 
 pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
@@ -238,7 +230,7 @@ pub(crate) async fn command(pool: &Db, mut v: Value) -> Result<Value> {
                 .search_options(suggest)
                 .map_err(|e| invalid(&e))?;
             item.request
-                .check(!ai || endpoint()?.is_some())
+                .check(!ai || endpoint().is_ok())
                 .map_err(|e| invalid(&e))?;
             let _permit = metadata_providers::source::NETWORK
                 .try_acquire()
@@ -262,10 +254,13 @@ async fn run(request: Value) -> std::result::Result<Value, String> {
 }
 
 pub(in crate::metadata) async fn step(pool: &Db, gate: &Mutex<()>) -> Result<bool> {
+    // A local export may finish offline. Leave queued online collection untouched.
+    let online = endpoint().is_ok();
     let guard = gate.lock().await;
     let mut conn = db::connection(pool).await?;
     let row = sql_query(include_str!("claim.sql"))
         .bind::<Bool, _>(resources::playback_active())
+        .bind::<Bool, _>(online)
         .get_result::<ValueRow>(&mut *conn)
         .await
         .optional()
@@ -281,8 +276,10 @@ pub(in crate::metadata) async fn step(pool: &Db, gate: &Mutex<()>) -> Result<boo
     if job["output"] == "pending" {
         let saved = tokio::time::timeout(Duration::from_secs(100), export::save(pool, &job)).await;
         let path = match saved {
-            Ok(Ok(path)) => path,
-            _ => "failed".to_owned(),
+            Ok(Ok(Some(path))) => path,
+            // The claim already advanced due by two minutes.
+            Ok(Ok(None)) | Err(_) => "pending".to_owned(),
+            Ok(Err(_)) => "failed".to_owned(),
         };
         sql_query(
             "UPDATE mymedia.harvest SET output=$3,claim=NULL WHERE id=$1::uuid AND claim=$2::uuid",

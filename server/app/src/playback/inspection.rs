@@ -4,7 +4,9 @@ use crate::{
     infrastructure::db::{self, Database, Result, invalid},
     infrastructure::telemetry,
     media::{
-        self, discs,
+        self,
+        bandwidth::{Input, Source},
+        discs,
         probe::{cached_tracks, persist_probe, probe_file},
     },
 };
@@ -84,11 +86,12 @@ pub(super) async fn reserve() -> Result<SemaphorePermit<'static>> {
 pub(super) async fn load(
     path: &str,
     fp: &str,
-    source: &str,
-    optical: bool,
+    reader: Option<&Input>,
 ) -> Result<(Value, Option<Bytes>)> {
-    if optical {
-        return Ok((inspect(source).await?, None));
+    if let Some(reader) = reader {
+        let raw = probe_source(Source::Reader(reader)).await?;
+        let info = serde_json::from_slice(&raw).map_err(|_| invalid("无法读取轨道"))?;
+        return Ok((info, None));
     }
     let cached = PROBE_CACHE.lock().unwrap().get(path, fp);
     if let Some(raw) = cached {
@@ -99,7 +102,7 @@ pub(super) async fn load(
     if let Some((info, raw)) = cached_tracks(path, version).await {
         return Ok((info, Some(Bytes::from(raw))));
     }
-    let raw = probe_bytes(source).await?;
+    let raw = probe_bytes(path).await?;
     let info = serde_json::from_slice(&raw).map_err(|_| invalid("无法读取轨道"))?;
     persist_probe(path, version, &raw).await;
     Ok((info, Some(raw)))
@@ -116,52 +119,69 @@ pub(crate) async fn warm_tracks(database: Arc<Database>) {
     }
     loop {
         tokio::time::sleep(Duration::from_secs(45)).await;
-        let Ok(pool) = database.ready().await else {
-            continue;
-        };
-        let Ok(mut conn) = db::connection(pool).await else {
-            continue;
-        };
-        let rows=sql_query("SELECT c.path, c.fingerprint FROM mymedia.catalog_item c
-      JOIN mymedia.library l ON l.id=c.library_id WHERE NOT l.retired AND l.kind IN ('anime','series','movie','documentary')
-      AND NOT c.root=ANY(l.unavailable) AND c.root=ANY(l.roots) AND NOT c.removed AND NOT c.held
-      AND c.problem='' AND c.missing_since IS NULL ORDER BY c.added_at DESC").load::<TupleRow>(&mut *conn).await;
-        drop(conn);
-        let Ok(rows) = rows else { continue };
-        for row in rows {
-            let Ok((path, fp)) = serde_json::from_value::<(String, String)>(row.data) else {
-                continue;
-            };
-            let Some((version, _)) = fp.rsplit_once(':') else {
-                continue;
-            };
-            if discs::image(&path)
-                || tokio::fs::try_exists(probe_file(&path, version))
-                    .await
-                    .unwrap_or(true)
-            {
-                continue;
-            }
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            while active() {
-                tokio::time::sleep(Duration::from_secs(15)).await
-            }
-            if media::same(&path, &fp)
-                && let Ok(bytes) = probe_bytes(&path).await
-                && media::same(&path, &fp)
-            {
-                persist_probe(&path, version, &bytes).await;
-            }
+        if warm_missing(&database).await {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
         }
-        tokio::time::sleep(Duration::from_secs(3600)).await;
     }
 }
+
+// A failed catalogue read retries on the short interval. A completed pass
+// backs off for an hour even if a particular file could not be inspected.
+async fn warm_missing(database: &Database) -> bool {
+    let Ok(pool) = database.ready().await else {
+        return false;
+    };
+    let Ok(mut conn) = db::connection(pool).await else {
+        return false;
+    };
+    let rows=sql_query("SELECT c.path, c.fingerprint FROM mymedia.catalog_item c
+  JOIN mymedia.library l ON l.id=c.library_id WHERE NOT l.retired AND l.kind IN ('anime','series','movie','documentary')
+  AND NOT c.root=ANY(l.unavailable) AND c.root=ANY(l.roots) AND NOT c.removed AND NOT c.held
+  AND c.problem='' AND c.missing_since IS NULL ORDER BY c.added_at DESC").load::<TupleRow>(&mut *conn).await;
+    drop(conn);
+    let Ok(rows) = rows else { return false };
+    for row in rows {
+        let Ok((path, fp)) = serde_json::from_value::<(String, String)>(row.data) else {
+            continue;
+        };
+        let Some((version, _)) = fp.rsplit_once(':') else {
+            continue;
+        };
+        if discs::image(&path)
+            || tokio::fs::try_exists(probe_file(&path, version))
+                .await
+                .unwrap_or(true)
+        {
+            continue;
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        while active() {
+            tokio::time::sleep(Duration::from_secs(15)).await
+        }
+        if media::same(&path, &fp)
+            && let Ok(bytes) = probe_bytes(&path).await
+            && media::same(&path, &fp)
+        {
+            persist_probe(&path, version, &bytes).await;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+#[path = "../../../tests/app/playback/inspection/tests.rs"]
+mod tests;
 
 pub(super) async fn inspect(path: &str) -> Result<Value> {
     serde_json::from_slice(&probe_bytes(path).await?).map_err(|_| invalid("无法读取轨道"))
 }
 
 pub(super) async fn probe_bytes(path: &str) -> Result<Bytes> {
+    probe_source(Source::File(path)).await
+}
+
+async fn probe_source(input: Source<'_>) -> Result<Bytes> {
+    let path = input.path();
     if Container::path(path).elementary() || media::hls::manifest(path) {
         return media::probe::inspect(path)
             .await
@@ -170,7 +190,7 @@ pub(super) async fn probe_bytes(path: &str) -> Result<Bytes> {
             .ok_or_else(|| invalid("无法读取视频轨道"));
     }
     let _guard = telemetry::Counter::enter(&telemetry::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,forced,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(input).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,forced,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {
@@ -213,11 +233,12 @@ pub(super) async fn duration(
 // A segment begins on an actual keyframe. No assumed byte/time mapping.
 pub(super) async fn boundaries(
     fp: &str,
-    path: &str,
+    input: Source<'_>,
     duration: f64,
     origin: f64,
 ) -> Result<(Vec<f64>, Option<matroska::Clusters>)> {
     let _guard = telemetry::Counter::enter(&telemetry::CHILDREN);
+    let path = input.path();
     let source = path.to_owned();
     let version = fp.rsplit_once(':').map_or(fp, |v| v.0).to_owned();
     if let Ok(Some(points)) =
@@ -227,7 +248,7 @@ pub(super) async fn boundaries(
         return Ok(points);
     }
     let bad = || invalid("无法读取关键帧索引");
-    let mut child = probe(path)
+    let mut child = probe(input)
         .args([
             "-select_streams",
             "V:0",

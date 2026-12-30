@@ -517,7 +517,8 @@ def main():
                 # A missing model mount must not strand the job. The next
                 # attempt will find an aligned local or downloaded subtitle.
                 MYMEDIA_WHISPER_MODEL=str(root / "offline-model.bin"),
-                MYMEDIA_SUBTITLE_MIRROR=base,
+                # Fallback-only deployments must also discover the mirror slots.
+                MYMEDIA_SUBTITLE_MIRROR="",
                 MYMEDIA_SUBTITLE_FALLBACK_MIRRORS=f"{base}/ {base}/limited {base}/backup {base}/unused",
                 MYMEDIA_TRANSLATION_URL=base,
                 MYMEDIA_TRANSLATION_TOKEN="fixture",

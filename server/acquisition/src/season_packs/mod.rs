@@ -1,7 +1,7 @@
+use crate::network::read;
 use crate::{Result, downloads, entries, num, releases, s, var};
 pub(crate) use backup::replacement;
 use manifest::INVALID;
-use mymedia_subscriptions::network::read;
 #[cfg(test)]
 use mymedia_subscriptions::season_packs::aliases;
 pub(crate) use mymedia_subscriptions::season_packs::enabled;
@@ -191,5 +191,5 @@ pub fn select(show: &Value, j: &Value, base: &Path, paths: &mut Vec<PathBuf>) ->
 }
 
 pub(crate) fn search(show: &Value) -> Result<Option<Value>> {
-    mymedia_subscriptions::season_packs::search(crate::gateways::sources(), show)
+    crate::discovery::pack(show)
 }

@@ -1,0 +1,16 @@
+[package]
+name = "mymedia-peers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+url = "2.5"
+base64 = "0.22"
+reqwest = {workspace=true,features=["blocking"]}
+http = "1"
+serde = {workspace=true, features=["derive"]}
+serde_json.workspace=true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

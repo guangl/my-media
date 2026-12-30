@@ -26,13 +26,6 @@ fn replacement_skips_partial_or_ineligible_seasons() {
     let state = json!({"status":{"s":{"aired":[1,2]}}});
     let check = |row, st| assert_eq!(replacement(&row, &st, "s", &[]), Ok(None));
     check(show(), state.clone());
-    with_env(
-        &[
-            ("VIDEO_SEASON_PACKS", "1"),
-            ("MYMEDIA_METADATA_URL", "https://example.test"),
-        ],
-        || check(show(), state.clone()),
-    );
     with_env(&[("VIDEO_SEASON_PACKS", "1")], || {
         check(json!({}), state.clone());
         let mut skipped = show();
@@ -67,6 +60,10 @@ fn replacement_tries_only_unreserved_sources_and_validates_every_manifest() {
             },
             || {
                 let result = replacement(&row, &state, "s", &tasks).unwrap().unwrap();
+                with_env(&[("MYMEDIA_METADATA_URL", "http://metadata:8789")], || {
+                    let with_metadata = replacement(&row, &state, "s", &tasks).unwrap();
+                    assert_eq!(with_metadata.as_ref(), Some(&result));
+                });
                 assert_eq!(result["_pack"]["digest"], digest);
                 assert_eq!(result["_episodes"], json!([1, 2]));
                 assert_eq!(result["size"], 2097152);

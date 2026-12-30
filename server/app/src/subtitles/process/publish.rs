@@ -29,6 +29,10 @@ use subtitle_core::Work;
 use subtitle_core::language;
 use subtitle_core::providers;
 
+#[cfg(test)]
+#[path = "../../../../tests/app/subtitles/process/publish/tests.rs"]
+mod tests;
+
 const BAD: &str = "无法写入独立外挂，请检查字幕目录的权限或文件冲突";
 const DATABASE: &str = "更新字幕索引失败";
 const CHANGED: &str = "文件、目标语言或核查状态变化，已停止写入";

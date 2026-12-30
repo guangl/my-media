@@ -1,5 +1,12 @@
 WITH gate AS MATERIALIZED (SELECT mymedia.in_window('metadata') AND mymedia.work_claim('metadata',$1) locked), due AS (
- SELECT h.id FROM mymedia.harvest h,gate WHERE gate.locked AND h.due<=now() AND (status IN ('queued','running') OR output='pending')
+ SELECT h.id FROM mymedia.harvest h,gate WHERE gate.locked AND h.due<=now()
+ AND (
+   ($2 AND status IN ('queued','running'))
+   OR (output='pending' AND (
+     $2 OR (export_poster IS NOT TRUE AND export_backdrop IS NOT TRUE
+            AND export_stills IS NOT TRUE AND coalesce(cardinality(export_portraits),0)=0)
+   ))
+ )
  ORDER BY h.due,h.created,h.id LIMIT 1 FOR UPDATE OF h SKIP LOCKED
 )
 UPDATE mymedia.harvest h SET status=CASE WHEN h.status='done' THEN 'done' ELSE 'running' END,claim=gen_random_uuid(),due=now()+interval '2 minutes'

@@ -340,7 +340,14 @@ fn releases_filter_personal_feeds_remap_episodes_and_preserve_source_indexes() {
         || {
             let (items, errors) = releases(&service, &show);
             assert_eq!(items[0]["ep"], 13);
-            assert_eq!(errors, ["来源 2 · 请先连接个人 RSS", "来源 3 · offline"]);
+            assert_eq!(
+                errors,
+                [
+                    "蜜柑 · offline",
+                    "来源 2 · 请先连接个人 RSS",
+                    "来源 3 · offline"
+                ]
+            );
             show["bgm"] = json!(0);
             assert_eq!(releases(&service, &show).0[0]["ep"], 13);
         },

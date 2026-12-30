@@ -19,11 +19,30 @@ import psycopg
 from harness import server, url, wait_for
 
 
+class MetadataProbe(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/mymedia.metadata.v1.MetadataService/Validate":
+            return self.send_error(404)
+        self.server.requests.append((self.headers.get("Authorization"),
+                                     self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(self.server.result)
+        self.send_header("Content-Type", "application/proto")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
 class Probe(BaseHTTPRequestHandler):
     def do_POST(self):
         assert self.path == "/api/v2/auth/login"
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         ok = form == {"username": ["tester"], "password": ["secret-value"]}
+        if getattr(self.server, "reject_login", False):
+            return self.send_error(401)
+        if ok and hasattr(self.server, "session"):
+            self.send_response(204)
+            self.send_header("Set-Cookie", self.server.session + "; Path=/")
+            self.end_headers()
+            return
         self.send_response(200 if ok else 401)
         if ok:
             self.send_header("Content-Length", "3")
@@ -50,8 +69,11 @@ class Probe(BaseHTTPRequestHandler):
             return
         ok = (
             self.path.startswith("/api/v2/torrents/info?filter=")
-            and self.headers.get("Cookie") == "SID=fixture" and not getattr(self.server, "denied", False)
+            and self.headers.get("Cookie") == getattr(self.server, "session", "SID=fixture")
+            and not getattr(self.server, "denied", False)
         )
+        if hasattr(self.server, "cookies"):
+            self.server.cookies.append(self.headers.get("Cookie"))
         self.send_response(200 if ok else 401)
         self.end_headers()
         if ok:
@@ -304,7 +326,9 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             assert sorted(pool.map(update, [{"theme":"dark"},{"theme":"light"}])) == [200,409]
         assert json.load(urlopen(address))["revision"] == 1
         assert update({"theme":"auto","columns":6}, 1) == 200
-        odd = {"theme": None, "columns": "auto", "tint": [], "font": {"family": "自定义"},
+        odd = {"motion": True, "posterTint": False, "blur": 0.75,
+               "sidebar": ["tasks", "movies"], "hidden": ["library"],
+               "theme": None, "columns": "auto", "tint": [], "font": {"family": "自定义"},
                "custom": {"quotes": 'a,"b"\\c', "nested": [None, {}, [], True, 1.25, "", ""]},
                "_extensions": ["client"]}
         assert update(odd, 2) == 200
@@ -327,9 +351,19 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert not (cache / "small").exists() and (cache / "link").exists()
         assert api("GetStatus")["scanLimit"] == 2
         reply = api("Services", dict(action="list"))
-        assert reply["services"] == [{"provider": "qbittorrent", "hasSecret": True}]
+        assert reply["services"] == [{"provider": name, "hasSecret": True} for name in ("qbittorrent", "integrations")]
         cfg = dict(provider="qbittorrent", endpoint="http://127.0.0.1:1", username="another", secret="wrong")
         api("Services", dict(cfg, action="test"))
+        for session in ("SID=fixture", "QBT_SID_host=fixture"):
+            mock.session = session
+            api("Services", dict(cfg, action="test"))
+        for session in ("SID=", "unrelated=fixture"):
+            mock.session = session
+            api("Services", dict(cfg, action="test"), 400)
+        del mock.session
+        mock.reject_login = True
+        api("Services", dict(cfg, action="test"), 400)
+        mock.reject_login = False
         for action in ("save", "verify_save", "remove"):
             api("Services", dict(cfg, action=action), 400)
         for retired in ("sublarr", "ani-rss", "redis", "valkey", "qbittorrent"):
@@ -341,7 +375,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         health = json.load(urlopen(diagnosis, timeout=10))
         assert health["services"][0]["ok"] and health["services"][0]["provider"] == "qbittorrent"
         assert "secret-value" not in json.dumps(health)
-        assert health["summary"]["providers"] == ["qbittorrent"]
+        assert sorted(health["summary"]["providers"]) == ["integrations", "qbittorrent"]
         assert any(e["category"] == "network" for e in health["logs"]["events"])
         lib = {"name": "电影", "kind": "movie", "language": "zh-CN", "roots": [str(a)]}
         api("CreateLibrary", dict(lib, language=""), 400)
@@ -360,10 +394,15 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         for invalid in [{"refreshDays": 3651}, {"globs": "["}]:
             api("ScanRules", {"libraryId": first, "action": "preview", **invalid}, 400)
         parent = wait_for(api, "completed")["id"]
+        # An expired protection session must be renewed by the integration
+        # service before the scan may trust the download list.
+        mock.session = "SID=renewed"
+        mock.cookies = []
         second = api(
             "CreateLibrary", dict(lib, name="剧集", kind="series", roots=[str(b)])
         )["id"]
         assert wait_for(api, "completed")["library"] == "剧集"
+        assert mock.cookies[:2] == ["SID=fixture", "SID=renewed"], mock.cookies
         background(api, db)
         db.execute("UPDATE mymedia.scan SET status='paused' WHERE id=%s", (parent,))
         child = api(
@@ -460,7 +499,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             "metadata-translation", "release", "inspector", "organizer", "subtitles", "apprise"]
     keys = {name: name.upper().replace("-", "_") for name in deps}
     managed = {f"MYMEDIA_{key}_URL": "http://127.0.0.1:1/private" for key in keys.values()}
-    managed.update({f"MYMEDIA_{keys[name]}_TOKEN": "private-fixture-token" for name in deps[:4]})
+    managed.update({f"MYMEDIA_{keys[name]}_TOKEN": "private-fixture-token" for name in [*deps[:3], "subtitles"]})
     with server(root, 1, MYMEDIA_VALKEY_URL="valkey://user:private@127.0.0.1:1/0",
                 MYMEDIA_TMDB_API_KEY="  private  ", MYMEDIA_BANGUMI_TOKEN="private", **managed) as api:
         rows = api("Services", {"action": "list"})["services"]
@@ -468,16 +507,37 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert len({r["provider"] for r in rows}) == len(rows)
         services = {r["provider"]: r for r in rows}
         assert "subscriptions" not in services
-        for name in [*deps, "tmdb", "bangumi", "valkey"]:
+        assert not {"tmdb", "bangumi"}.intersection(services)
+        for name in [*deps, "integrations", "valkey"]:
             row = services[name]
             assert not row.get("endpoint") and not row.get("username")
-            assert bool(row.get("hasSecret")) == (name not in deps[4:])
+            assert bool(row.get("hasSecret")) == (name not in ("inspector", "organizer"))
             api("Services", dict(action="save", provider=name, secret="override"), 400)
         summary = json.load(urlopen(api.base + "/manage/summary", timeout=5))
         assert sorted(summary["providers"]) == sorted(services)
-    with server(root, 1, MYMEDIA_VALKEY_URL="redis://127.0.0.1:1") as api:
-        api("Services", {"action": "valkey"}, 400)
-        assert not api("Services", {"action": "list"}).get("services")
+    with server(root, 1, MYMEDIA_VALKEY_URL="") as api:
+        for provider in ("qbittorrent", "tmdb", "unknown"):
+            api("Services", dict(action="test", provider=provider), 400)
+    for address in ("redis://127.0.0.1:1", "valkey://203.0.113.1:6379"):
+        with server(root, 1, MYMEDIA_VALKEY_URL=address) as api:
+            api("Services", {"action": "valkey"}, 400)
+            assert not api("Services", {"action": "list"}).get("services")
+
+    # Only the configured peer receives a credential probe. The browser cannot
+    # supply a different destination or change the token used for the RPC.
+    with ThreadingHTTPServer(("127.0.0.1", 0), MetadataProbe) as metadata:
+        token = secrets.token_hex(16)
+        metadata.requests = []
+        Thread(target=metadata.serve_forever, daemon=True).start()
+        with server(root, 1, MYMEDIA_METADATA_URL=f"http://127.0.0.1:{metadata.server_port}",
+                    MYMEDIA_METADATA_TOKEN=token) as api:
+            probe = dict(provider="tmdb", action="test", endpoint="http://127.0.0.1:1",
+                         secret="browser-override")
+            for result, status in [(200, 200), (503, 400), (401, 400)]:
+                metadata.result = result
+                api("Services", probe, status)
+            assert metadata.requests == [(f"Bearer {token}", b"\x0a\x04tmdb")] * 3
+        metadata.shutdown()
 
     def degraded(address):
         with server(root, 1, MYMEDIA_VALKEY_URL=address) as api:
@@ -496,6 +556,8 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
     degraded(address)
     if os.getenv("MYMEDIA_TEST_READONLY_VALKEY"):
         degraded(os.environ["MYMEDIA_TEST_READONLY_VALKEY"])
+        with server(root, 1, MYMEDIA_VALKEY_URL=os.environ["MYMEDIA_TEST_READONLY_VALKEY"]) as api:
+            api("Services", dict(action="test", provider="valkey"), 400)
     print("Operations OK: cache, services, cron, dependency, batch rollback, recovery")
     with ThreadingHTTPServer(("127.0.0.1", 0), Probe) as releases:
         Thread(target=releases.serve_forever, daemon=True).start()

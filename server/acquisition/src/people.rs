@@ -1,7 +1,8 @@
+use crate::discovery::{credits, people as search};
 use crate::{Acquisition, Result, entries, id, merge, model, now, num, remove, rows, s};
 #[cfg(test)]
 use mymedia_subscriptions::people::{PRIVATE_ERROR, private_works, profile_name};
-use mymedia_subscriptions::people::{credits, marker, name, search};
+use mymedia_subscriptions::people::{marker, name};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 fn seen(rule: &mut Value, m: &str) {
@@ -77,7 +78,7 @@ pub fn command(service: &Acquisition, b: &Value, automatic: bool) -> Result<Valu
         return Err("旧订阅已保留待迁移，请按电影名称重新搜索");
     }
     if op == "search" {
-        return search(crate::gateways::sources(), kind, &name(&b["q"])?);
+        return search(kind, &name(&b["q"])?);
     }
     if op == "refresh" && rule["enabled"] != true {
         return Err("人物订阅不存在或已暂停");
@@ -91,12 +92,7 @@ pub fn command(service: &Acquisition, b: &Value, automatic: bool) -> Result<Valu
         Value::Null
     };
     if matches!(op, "works" | "follow" | "refresh") {
-        match credits(
-            crate::gateways::sources(),
-            rule,
-            op == "refresh",
-            &mut aliases,
-        ) {
+        match credits(rule, op == "refresh", &mut aliases) {
             Ok(data) => {
                 (works, unique) = collect_works(data, rule, op, service.private);
             }

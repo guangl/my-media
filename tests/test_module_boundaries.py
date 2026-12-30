@@ -132,6 +132,25 @@ def verify_portable_workspace(directory):
 
 
 class ModuleBoundaries(unittest.TestCase):
+    def test_host_cannot_enable_direct_provider_transports(self):
+        server = ROOT / "server"
+        app = tomllib.loads((server / "app/Cargo.toml").read_text())
+        for package in ("metadata-providers", "subtitle-core", "mymedia-acquisition"):
+            self.assertIn("peer-only", app["dependencies"][package]["features"])
+        acquisition = tomllib.loads((server / "acquisition/Cargo.toml").read_text())
+        self.assertIn("mymedia-subscriptions/peer-only", acquisition["features"]["peer-only"])
+        transports = {
+            "app/src/infrastructure/rpc/mod.rs",
+            "app/src/infrastructure/translation_client/mod.rs",
+            "acquisition/src/discovery.rs",
+            "acquisition/src/gateways.rs",
+        }
+        for root in ("app/src", "acquisition/src"):
+            for file in (server / root).rglob("*.rs"):
+                self.assertNotIn("MYMEDIA_METADATA_TMDB", file.read_text(), str(file))
+                if file.relative_to(server).as_posix() not in transports:
+                    self.assertNotRegex(file.read_text(), r"\.send\(\s*\)|reqwest::(?:blocking::)?get\(", str(file))
+
     def test_acquisition_is_owned_by_the_host_without_a_second_worker(self):
         server = ROOT / "server"
         def manifest(package):

@@ -5,9 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+mymedia-peers = { path = "../crates/peers" }
 uuid = { version = "1", features = ["v4"] }
 translation-core = { path = "../translation/core" }
-mymedia-acquisition = { path = "../acquisition", default-features = false }
+mymedia-acquisition = { path = "../acquisition", default-features = false, features = ["peer-only"] }
 subscription-core = { path = "../subscriptions/core" }
 axum.workspace = true
 base64 = "0.23.1"
@@ -29,7 +30,7 @@ media-fingerprint-core = { path = "../crates/media-fingerprint-core" }
 media-format-core = { path = "../crates/media-format-core" }
 media-organizer-core = { path = "../organizer/core" }
 media-probe-core = { path = "../inspector/core" }
-metadata-providers = { path = "../metadata/providers" }
+metadata-providers = { path = "../metadata/providers", features = ["peer-only"] }
 metadata-core = { path = "../metadata/core" }
 mymedia-core = { path = "../crates/core" }
 notify = "9.0.1"
@@ -42,7 +43,7 @@ rustix = { version = "1.1.7", features = ["fs"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.11.3"
-subtitle-core = { path = "../subtitles/core", features = ["sources"] }
+subtitle-core = { path = "../subtitles/core", features = ["peer-only"] }
 tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["full"] }

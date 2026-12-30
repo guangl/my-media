@@ -8,7 +8,7 @@ use super::{
     duplicates::hash_contents,
     space::exclusive,
 };
-use crate::media::bandwidth::Input;
+use crate::media::bandwidth::{Input, Source};
 use crate::media::{self, version};
 
 use std::collections::HashSet;
@@ -378,7 +378,7 @@ async fn apportions_seek_reads_across_checks_of_the_same_library() {
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let read = async |input: &Input, range: &str| {
         let response = client
-            .get(&input.url)
+            .get(Source::Reader(input).path())
             .header("Range", range)
             .send()
             .await

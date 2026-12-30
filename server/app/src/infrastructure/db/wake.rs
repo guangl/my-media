@@ -1,5 +1,5 @@
-use super::Database;
-use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection};
+use super::{Database, transport};
+use diesel_async::SimpleAsyncConnection;
 use futures_util::StreamExt;
 use std::{
     path::PathBuf,
@@ -32,7 +32,7 @@ impl Wake {
     async fn listen(&self, url: &str) {
         // LISTEN is session scoped. Never borrow a worker connection for it.
         let Ok(Ok(mut connection)) =
-            timeout(Duration::from_secs(5), AsyncPgConnection::establish(url)).await
+            timeout(Duration::from_secs(5), transport::establish(url)).await
         else {
             return;
         };

@@ -1,23 +1,49 @@
 //! Only the host knows which peer services are enabled and owns their credentials.
 use crate::{Result, var};
-use mymedia_subscriptions::{
-    Sources,
-    network::{client, read},
-};
-use reqwest::{Url, blocking::RequestBuilder};
+#[cfg(test)]
+use mymedia_subscriptions::network::read;
+use mymedia_subscriptions::{Sources, network::client};
+#[cfg(test)]
+use reqwest::Url;
+use reqwest::blocking::RequestBuilder;
 use serde_json::{Value, json};
+
+#[cfg(not(test))]
+use std::io::Read;
+
+#[cfg(not(test))]
+fn read(req: RequestBuilder) -> Result<Value> {
+    let response = req.send().map_err(|_| "子服务暂时不可用")?;
+    if response.status() == 429 {
+        return Err("请求过于频繁，请稍后再试");
+    }
+    if !response.status().is_success() {
+        return Err("子服务请求失败");
+    }
+    let mut data = Vec::new();
+    response
+        .take(8388609)
+        .read_to_end(&mut data)
+        .map_err(|_| "子服务响应不完整")?;
+    if data.len() > 8388608 {
+        return Err("响应超限");
+    }
+    serde_json::from_slice(&data).map_err(|_| "子服务返回的资料格式无效")
+}
 
 pub(crate) fn sources() -> Sources {
     let enabled = !var("MYMEDIA_METADATA_URL").is_empty();
     Sources {
         metadata: enabled.then_some(remote),
-        tmdb: enabled && var("MYMEDIA_METADATA_TMDB") == "1",
         translate: (!var("MYMEDIA_TRANSLATION_URL").is_empty()).then_some(translate),
     }
 }
 
-fn rpc(base: &str, token: &str, method: &str) -> Option<RequestBuilder> {
+pub(super) fn rpc(base: &str, token: &str, method: &str) -> Option<RequestBuilder> {
+    #[cfg(test)]
     let url = Url::parse(base).ok()?;
+    #[cfg(not(test))]
+    let url = mymedia_peers::endpoint(base).ok()?;
     if token.is_empty()
         || !matches!(url.scheme(), "https" | "http")
         || !url.username().is_empty()

@@ -1,10 +1,16 @@
-use super::{bandwidth::Input, discs, files::File, hls, inspector};
+use super::{
+    bandwidth::{Input, Source},
+    discs,
+    files::File,
+    hls, inspector,
+};
 use crate::infrastructure::resources;
 use crate::infrastructure::telemetry;
 use media_format_core::{Container, Subtitle};
 use media_probe_core::report;
 use serde_json::Value;
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -49,7 +55,7 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
     if let Some(problem) = report::file_problem(f.bytes) {
         return (problem.into(), String::new(), 0., serde_json::json!({}));
     }
-    let Some(out) = inspect_with_budget(&f.path, quick).await else {
+    let Some(out) = inspect_with_budget(Source::File(&f.path), quick).await else {
         let reason = report::unreadable(hls::manifest(&f.path), discs::image(&f.path));
         return (reason.into(), String::new(), 0., serde_json::json!({}));
     };
@@ -99,14 +105,25 @@ async fn attempt(f: &File, music: bool, quick: bool) -> (String, String, f64, Va
 fn subtitles_ok(path: &Path) -> bool {
     for ext in Subtitle::TEXT_EXTENSIONS {
         let p = path.with_extension(ext);
-        if !p.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        let Ok(meta) = p.symlink_metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
             continue;
         }
-        let Ok(file) = std::fs::File::open(&p) else {
+        let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&p)
+        else {
             return false;
         };
         let mut data = vec![];
-        if file.take(262144).read_to_end(&mut data).is_err() {
+        if !file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && super::version(&m) == super::version(&meta))
+            || file.take(262144).read_to_end(&mut data).is_err()
+        {
             return false;
         }
         if !media_probe_core::subtitle_header(&data, Subtitle::path(&p) == Some(Subtitle::Styled)) {
@@ -123,10 +140,15 @@ pub(crate) fn limit_network_input(cmd: &mut tokio::process::Command) {
 }
 
 pub(crate) async fn inspect(path: &str) -> Option<std::process::Output> {
-    inspect_with_budget(path, false).await
+    inspect_source(Source::File(path)).await
 }
 
-async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Output> {
+pub(crate) async fn inspect_source(source: Source<'_>) -> Option<std::process::Output> {
+    inspect_with_budget(source, false).await
+}
+
+async fn inspect_with_budget(input: Source<'_>, quick: bool) -> Option<std::process::Output> {
+    let path = input.path();
     let _permit = PROBES.acquire().await.unwrap();
     let _child = resources::background_child(false).await;
     telemetry::PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -136,18 +158,19 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
     } else {
         None
     };
-    let path = if let Some(list) = &playlist {
-        &list.init.as_ref().unwrap_or(&list.segments[0]).path
+    let input = if let Some(list) = &playlist {
+        Source::File(&list.init.as_ref().unwrap_or(&list.segments[0]).path)
     } else if discs::image(path) {
         source = Input::optical(path, discs::title(path, 1).await?.layout.into())
             .await
             .ok()?;
-        &source.url
+        Source::Reader(&source)
     } else {
-        path
+        input
     };
+    let path = input.path();
     let mut cmd = tokio::process::Command::new("ffprobe");
-    if playlist.is_some() || path.starts_with("http://127.0.0.1:") {
+    if playlist.is_some() || matches!(input, Source::Reader(_)) {
         limit_network_input(&mut cmd);
     }
     if Container::path(path).elementary() {
@@ -168,7 +191,7 @@ async fn inspect_with_budget(path: &str, quick: bool) -> Option<std::process::Ou
         "-v",
         "error",
         "-protocol_whitelist",
-        if path.starts_with("http://127.0.0.1:") {"http,tcp"} else {"file"},
+        if matches!(input, Source::Reader(_)) {"http,tcp"} else {"file"},
         "-threads",
         "1",
         "-show_entries",
@@ -253,7 +276,7 @@ async fn dynamic_frames(path: &str) -> bool {
         source = reader;
         limit_network_input(&mut cmd);
         cmd.env("no_proxy", "127.0.0.1");
-        source.url.as_str()
+        Source::Reader(&source).path()
     } else {
         path
     };

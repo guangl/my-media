@@ -1,10 +1,11 @@
+use crate::discovery::personal;
+pub(crate) use crate::discovery::torrent;
 use crate::{
     Acquisition, Result, entries,
     model::{self, PERSONAL, matches},
     now, num, remove, rows, s, write_json,
 };
-pub(crate) use mymedia_subscriptions::feeds::torrent;
-use mymedia_subscriptions::feeds::{credentials, personal};
+use mymedia_subscriptions::feeds::credentials;
 #[cfg(test)]
 pub(crate) use mymedia_subscriptions::feeds::{episode, mikan, normalize, parse};
 use serde_json::{Value, json};
@@ -94,7 +95,7 @@ pub fn releases(service: &Acquisition, show: &Value) -> (Vec<Value>, Vec<String>
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         })
         .flatten();
-    mymedia_subscriptions::feeds::releases(personal.as_ref(), show)
+    crate::discovery::feeds(personal, show)
 }
 #[cfg(test)]
 #[path = "../tests/unit/feeds/tests.rs"]

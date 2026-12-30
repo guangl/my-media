@@ -115,10 +115,32 @@ async fn distinguishes_network_outages_from_invalid_data_and_refusals() {
                 )
             }),
         )
+        .route(
+            "/interrupted",
+            post(|| async {
+                (
+                    StatusCode::BAD_REQUEST,
+                    [("content-type", "application/json")],
+                    Body::from_stream(stream::pending::<Result<Vec<u8>, io::Error>>()),
+                )
+            }),
+        )
         .route("/gateway", post(|| async { StatusCode::BAD_GATEWAY }))
         .route("/slow", post(|| async { StatusCode::GATEWAY_TIMEOUT }));
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let input = LookupRequest::default();
+    for (method, token) in [("/malformed", "bad\nheader"), ("/interrupted", "")] {
+        let err = call_with::<_, LookupResponse>(
+            &base,
+            method,
+            &input,
+            token,
+            Duration::from_millis(400),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, (StatusCode::SERVICE_UNAVAILABLE, FAILED.into()));
+    }
     for path in ["/timeout", "/gateway", "/slow"] {
         let reply =
             call_with::<_, LookupResponse>(&base, path, &input, "", Duration::from_millis(250))

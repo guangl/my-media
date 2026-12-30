@@ -1202,12 +1202,14 @@ name = "mymedia-acquisition"
 version = "1.0.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "buffa",
  "chrono",
  "connectrpc",
  "connectrpc-build",
  "ferrous-opencc",
  "media-organizer-core",
+ "mymedia-peers",
  "mymedia-subscriptions",
  "regex",
  "reqwest",
@@ -1221,6 +1223,18 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "uuid",
+]
+
+[[package]]
+name = "mymedia-peers"
+version = "1.0.0-rc.38"
+dependencies = [
+ "base64 0.22.1",
+ "http",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

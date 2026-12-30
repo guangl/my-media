@@ -2,7 +2,7 @@ use super::Result;
 use crate::infrastructure::db::{self, Database, TextRow};
 use diesel::{sql_query, sql_types::Text};
 use diesel_async::{AsyncConnection, RunQueryDsl, SimpleAsyncConnection};
-use metadata_providers::mapping::{self, Archive};
+use metadata_providers::{mapping::Archive, transfer::Query};
 use serde_json::json;
 use std::{sync::Arc, time::Duration};
 
@@ -11,7 +11,11 @@ async fn refresh(pool: &db::Db) -> Result<()> {
         .get_result::<TextRow>(&mut *db::connection(pool).await.map_err(|_| "db")?)
         .await
         .map_err(|_| "revision")?;
-    let Some(Archive { revision, shows }) = mapping::archive(&old.data, &db::data()).await? else {
+    let Some(Archive { revision, shows }) = crate::metadata::endpoint()
+        .map_err(|_| "元数据服务不可用")?
+        .transfer(Query::Archive(old.data.clone()))
+        .await?
+    else {
         tracing::info!(revision = old.data, "番剧季度目录已核对，无需下载归档");
         return Ok(());
     };

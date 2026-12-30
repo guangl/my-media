@@ -1,5 +1,5 @@
 //! Prepare verified archive media in an isolated work directory.
-use crate::{Result, catalog, delivery, model::matches, num, rows, s, var};
+use crate::{Result, delivery, discovery, model::matches, num, rows, s, var};
 use ferrous_opencc::{OpenCC, config::BuiltinConfig};
 use regex::Regex;
 use serde_json::Value;
@@ -319,7 +319,7 @@ fn dvd(src: &Path, target: &Path, show: &Value, n: i64) -> Result<()> {
         return Err(CARD);
     }
     let mut refs = BTreeMap::new();
-    for (episode, title) in catalog::episode_names(crate::gateways::sources(), show)? {
+    for (episode, title) in discovery::episode_names(show)? {
         let name = clean(&title);
         if (3..=80).contains(&name.chars().count())
             && !name.chars().all(char::is_numeric)

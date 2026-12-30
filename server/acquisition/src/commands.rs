@@ -1,7 +1,7 @@
 use crate::{
-    Acquisition, Result, catalog, delivery, downloads, entries, feeds,
+    Acquisition, Result, delivery, discovery, downloads, entries, feeds,
     model::{self, busy},
-    now, num, people, project, quality, remove, rows, s, scheduler, var,
+    now, num, people, project, quality, remove, rows, s, scheduler,
 };
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ pub fn event(st: &mut Value, key: &str, msg: &str, notify: bool) {
     events.insert(0, json!({"at":now(),"text":text}));
     if send && now() - num(&st["notes"][&text]) > 86400 {
         st["notes"][&text] = json!(now());
-        if !var("WEBHOOK").is_empty() {
+        if crate::notifications::enabled() {
             st["outbox"].as_array_mut().unwrap().push(json!(text))
         }
     }
@@ -85,13 +85,9 @@ impl Acquisition {
             "state" => Ok(self.snapshot(b)),
             "collection" => self.collection(b),
             "previewDelete" => self.preview_delete(b),
-            "seasons" => {
-                Ok(json!({"seasons":catalog::seasons(crate::gateways::sources(), s(&b["ref"]))?}))
-            }
+            "seasons" => Ok(json!({"seasons":discovery::seasons(s(&b["ref"]))?})),
             "saveSeasons" => self.save_seasons(b),
-            "discover" => {
-                catalog::discover_with_calendar(crate::gateways::sources(), b, &|| self.weekly())
-            }
+            "discover" => discovery::discover(b, &|| self.weekly()),
             "subscribe" => self.subscribe(b),
             "torrent" => feeds::torrent(s(&b["source"]).trim()),
             "preview" => self.preview_show(key, b),
@@ -105,9 +101,9 @@ impl Acquisition {
         }
     }
     fn subscribe(&self, input: &Value) -> Result<Value> {
-        let mut show = catalog::original(crate::gateways::sources(), input)?;
+        let mut show = discovery::original(input)?;
         let seasons = if show["kind"] == "series" && input["season"].is_null() {
-            catalog::seasons(crate::gateways::sources(), s(&show["ref"]))?
+            discovery::seasons(s(&show["ref"]))?
         } else {
             vec![show["season"].as_i64().unwrap_or(1)]
         };
@@ -160,7 +156,7 @@ impl Acquisition {
         if b["show"]["kind"] != "series" {
             return Err("请选择电视剧");
         }
-        let numbers = catalog::seasons(crate::gateways::sources(), s(&b["show"]["ref"]))?;
+        let numbers = discovery::seasons(s(&b["show"]["ref"]))?;
         if numbers.is_empty() || b["seasons"] != json!(numbers) {
             return Err("季数已变化，请重新打开作品资料");
         }

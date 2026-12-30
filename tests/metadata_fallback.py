@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 import psycopg
 import translation_rpc
 from metadata_service import metadata_service
+from service_egress import TOKEN, peer
 from harness import server, url, wait_for, wait_for_idle_library
 
 MOVIES = {
@@ -120,7 +121,11 @@ class Provider(BaseHTTPRequestHandler):
                 self.server.calls.append(("wiki", title))
                 return self.reply({"query": {"search": [{"title": q} for q in WIKI.get(title, [])]}})
             assert query["action"] == ["wbgetentities"]
-            assert "zh-hant" in query["languages"][0] and query["sitefilter"] == ["enwiki"]
+            if self.headers["User-Agent"].startswith("MediaSubscriptions/"):
+                assert query["languages"] == ["zh-cn|zh-hans|zh|en|ja"]
+                assert query["props"] == ["labels|claims|descriptions"]
+            else:
+                assert "zh-hant" in query["languages"][0] and query["sitefilter"] == ["enwiki"]
             ids = query["ids"][0].split("|")
             self.server.calls.append(("entities", tuple(ids)))
             return self.reply({"entities": {qid: entity(qid) for qid in ids}})
@@ -252,9 +257,10 @@ def exercise(db, api, folder, fixture, remote):
         with urlopen(request, timeout=10) as response:
             return json.load(response)
 
-    # The remote metadata fixture also serves public discovery. Embedded
-    # discovery would contact the external provider directly.
+    # Search goes through the real discovery process, then metadata supplies details.
     if remote:
+        labels = subscription("state", {"compact": True})["sources"]
+        assert labels["movie"].startswith("Wikidata · ") and labels["series"].startswith("TVmaze · "), labels
         [result] = subscription("discover", {"kind": "movie", "q": "Moon"})
         assert result["ref"] == "wikidata:Q15", result
     details = subscription("details", {"kind": "movie", "ref": "wikidata:Q15"})
@@ -323,10 +329,12 @@ if __name__ == "__main__":
         Thread(target=fixture.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{fixture.server_port}"
         try:
-            with metadata_service(fixture.server_port) as metadata, server(
+            with peer("discovery", TOKEN=TOKEN, MYMEDIA_TEST_WIKI_PORT=str(fixture.server_port)) as discovery, metadata_service(fixture.server_port) as metadata, server(
                 root,
                 1,
                 **metadata,
+                MYMEDIA_DISCOVERY_URL=discovery, MYMEDIA_DISCOVERY_TOKEN=TOKEN,
+                MYMEDIA_METADATA_TMDB="1",  # Stale host setting cannot select a different source.
                 MYMEDIA_TMDB_API_KEY="" if metadata["MYMEDIA_METADATA_URL"] else "dummy",
                 MYMEDIA_FIXTURE_PORT=str(fixture.server_port),
                 MYMEDIA_SUBSCRIPTION_PREFETCH="1",

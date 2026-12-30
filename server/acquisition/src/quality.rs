@@ -1,4 +1,5 @@
 //! Catalogue-bound quality checks and recoverable replacements.
+use crate::discovery::quality_episode;
 use crate::{
     Acquisition, Result,
     delivery::{self, identity, probe},
@@ -6,7 +7,6 @@ use crate::{
     entries, feeds, id, merge, model, now, num, project, releases, remove, rows, s, xunlei,
 };
 use media_organizer_core::disk::delivery as disk;
-use mymedia_subscriptions::feeds::quality_episode;
 use regex::Regex;
 #[cfg(not(test))]
 use rustix::fs::statvfs;
@@ -554,7 +554,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
                 } else if anime {
                     "AniBT"
                 } else {
-                    releases::label()
+                    releases::INDEX
                 },
             );
             if show["kind"] == "av" {

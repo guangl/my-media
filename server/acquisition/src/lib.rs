@@ -2,7 +2,7 @@
 pub use anime::AnimeGuide;
 #[cfg(test)]
 use mymedia_subscriptions::support;
-use mymedia_subscriptions::{catalog, network, releases};
+use mymedia_subscriptions::{catalog, releases};
 pub use scheduler::{Offer, Round};
 use serde_json::Value;
 use state::write_json;
@@ -25,11 +25,13 @@ mod archive;
 mod collection;
 mod commands;
 mod delivery;
+mod discovery;
 mod downloads;
 mod feeds;
 mod gateways;
 mod migration;
 mod model;
+mod network;
 mod notifications;
 mod people;
 mod playback;
@@ -95,5 +97,5 @@ fn search(state: &Value, show: &mut Value) -> Result<Vec<Value>> {
     if show["kind"] == "av" {
         delivery::root("av")?;
     }
-    releases::search(crate::gateways::sources(), &snapshot::av_mode(state), show)
+    discovery::search(&snapshot::av_mode(state), show)
 }

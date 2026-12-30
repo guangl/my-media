@@ -38,7 +38,7 @@ async fn remote(url: &str, claim: &str) -> Option<(usize, String)> {
         let bytes = if let Some((size, name)) = tmdb_parts(url) {
             artwork::cached(size, name, false).await?
         } else {
-            cover(endpoint().ok()?, url).await?
+            cover(Some(&endpoint().ok()?), url).await?
         };
         let d = imagesize::blob_size(&bytes).ok()?;
         let image = poster::import_cover(bytes, claim).await?;

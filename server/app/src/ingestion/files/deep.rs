@@ -1,5 +1,5 @@
 use super::periodic;
-use crate::media::bandwidth::Input;
+use crate::media::bandwidth::{Input, Source};
 use crate::{
     infrastructure::db::ValueRow,
     infrastructure::db::{self, Result, invalid, offline},
@@ -165,9 +165,12 @@ async fn inspect(t: &Task, elapsed: &AtomicU64) -> std::io::Result<(&'static str
     } else {
         None
     };
-    let path = limited.as_ref().map_or(t.path.as_str(), |i| i.url.as_str());
+    let source = limited
+        .as_ref()
+        .map_or(Source::File(&t.path), Source::Reader);
+    let path = source.path();
     let mut found = Vec::new();
-    if let Some(output) = media::probe::inspect(path).await
+    if let Some(output) = media::probe::inspect_source(source).await
         && output.status.success()
         && let Ok(data) = serde_json::from_slice::<Value>(&output.stdout)
         && let Some(finding) = sync_finding(&data)

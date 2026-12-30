@@ -13,9 +13,12 @@ license = "Apache-2.0"
 publish = false
 
 [features]
+peer-only = ["mymedia-subscriptions/peer-only"]
 fixtures = ["mymedia-subscriptions/fixtures"]
 
 [dependencies]
+base64 = "0.22"
+mymedia-peers = { path = "../crates/peers" }
 mymedia-subscriptions = { path = "../subscriptions" }
 subscription-core = { path = "../subscriptions/core" }
 media-organizer-core = { path = "../organizer/core" }

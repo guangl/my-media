@@ -21,7 +21,13 @@ pub(super) mod snapshot;
 pub(super) struct Local;
 impl Storage for Local {
     fn pacing() -> Arc<Pacing> {
-        static PACING: LazyLock<Arc<Pacing>> = LazyLock::new(Arc::default);
+        static PACING: LazyLock<Arc<Pacing>> = LazyLock::new(|| {
+            Arc::new(Pacing::default().with_peer(|| {
+                let url =
+                    mymedia_peers::endpoint(&super::setting("MYMEDIA_SUBTITLES_URL")?).ok()?;
+                Some((url.into(), super::setting("MYMEDIA_SUBTITLES_TOKEN")?))
+            }))
+        });
         PACING.clone()
     }
     fn setting(key: &str) -> Option<String> {

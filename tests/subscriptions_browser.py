@@ -42,7 +42,7 @@ def check_subscriptions(page, address):
                 jobs["first"]["state"] = {
                     "stop": "stoppedDL", "startTask": "异常", "retry": "downloading"
                 }[action]
-            route.fulfill(json={})
+            route.fulfill(content_type="application/json", body="{}")
 
     pattern = "**/api/subscriptions/*"
     page.route(pattern, fixture)

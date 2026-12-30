@@ -1,10 +1,13 @@
 use super::captions::{chinese, embedded, index, partial};
 use super::files::File;
-use super::probe::{cached_tracks, complete_tracks, embedded_tracks, persist_probe, probe_file};
+use super::probe::{
+    TRANSIENT, cached_tracks, complete_tracks, embedded_tracks, missing_video_details,
+    persist_probe, probe, probe_file,
+};
 use super::sidecars::{available, discover};
 use super::{file_version, same};
 use serde_json::json;
-use std::fs;
+use std::{env, fs, os::unix::fs::symlink};
 use subtitle_core::language;
 use tempfile::tempdir;
 
@@ -223,7 +226,10 @@ async fn embedded_tracks_reuse_only_the_current_file_and_complete_subtitle_flags
     fs::write(&file, b"replacement video").unwrap();
     assert!(!same(path, &fingerprint));
     assert!(embedded_tracks(path, &fingerprint).await.is_none());
+    assert!(missing_video_details(path, &fingerprint).await.is_none());
     fs::remove_file(probe_file(path, &version)).unwrap();
+    persist_probe(path, &version, &vec![0; 256 * 1024 + 1]).await;
+    assert!(!probe_file(path, &version).exists());
     for flag in ["forced", "comment", "hearing_impaired"] {
         let value = probe["streams"][1]["disposition"][flag].take();
         assert!(!complete_tracks(&probe));
@@ -232,4 +238,28 @@ async fn embedded_tracks_reuse_only_the_current_file_and_complete_subtitle_flags
     probe["streams"].as_array_mut().unwrap().pop();
     assert!(complete_tracks(&probe));
     assert!(!complete_tracks(&json!({"streams":[]})));
+}
+
+#[tokio::test]
+#[ignore = "requires the loopback inspector and AVC sample in tests/host_regressions.py"]
+async fn retries_invalid_inspector_reports_without_caching_or_following_subtitle_links() {
+    let path = env::var("MYMEDIA_TEST_AVC").unwrap();
+    let meta = fs::metadata(&path).unwrap();
+    let version = file_version(path.as_ref(), &meta);
+    let file = File {
+        path: path.clone(),
+        version: version.clone(),
+        bytes: meta.len(),
+    };
+    let subtitle = std::path::Path::new(&path).with_extension("srt");
+    fs::write(&subtitle, "not a subtitle").unwrap();
+    assert_eq!(probe(&file, false).await.0, TRANSIENT);
+    assert!(!probe_file(&path, &version).exists());
+    fs::remove_file(&subtitle).unwrap();
+    symlink(&path, &subtitle).unwrap();
+    let info = missing_video_details(&path, &format!("{version}:0"))
+        .await
+        .unwrap();
+    assert_eq!(info["fileBytes"], meta.len());
+    assert_eq!(info["video"], "h264");
 }

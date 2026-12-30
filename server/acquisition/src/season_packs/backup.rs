@@ -1,6 +1,5 @@
 //! The host selects missing episodes and excludes all owned transfers.
-use crate::{Result, entries, num, releases, rows, s, var};
-use mymedia_subscriptions::season_packs::backup;
+use crate::{Result, entries, num, releases, rows, s};
 #[cfg(test)]
 use mymedia_subscriptions::season_packs::backup::candidates;
 use serde_json::{Value, json};
@@ -12,7 +11,6 @@ pub fn replacement(show: &Value, st: &Value, key: &str, tasks: &[Value]) -> Resu
         return Ok(None);
     };
     if !super::enabled()
-        || !var("MYMEDIA_METADATA_URL").is_empty()
         || !rows(&show["skip"]).is_empty()
         || !rows(&st["status"][key]["aired"])
             .iter()
@@ -34,7 +32,7 @@ pub fn replacement(show: &Value, st: &Value, key: &str, tasks: &[Value]) -> Resu
         .chain(entries(&st["jobs"]).map(|(_, j)| s(&j["_expected"])))
         .map(str::to_ascii_lowercase)
         .collect();
-    let Some((url, pack)) = backup::search(show, id, excluded)? else {
+    let Some((url, pack)) = crate::discovery::alternative(show, id, excluded)? else {
         return Ok(None);
     };
     let mut row = json!({"n":first,"url":url,"score":releases::rank(s(&pack["root"])),"_pack":pack,"_episodes":missing});

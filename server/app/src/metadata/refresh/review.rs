@@ -1,6 +1,6 @@
 //! A daily name review is independent of each movie's refresh interval.
 //! Save evidence before publishing so a crash or a busy item can be replayed.
-use super::super::harvest::CLIENT;
+use super::super::endpoint;
 use super::translation::enabled;
 use crate::infrastructure::db::{self, Database, Result, ValueRow, offline};
 use crate::library::actresses::{self, review_path, saved};
@@ -10,6 +10,7 @@ use diesel::{
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
 use metadata_providers::av::credits::{CreditNames, Evidence};
+use metadata_providers::transfer::Query;
 use serde_json::Value;
 use std::{
     io::{ErrorKind, Write},
@@ -105,7 +106,10 @@ async fn run(pool: &db::Db) -> Result<bool> {
             Err(e) => return Err(offline(e)),
         };
         if roster.is_none() {
-            let (found, ok) = Evidence::discover(&CLIENT).await;
+            let (found, ok) = endpoint()?
+                .transfer(Query::Evidence)
+                .await
+                .map_err(offline)?;
             roster = Some(found);
             complete = ok;
         }

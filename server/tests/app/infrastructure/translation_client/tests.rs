@@ -8,7 +8,10 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
     routing::post,
 };
-use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
 use buffa::Message;
 use reqwest::{Client, Method, header::AUTHORIZATION};
 use serde_json::{Value, json};
@@ -402,9 +405,14 @@ async fn handles_bounded_responses_and_preserves_missing_metadata() {
     )
     .unwrap();
     let app = Router::new().route(
-        "/custom",
-        post(|Json(body): Json<Value>| async move {
-            match body["texts"][0].as_str() {
+        "/mymedia.integrations.v1.IntegrationsService/Execute",
+        post(|Json(input): Json<Value>| async move {
+            assert_eq!(input["operation"], "custom");
+            let body: Value = serde_json::from_slice(
+                &STANDARD.decode(input["payload"].as_str().unwrap()).unwrap(),
+            )
+            .unwrap();
+            let (status, Json(response)) = match body["texts"][0].as_str() {
                 Some("quota") => (
                     StatusCode::BAD_GATEWAY,
                     Json(json!({"error":{"code":"provider_quota","retryable":false}})),
@@ -419,7 +427,8 @@ async fn handles_bounded_responses_and_preserves_missing_metadata() {
                 ),
                 Some("count") => (StatusCode::OK, Json(json!({"translations":[]}))),
                 _ => (StatusCode::OK, Json(json!({"translations":[null]}))),
-            }
+            };
+            Json(json!({"status":status.as_u16(),"payload":STANDARD.encode(response.to_string())}))
         }),
     );
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -462,7 +471,10 @@ fn sends_authenticated_requests_under_the_configured_prefix() {
             subtitle,
             ..Request::default()
         };
-        let post = endpoint.post(&client, &request).build().unwrap();
+        let post = endpoint
+            .post(&client, &request, endpoint.url.clone())
+            .build()
+            .unwrap();
         assert_eq!(post.method(), Method::POST);
         assert_eq!(
             post.url().as_str(),
@@ -574,5 +586,30 @@ fn typed_translation_errors_preserve_safe_details_and_honor_vetoes() {
     ] {
         let body = json!({"code":"unavailable","details":details}).to_string();
         assert!(!Failure::rpc(502, body.as_bytes()).retryable);
+    }
+}
+
+#[tokio::test]
+async fn transport_failures_distinguish_timeout_refusal_and_invalid_requests() {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/private-path", listener.local_addr().unwrap());
+    let timeout = client
+        .get(&url)
+        .timeout(Duration::from_millis(80))
+        .send()
+        .await
+        .unwrap_err();
+    drop(listener);
+    let refused = client.get(&url).send().await.unwrap_err();
+    let invalid = client.get("invalid").send().await.unwrap_err();
+    for (error, code) in [
+        (timeout, "timeout"),
+        (refused, "connect"),
+        (invalid, "interrupted"),
+    ] {
+        let failure = json!(Failure::transport(error));
+        assert_eq!(failure["code"], code);
+        assert!(!failure.to_string().contains("private-path"));
     }
 }

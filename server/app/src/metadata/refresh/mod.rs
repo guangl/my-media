@@ -82,11 +82,17 @@ async fn stale(pool: &db::Db, job: &Job) -> Result<()> {
 }
 
 async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
+    // Local artwork and probes need no peer. Leave other jobs queued without
+    // spending retry attempts while the metadata endpoint is unavailable.
+    let remote = super::endpoint().is_ok();
     let guard = gate.lock().await;
     let row=db::connection(pool).await?.transaction::<_,diesel::result::Error,_>(async |conn|{
     let mut rows=sql_query(db::projection::render("WITH gate AS MATERIALIZED (SELECT mymedia.in_window('metadata') AND mymedia.work_claim('metadata',$1) locked), due AS (
       SELECT c.id FROM mymedia.catalog_item c JOIN mymedia.library l ON l.id=c.library_id,gate
-      WHERE gate.locked AND NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
+      WHERE gate.locked AND ($2 OR c.provider='local' OR
+         (c.provider='auto' AND c.external_id='' AND c.note=''
+          AND NOT c.force_refresh AND c.refresh_failures=0))
+      AND NOT removed AND missing_since IS NULL AND problem='' AND NOT (root=ANY(l.unavailable))
       AND c.note<>@{pending_intake} AND refresh_at<=now() AND (claim IS NULL OR claimed_until<now())
       ORDER BY refresh_priority DESC,refresh_at,c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED), claimed AS (
       UPDATE mymedia.catalog_item c SET claim=gen_random_uuid(),claimed_until=now()+interval '2 minutes'
@@ -104,7 +110,7 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
       FROM claimed LEFT JOIN mymedia.anime_identification a ON a.item_id=claimed.id AND a.fingerprint=claimed.fingerprint
       LEFT JOIN mymedia.anime_episode e ON e.bangumi_episode=a.bangumi_episode
       LEFT JOIN mymedia.episode_target t ON t.bangumi_episode=e.bangumi_episode ORDER BY t.position"))
-      .bind::<Bool,_>(resources::playback_active()).load::<ValueRow>(conn).await?;
+      .bind::<Bool,_>(resources::playback_active()).bind::<Bool,_>(remote).load::<ValueRow>(conn).await?;
       if let Some(first)=rows.first_mut(){
           db::catalog::load(conn,std::slice::from_mut(first)).await?;
           let id=first.data["id"].as_str().unwrap();
@@ -150,6 +156,12 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         id: &j.id,
         claim: &j.claim,
     };
+    // A new or replaced automatic item can collect local artwork on its first pass.
+    // Keep its automatic binding and the usual daily unmatched retry.
+    let local_pass = !remote && j.provider == "auto";
+    if local_pass {
+        j.input.provider = "local".into();
+    }
     let Outcome {
         id,
         note,
@@ -159,6 +171,12 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
         public_artwork,
         translation_permit,
     } = run(&host, &artwork, &mut j.input, &j.thumbnail).await;
+    let (note, days) = if local_pass {
+        j.input.provider = "auto".into();
+        ("等待元数据服务".to_owned(), 1)
+    } else {
+        (note, days)
+    };
     if public_artwork {
         super::artwork::persist(&j.fields).await;
     }
@@ -247,7 +265,9 @@ async fn refresh(pool: &db::Db, gate: &Mutex<()>) -> Result<bool> {
 
 pub async fn worker(database: Arc<Database>, shutdown: watch::Receiver<()>) {
     let mut workers = tokio::task::JoinSet::new();
-    workers.spawn(review::worker(database.clone(), shutdown.clone()));
+    if crate::infrastructure::services::metadata_configured() {
+        workers.spawn(review::worker(database.clone(), shutdown.clone()));
+    }
     // Both queues use the same nonblocking PostgreSQL advisory lock. Avoid
     // treating contention between our own workers as an empty queue.
     let claim_gate = Arc::new(Mutex::new(()));

@@ -1,7 +1,9 @@
-use super::Local;
+use super::{Local, prepare};
+use crate::library::prefetch::Work;
 use crate::{media::version, subtitles::Task};
 use serde_json::json;
 use std::{env, fs, path::Path, process::Command, thread};
+use subtitle_core::discovery::Storage;
 use subtitle_core::discovery::subtitlecat::{identifier, opt_in, pages};
 
 use tempfile::{tempdir, tempdir_in};
@@ -140,4 +142,46 @@ fn private_requests_require_independent_consent_a_marked_root_and_the_current_fi
     task.auto_fill = true;
     fs::write(&path, b"replaced file").unwrap();
     assert!(!opt_in(&task));
+}
+
+#[tokio::test]
+async fn subtitle_preparation_respects_opt_in_and_candidate_limits() {
+    const CHILD: &str = "MYMEDIA_SUBTITLE_STORAGE_TEST";
+    let Some(root) = env::var_os(CHILD) else {
+        let tmp = tempdir().unwrap();
+        assert!(
+            Command::new(env::current_exe().unwrap())
+                .args(["--exact", thread::current().name().unwrap()])
+                .env(CHILD, tmp.path())
+                .env("MYMEDIA_DATA_DIR", tmp.path())
+                .env("MYMEDIA_SUBSCRIPTION_PREFETCH", "1")
+                .env("MYMEDIA_PRIVATE_AUTO_CAPTIONS", "0")
+                .env("MYMEDIA_AUTO_SUBTITLE_SOURCES", "0")
+                .env_remove("MYMEDIA_TRANSLATION_URL")
+                .env_remove("MYMEDIA_TRANSLATION_TOKEN")
+                .status()
+                .unwrap()
+                .success()
+        );
+        return;
+    };
+    let root = root.to_str().unwrap();
+    let w = Work {
+        kind: "movie".into(),
+        provider: "tmdb".into(),
+        id: "42".into(),
+        library: "lib".into(),
+        automatic: true,
+        language: "zh-CN".into(),
+        season: 0,
+        root: root.into(),
+    };
+    assert_eq!(prepare(&w, None, 0).await.unwrap(), "未开启在线字幕");
+    assert!(!Local::private_enabled(root));
+    let meta = fs::metadata(root).unwrap();
+    assert_eq!(Local::version(&meta), version(&meta));
+    Local::store("scoped", b"subtitle").await.unwrap();
+    assert_eq!(Local::read("scoped", 8).await.unwrap(), b"subtitle");
+    assert!(Local::read("scoped", 7).await.is_none());
+    assert!(Local::translate(root, &w.language, &mut []).await.is_err());
 }

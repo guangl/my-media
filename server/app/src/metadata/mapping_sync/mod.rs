@@ -5,7 +5,10 @@ use diesel::{
     sql_types::{Bool, Integer, Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
-use metadata_providers::mapping::{self, Snapshot};
+use metadata_providers::{
+    mapping::{self, Snapshot},
+    transfer::Query,
+};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -94,7 +97,11 @@ async fn sync(database: &Database, pool: &db::Db) -> Result<()> {
         .get_result::<TextRow>(&mut *db::connection(pool).await.map_err(|_| "pool")?)
         .await.map_err(|_| "read revision")?;
     let started = Instant::now();
-    if let Some(snapshot) = mapping::snapshot(&current.data).await? {
+    if let Some(snapshot) = super::endpoint()
+        .map_err(|_| "元数据服务不可用")?
+        .transfer(Query::Snapshot(current.data))
+        .await?
+    {
         publish(database, snapshot, started)
             .await
             .map_err(|error| {

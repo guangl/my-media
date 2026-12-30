@@ -85,12 +85,15 @@ fn public_hash(job: &Value) -> Option<String> {
 }
 
 fn request(method: Method, path: &str, key: &str, body: Value) -> Result<Value> {
-    let token = var("XUNLEI_API_KEY");
+    #[cfg(test)]
+    let (base, token) = ("http://xunlei-api:8080", var("XUNLEI_API_KEY"));
+    #[cfg(not(test))]
+    let (base, token) = mymedia_peers::integration("xunlei")?;
     if token.is_empty() {
         return Err(ERROR);
     }
     let mut req = network::client()
-        .request(method, format!("http://xunlei-api:8080/v1/{path}"))
+        .request(method, format!("{base}/v1/{path}"))
         .bearer_auth(token);
     if key.is_empty() {
         req = req.timeout(Duration::from_secs(6));

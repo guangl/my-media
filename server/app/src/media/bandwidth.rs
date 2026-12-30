@@ -35,8 +35,25 @@ fn shared(library: &str) -> Arc<Clock> {
     clock
 }
 
+// Only a running local reader can authorize HTTP in a media subprocess.
+// A caller-provided filename never grants access to a network protocol.
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    File(&'a str),
+    Reader(&'a Input),
+}
+
+impl<'a> Source<'a> {
+    pub(crate) fn path(self) -> &'a str {
+        match self {
+            Self::File(path) => path,
+            Self::Reader(input) => &input.url,
+        }
+    }
+}
+
 pub(crate) struct Input {
-    pub url: String,
+    url: String,
     listener: JoinHandle<()>,
 }
 impl Drop for Input {

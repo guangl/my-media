@@ -1,4 +1,4 @@
-"""Exercise the standalone service against the exact same sources as embedded queries."""
+"""Run the real standalone service against loopback-only providers."""
 
 import os
 import secrets
@@ -14,11 +14,8 @@ from urllib.request import urlopen
 @contextmanager
 def metadata_service(fixture_port, **model):
     binary = os.getenv("MYMEDIA_TEST_METADATA_BIN")
-    if model and not binary:
-        binary = Path(__file__).resolve().parents[1] / "server/metadata/target/debug/mymedia-metadata"
     if not binary:
-        yield {"MYMEDIA_METADATA_URL": "", "MYMEDIA_METADATA_TOKEN": ""}
-        return
+        binary = Path(__file__).resolve().parents[1] / "server/metadata/target/debug/mymedia-metadata"
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         bind = f"127.0.0.1:{sock.getsockname()[1]}"
@@ -29,6 +26,7 @@ def metadata_service(fixture_port, **model):
         **model,
         MYMEDIA_BIND=bind,
         MYMEDIA_FIXTURE_PORT=str(fixture_port),
+        MYMEDIA_MAPPING_FIXTURE_PORT=str(fixture_port),
         MYMEDIA_METADATA_TOKEN=token,
         MYMEDIA_TMDB_API_KEY="fixture",
         MYMEDIA_BANGUMI_TOKEN="fixture",

@@ -312,7 +312,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_text("PostgreSQL 查询成功").wait_for()
         assert not page.locator("#services, #notifications").count()
         assert page.locator("details.serviceCard").count() == 1
-        review.get_by_text("已配置服务 · apprise").wait_for()
+        review.get_by_text("已配置服务 · integrations、apprise").wait_for()
         page.get_by_role("link",name="媒体库",exact=True).click()
         lang = page.get_by_role("combobox",name="元数据语言")
         assert lang.input_value()=="简体中文（中国大陆）"
@@ -586,7 +586,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.goto(api.base + "/setup")
         with page.expect_response("**/mymedia.v1.SystemService/ListTasks") as response:
             page.get_by_text("扫描计划").click()
-        response.value.finished()
+        assert response.value.ok
+        response.value.body()
         assert not page.get_by_text("优先级",exact=False).count()
         assert not page.get_by_text("手动扫描的前置任务").count()
         assert not page.get_by_text("按条件扫描").count()
@@ -618,7 +619,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
                     MYMEDIA_QBITTORRENT_USERNAME="fixture-user",
                     MYMEDIA_QBITTORRENT_PASSWORD=" fixture-password ") as api:
             services = api("Services", {"action":"list"})["services"]
-            for provider in ("tmdb", "bangumi", "qbittorrent"):
+            assert not any(s["provider"] in ("tmdb", "bangumi") for s in services)
+            for provider in ("metadata", "integrations", "qbittorrent"):
                 entries = [s for s in services if s["provider"] == provider]
                 assert len(entries) == 1 and entries[0]["hasSecret"] and not entries[0].get("endpoint")
                 for action in ("remove","save","verify_save"):
@@ -632,7 +634,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.set_default_timeout(8000)
             page.goto(api.base + "/setup")
             page.get_by_role("link",name="设置",exact=True).click()
-            page.locator("#review").get_by_text("已配置服务 · tmdb、bangumi、qbittorrent", exact=False).wait_for()
+            providers = "、".join(s["provider"] for s in services)
+            page.locator("#review").get_by_text("已配置服务 · " + providers, exact=True).wait_for()
             assert not page.locator("#services, #notifications").count()
             assert "fixture-" not in page.locator("#review").inner_text()
             qb.login_page = True

@@ -1,4 +1,10 @@
-use crate::{infrastructure::db, infrastructure::db::ValueRow, system::System};
+use crate::{
+    infrastructure::{
+        db::{self, ValueRow},
+        services::metadata_configured,
+    },
+    system::System,
+};
 use axum::{
     Json,
     extract::{Query, State},
@@ -77,6 +83,9 @@ fn error(e: connectrpc::ConnectError) -> (StatusCode, String) {
 }
 pub(super) async fn write(State(s): State<Arc<System>>, Json(input): Json<Value>) -> Response {
     let action = input["action"].as_str().unwrap_or_default();
+    if matches!(action, "sync" | "ratings") && !metadata_configured() {
+        return Err(error(db::invalid("未配置元数据服务，无法调度同步")));
+    }
     let sql=match input["action"].as_str(){
  Some("sync") if std::env::var("MYMEDIA_ANIME_SYNC").as_deref()!=Ok("0")=>"UPDATE mymedia.maintenance SET sync_due=now()",
  Some("ratings") if std::env::var("MYMEDIA_IMDB_SYNC").as_deref()!=Ok("0")=>"UPDATE mymedia.maintenance SET ratings_due=now() WHERE EXISTS(SELECT FROM mymedia.catalog_identifier x JOIN mymedia.catalog_item c ON c.id=x.item_id WHERE NOT c.removed AND x.provider=@{ratings} AND x.external_id ~ @{rating_id})",

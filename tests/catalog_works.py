@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -43,6 +44,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         assert api("Catalog", query).get("pending", 0) == before.get("pending", 0)
         missing = dict(query, criteria=[dict(key="gaps", value="yes")])
         complete = dict(query, criteria=[dict(key="gaps", value="no")])
+        api("Catalog", dict(libraryId=lib, episodeIndex=True), 400)
+        api("Catalog", dict(libraryId=lib, episodeAnchor=str(due)), 400)
+        assert not api("Catalog", dict(allLibraries=True, query="系列",
+                                       criteria=missing["criteria"])).get("items")
         assert not api("Catalog", missing).get("items")
         assert api("Catalog", complete)["total"] == 65
         with urlopen(api.base + "/manage/summary") as response:
@@ -100,6 +105,25 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         # A deleted or stale cursor must keep the global totals but return no page.
         past = api("Catalog", dict(query, after=lib + "/absent"))
         assert past["total"] == 65 and not past.get("items") and not past.get("next")
+        priority = api.base + "/manage/prioritize/" + lib
+
+        def prioritize(key):
+            request = Request(priority, json.dumps(key).encode(), {"Content-Type": "application/json"})
+            with urlopen(request, timeout=5) as response:
+                return json.load(response)
+
+        assert prioritize(work["workKey"]) == 0
+        for bad in [priority, api.base + "/manage/catalog-filters/invalid"]:
+            try:
+                if bad == priority:
+                    prioritize("another-library/tmdb-123")
+                else:
+                    urlopen(bad, timeout=5).close()
+            except HTTPError as error:
+                assert error.code == 400
+            else:
+                raise AssertionError("accepted an invalid library or work")
+
         filters = api.base + "/manage/catalog-filters/" + lib
         with urlopen(filters) as response:
             assert {pair["state"] for pair in json.load(response)} == {"review", "ready"}

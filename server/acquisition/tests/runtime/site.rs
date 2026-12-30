@@ -1,4 +1,4 @@
-//! Loopback stand-ins for qBittorrent, Prowlarr and MyMedia metadata.
+//! Loopback stand-ins for qBittorrent, Torrents.csv and MyMedia metadata.
 use axum::{
     Router,
     body::Bytes,
@@ -137,16 +137,23 @@ impl Index {
 
     fn search(&self, query: &str) -> Value {
         let params = form(query);
-        assert_eq!(params["indexerIds"], "1");
-        let (kind, hashes): (&str, &[&str]) = match params["categories"].as_str() {
-            "2000" if self.alternate_movie => ("movie", &["a", "d"]),
-            "2000" => ("movie", &["e", "a"]),
-            "5000" => ("series", &["b"]),
-            category => panic!("unexpected category {category}"),
+        assert_eq!(params["size"], "100");
+        let (kind, hashes): (&str, &[&str]) = match params["q"].as_str() {
+            "Demo Beacon" | "灯塔" if self.alternate_movie => ("movie", &["a", "d"]),
+            "Demo Beacon" | "灯塔" => ("movie", &["e", "a"]),
+            "Demo Orbit" | "试播剧" => ("series", &["b"]),
+            query => panic!("unexpected query {query}"),
         };
-        Value::Array(hashes.iter().map(|hash|json!({
-            "indexerId":1,"title":if *hash == "e" { "Demo.Beacon.2026.720p.CHS" } else { stem(kind) },"protocol":"torrent","infoHash":hash.repeat(40),"seeders":4
-        })).collect())
+        let torrents = hashes
+            .iter()
+            .map(|hash| {
+                json!({
+                    "name":if *hash == "e" { "Demo.Beacon.2026.720p.CHS" } else { stem(kind) },
+                    "infohash":hash.repeat(40),"seeders":4
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({"torrents":torrents})
     }
 }
 
@@ -201,16 +208,10 @@ async fn handle(
                 {"name":format!("release/{name}.chs.srt"),"index":4,"priority":1,"size":super::CAPTION.len()}
             ])
         }
-        (Method::GET, path) => {
-            assert_eq!(headers["X-Api-Key"], "public-only");
-            match path {
-                "/api/v1/indexer" => json!([
-                    {"id":1,"enable":true,"privacy":"public","protocol":"torrent"},
-                    {"id":2,"enable":true,"privacy":"private","protocol":"torrent"}
-                ]),
-                "/api/v1/search" => site.search(uri.query().unwrap()),
-                _ => panic!("unexpected index route {path}"),
-            }
+        (Method::GET, "/service/search") => {
+            assert!(!headers.contains_key("authorization"));
+            assert!(!headers.contains_key("x-api-key"));
+            site.search(uri.query().unwrap())
         }
         (Method::POST, path) if path.starts_with("/api/v2/torrents/") => {
             let params = form(std::str::from_utf8(&body).unwrap());

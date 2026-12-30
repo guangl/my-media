@@ -81,13 +81,13 @@ impl Source {
         Self {
             inner: client.with_responses(RESPONSES.clone()).with_executor(
                 Arc::new(LibraryRequests(pool.clone())),
-                endpoint().map(|e| e.cloned()),
+                endpoint().map(Some),
             ),
         }
     }
 
     pub(super) fn load(pool: &db::Db, name: &str, lang: &str, kind: String) -> Result<Self> {
-        let remote = endpoint()?.cloned();
+        let remote = Some(endpoint()?);
         let client = source::Source::managed(name, lang, kind, remote)?;
         Ok(Self::attach(pool, client))
     }

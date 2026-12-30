@@ -85,9 +85,11 @@ fn environment(root: &Path, media: &Path, site: &Site) -> Environment {
         ("MIN_GIB", "0".into()),
         ("MYMEDIA_METADATA_URL", site.url.clone()),
         ("MYMEDIA_METADATA_TOKEN", "fixture-metadata".into()),
-        ("MYMEDIA_METADATA_TMDB", "1".into()),
-        ("PROWLARR_URL", site.url.clone()),
-        ("PROWLARR_API_KEY", "public-only".into()),
+        ("TMDB_API_KEY", "1".into()),
+        (
+            "MYMEDIA_TEST_INDEX_PORT",
+            site.url.rsplit_once(':').unwrap().1.to_owned(),
+        ),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))

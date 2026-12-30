@@ -1,4 +1,4 @@
-//! Connect clients for translation jobs. An explicit third-party metadata URL keeps its own JSON contract.
+//! Connect clients for translation jobs. Custom JSON requests go through the integration service.
 pub(crate) use failure::Failure;
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url, header::CONTENT_TYPE};
 use serde::de::DeserializeOwned;
@@ -71,8 +71,14 @@ impl Endpoint {
     }
 
     pub(crate) fn metadata_for(public_automation: bool) -> Option<Self> {
-        let url = setting("MYMEDIA_METADATA_TRANSLATION_URL");
-        let token = setting("MYMEDIA_METADATA_TRANSLATION_TOKEN");
+        let (url, token) = if mymedia_peers::enabled("MYMEDIA_METADATA_TRANSLATION_ENABLED") {
+            let (url, token) = mymedia_peers::integration("translate")
+                .inspect_err(|reason| tracing::warn!(reason = *reason, "自定义翻译未启用"))
+                .ok()?;
+            (Some(url), Some(token))
+        } else {
+            (None, None)
+        };
         if url.is_none()
             && token.is_none()
             && setting("MYMEDIA_TRANSLATION_URL").is_none()
@@ -88,7 +94,7 @@ impl Endpoint {
         .ok()
     }
 
-    // A third-party metadata translator supplies a complete URL. Never mix credentials
+    // The adapter uses a separate JSON contract. Never mix credentials
     // or fall back to the shared service when only half of the pair is configured.
     fn metadata_override(
         url: Option<String>,
@@ -98,9 +104,7 @@ impl Endpoint {
         match (url, token) {
             (Some(url), Some(token)) => Self::new(Protocol::CustomJson, &url, token),
             (None, None) => shared(),
-            _ => Err(
-                "请同时设置 MYMEDIA_METADATA_TRANSLATION_URL 和 MYMEDIA_METADATA_TRANSLATION_TOKEN，或同时清空以使用共用服务",
-            ),
+            _ => Err("请检查集成服务地址及令牌"),
         }
     }
 
@@ -139,9 +143,9 @@ impl Endpoint {
         ]
     }
 
-    fn post(&self, client: &Client, request: &Request) -> RequestBuilder {
+    fn post(&self, client: &Client, request: &Request, url: Url) -> RequestBuilder {
         let post = client
-            .post(self.url.clone())
+            .post(url)
             .bearer_auth(&self.token)
             .timeout(Duration::from_secs(if request.subtitle { 85 } else { 35 }));
         match self.protocol {
@@ -158,11 +162,15 @@ impl Endpoint {
         client: &Client,
         request: &Request,
     ) -> Result<Reply<T>, Failure> {
-        let mut response = self
-            .post(client, request)
-            .send()
-            .await
-            .map_err(Failure::transport)?;
+        let url =
+            mymedia_peers::endpoint(self.url.as_str()).map_err(|e| Failure::local("address", e))?;
+        let post = self.post(client, request, url);
+        let mut response = match self.protocol {
+            Protocol::Connect => post.send().await.map_err(Failure::transport)?,
+            Protocol::CustomJson => mymedia_peers::adapter::send(post)
+                .await
+                .map_err(|e| Failure::local("integration", e))?,
+        };
         let status = response.status();
         if matches!(self.protocol, Protocol::Connect)
             && status.is_success()

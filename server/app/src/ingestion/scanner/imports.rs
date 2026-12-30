@@ -31,6 +31,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+#[path = "../../../../tests/app/ingestion/scanner/imports/tests.rs"]
+mod tests;
+
 fn conflict() -> connectrpc::ConnectError {
     invalid("字幕源或目标已变化，保留原文件")
 }

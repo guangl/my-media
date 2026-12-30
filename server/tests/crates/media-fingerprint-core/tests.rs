@@ -118,6 +118,12 @@ fn finds_long_theme_after_different_cold_opens_and_ignores_noise() {
         padded[i + 376] = theme[i] ^ 0x3f;
     }
     assert_eq!(fingerprint::theme(&lead, &padded), Some((17., 107.25)));
+    // Weak trailing dialogue must not extend the end of the song either.
+    let mut tail = a.clone();
+    let mut peer = b.clone();
+    tail[428..468].copy_from_slice(&theme[..40]);
+    peer.extend(theme[..40].iter().map(|v| v ^ 0x3f));
+    assert_eq!(fingerprint::theme(&tail, &peer), Some((17., 107.25)));
     assert_eq!(fingerprint::theme(&a, &a), None);
     assert_eq!(fingerprint::theme(&a, &[0; 500]), None);
     assert_eq!(fingerprint::theme(&a, &b[..560]), None);
@@ -137,6 +143,8 @@ fn recognizes_reordered_shots_only_at_story_boundaries() {
     opening.extend([0; 40]);
     assert_eq!(fingerprint::montage(&opening, &story, true), Some((0., 7.)));
     assert_eq!(fingerprint::montage(&opening, &story, false), None);
+    opening.extend_from_slice(&story[80..96]);
+    assert_eq!(fingerprint::montage(&opening, &story, true), Some((0., 7.)));
     let mut preview = vec![0; 40];
     preview.extend(clips);
     assert_eq!(

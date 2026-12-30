@@ -14,6 +14,18 @@ def check_shelf(api, movie, series):
     def shelf(action, **data):
         return api("Shelf", dict(action=action, **data))
 
+    for invalid in [
+        dict(action="unknown"),
+        dict(action="save"),
+        dict(action="delete", playlist=dict(id="malformed")),
+        dict(action="favorite"),
+        dict(action="favorite", favorite=dict(kind="work", itemId=str(uuid4()))),
+        dict(action="favorite", favorite=dict(kind="person", name="A", bangumiCharacterId="5")),
+        dict(action="favorite", favorite=dict(kind="work", itemId=movie), operatedAt=-1),
+    ]:
+        api("Shelf", invalid, 400)
+    assert not shelf("list").get("favorites")
+
     playlist = dict(id=str(uuid4()), title="跨库", items=ids, pinned=True, coverId=movie, summary="周末")
     created = shelf("save", playlist=playlist)["playlists"][0]
     assert created["revision"] == 1 and created["items"] == ids

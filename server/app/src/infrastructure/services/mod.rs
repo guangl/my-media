@@ -3,7 +3,7 @@ use crate::infrastructure::db::{Result, invalid};
 use crate::mymedia::v1::{ServicesRequest, ServicesResponse};
 use connectrpc::ConnectError;
 pub(crate) use managed::managed_services;
-pub(crate) use metadata::metadata_endpoint;
+pub(crate) use metadata::{metadata_configured, metadata_endpoint};
 use metadata_providers::api::configured_provider;
 use reqwest::Client;
 use std::time::Duration;
@@ -27,6 +27,7 @@ pub(crate) async fn probe(name: &str) -> Result<String> {
         return valkey::verify().await;
     }
     let client = Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent("MyMedia/0.1")
         .cookie_store(true)
@@ -37,7 +38,7 @@ pub(crate) async fn probe(name: &str) -> Result<String> {
         return torrents::probe(&client).await;
     }
     let source = configured_provider(name).ok_or_else(|| invalid("该服务不支持连接测试"))?;
-    tokio::time::timeout(Duration::from_secs(5), metadata::probe(source, &client))
+    tokio::time::timeout(Duration::from_secs(5), metadata::probe(source))
         .await
         .map_err(|_| ConnectError::deadline_exceeded("第三方服务响应超时"))?
 }

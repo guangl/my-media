@@ -188,16 +188,39 @@ for config in deploy.glob("compose*.yaml"):
         if service in services:
             for key in settings.get("environment", {}):
                 assert not any(token in key.upper() for token in ("DATABASE", "POSTGRES", "VALKEY", "REDIS")), (config, service, key)
-base = yaml.safe_load((deploy / "compose.yaml").read_text())["services"]
+compose = yaml.safe_load((deploy / "compose.yaml").read_text())
+base = compose["services"]
+assert compose["networks"]["backend"]["internal"] is True
+assert base["mymedia"]["networks"] == ["backend"]
+upstream = {"metadata", "subtitles", "discovery", "integrations", "translation"}
+for config in deploy.glob("compose*.yaml"):
+    group = yaml.safe_load(config.read_text())["services"]
+    host = group.get("mymedia", {})
+    assert host.get("networks", ["backend"]) == ["backend"], config
+    for key in host.get("environment", {}):
+        assert key not in {
+            "QB_URL", "QB_USER", "QB_PASSWORD", "WEBHOOK", "WEBHOOK_AUTHORIZATION",
+            "MYMEDIA_RELEASE_URL", "MYMEDIA_QBITTORRENT_URL", "MYMEDIA_QBITTORRENT_PASSWORD",
+            "MYMEDIA_APPRISE_URL", "MYMEDIA_APPRISE_KEY", "XUNLEI_URL", "XUNLEI_API_KEY",
+            "TMDB_API_KEY", "MYMEDIA_SUBTITLE_MIRROR",
+            "MYMEDIA_METADATA_TRANSLATION_URL", "MYMEDIA_METADATA_TRANSLATION_TOKEN",
+            "MYMEDIA_METADATA_TMDB", "MYMEDIA_SUBTITLE_FALLBACK_MIRRORS", "MYMEDIA_OPENSUBTITLES_API_KEY",
+        }, (config, key)
+    for name in upstream.intersection(group):
+        service = group[name]
+        assert set(service["networks"]) == {"backend", "upstream"}, name
+        assert service["read_only"] and "volumes" not in service, name
 metadata = yaml.safe_load((deploy / "compose.metadata.yaml").read_text())["services"]
 for name in ("MYMEDIA_TMDB_API_KEY", "MYMEDIA_BANGUMI_TOKEN"):
-    assert metadata["metadata"]["environment"][name] == base["mymedia"]["environment"][name] == "${" + name + ":-}"
-    assert metadata["mymedia"]["environment"][name] == ""
+    assert metadata["metadata"]["environment"][name] == "${" + name + ":-}"
+    assert name not in base["mymedia"]["environment"] and name not in metadata["mymedia"]["environment"]
 translation = base["translation"]
 assert translation["build"] == "../server/translation"
 assert "image" not in translation and "command" not in translation
 assert translation["profiles"] == ["translation"]
 tools = yaml.safe_load((deploy / "compose.tools.yaml").read_text())["services"]
+assert tools["mymedia"]["environment"]["MYMEDIA_SUBTITLE_FALLBACK_ENABLED"] == "${MYMEDIA_SUBTITLE_FALLBACK_MIRRORS:+1}"
+assert tools["subtitles"]["environment"]["MYMEDIA_SUBTITLE_FALLBACK_MIRRORS"] == "${MYMEDIA_SUBTITLE_FALLBACK_MIRRORS:-}"
 for service, port in (("inspector", 8793), ("organizer", 8792), ("subtitles", 8791)):
     name = f"MYMEDIA_{service.upper()}_URL"
     assert service not in base and base["mymedia"]["environment"][name] == "${" + name + ":-}"

@@ -13,6 +13,10 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::{path::Path, time::Duration};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
+#[cfg(test)]
+#[path = "../../../../tests/app/tasks/background/analysis/tests.rs"]
+mod tests;
+
 #[derive(Deserialize)]
 struct Task {
     lease: String,

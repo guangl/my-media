@@ -201,6 +201,16 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         for kind in ("recap", "preview"):
             assert mark(0, kind)["action"] == mark(1, kind)["action"] == "manual"
         assert mark(1,"ed")["end"] == 8 and mark(1,"preview")["action"] == "manual"
+        before = read(0)
+        change(0, "lock", 400, kind="credits")
+        change(0, "lock", 400, kind="op", season=True)
+        change(0, "unlock", 400, kind="op")
+        change(0, "importSeason", 400, season=True, records=[])
+        assert read(0) == before
+        change(0, "disable", kind="op")
+        change(0, "lock", 400, kind="op")
+        change(0, "reset", kind="op")
+        assert mark(0)["source"] == "chapter"
         change(0, "set", kind="op", start=2, end=3, locked=True)
         change(0, "import", 400, kind="op", start=2, end=4)
         change(0, "reset", 400, kind="op")
@@ -212,7 +222,10 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             dict(episode=2, kind="op", start=1, end=3.5),
             dict(episode=2, kind="recap", start=0, end=1),
         ]
-        for extra in [records[0], dict(episode=3, kind="op", start=2, end=4),
+        for extra in [dict(episode=2, kind="unknown", start=0, end=1),
+                      dict(episode=2, kind="preview", start=1, end=1),
+                      dict(episode=2, kind="preview", start=-1, end=1),
+                      records[0], dict(episode=3, kind="op", start=2, end=4),
                       dict(episode=2, kind="ed", start=3, end=8),
                       dict(episode=2, kind="ed", start=6, end=14)]:
             change(0, "importSeason", 400, season=True, records=[*records, extra])
@@ -283,6 +296,18 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                 assert abs(candidate["start"] - offset) <= .5
                 assert abs(candidate["end"] - offset - 20) <= .5
         assert mark(3)["locked"] and mark(3)["start"] == 3
+        assert not read(4)["segments"]
+        # Emulate a protected region on an actual analysis result. A client
+        # without manualOnly support must not turn dialogue into an auto-skip.
+        protected = db.execute("""UPDATE mymedia.segment_candidate SET manual_only=true
+            WHERE item_id=%s AND kind='op' RETURNING starts,ends""", (items[4]["id"],)).fetchone()
+        assert protected
+        assert read(4)["opening"] == "auto"
+        change(4, "set", kind="op", start=protected[0]+1, end=protected[1]-1, locked=False)
+        assert mark(4)["action"] == "manual"
+        change(4, "set", kind="op", start=protected[1]+1, end=protected[1]+4, locked=False)
+        assert mark(4)["action"] == "auto"
+        change(4, "reset", kind="op")
         assert not read(4)["segments"]
         assert change(5, "analyze", season=True)["applied"] == 2
         for _ in range(300):

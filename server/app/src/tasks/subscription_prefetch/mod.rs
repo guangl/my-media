@@ -148,6 +148,10 @@ pub(crate) async fn discover(pool: &Db, body: &mut Value) {
     let Some(state) = snapshot(true).await else {
         return;
     };
+    enrich(pool, rows, &state).await;
+}
+
+async fn enrich(pool: &Db, rows: &mut [Value], state: &Value) {
     if state["preview"] == true {
         return;
     }
@@ -188,6 +192,10 @@ pub(crate) async fn details(pool: &Db, show: &Value) -> Option<Value> {
         .ok()?
         .ok()?;
     let state = snapshot(true).await?;
+    show_details(pool, show, &state).await
+}
+
+async fn show_details(pool: &Db, show: &Value, state: &Value) -> Option<Value> {
     if state["preview"] == true || !state["kinds"].as_array()?.contains(&show["kind"]) {
         return None;
     }

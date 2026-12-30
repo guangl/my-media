@@ -8,6 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
@@ -30,6 +31,15 @@ def manage(api, **params):
     )
     with urlopen(request, timeout=10) as response:
         return json.load(response)
+
+
+def rejected(api, **params):
+    try:
+        manage(api, **params)
+    except HTTPError as error:
+        assert error.code == 400, (params, error.code)
+        return error.read().decode()
+    raise AssertionError(f"Unexpectedly accepted {params}")
 
 
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
@@ -60,6 +70,10 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         wait_for(api, "completed")
         status = manage(api)
         assert not status["settings"]["ordered"] and not status["libraries"][0]["rule"]
+        for action in ("unknown", "ordered", "retry"):
+            rejected(api, action=action)
+        rejected(api, action="rule", id="malformed", source=str(source), target=str(target), mode="link")
+        rejected(api, action="rule", id=library, source=str(root), target=str(target), mode="link")
         assert manage(api, action="ordered", enabled=True)
         assert manage(api)["settings"]["ordered"]
         db.execute("UPDATE mymedia.catalog SET refresh_hold='paused'")
@@ -67,6 +81,9 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         db.execute("UPDATE mymedia.catalog SET refresh_hold=NULL,refresh_at=NULL")
         assert db.execute("SELECT mymedia.dependencies_ready(id,'deep') FROM mymedia.catalog").fetchone()[0]
         assert manage(api, action="rule", id=library, source=str(source), target=str(target), mode="link")
+        rule = manage(api)["libraries"][0]["rule"]
+        assert (rule["source"], rule["target"], rule["action"]) == (str(source), str(target), "link")
+        assert rule["library_id"] == library and all(value is not None for value in rule.values())
         # Simulate an already settled download without waiting for two minutes.
         db.execute("UPDATE mymedia.organize_rule SET since=now()-interval '4 minutes'")
         db.execute("""UPDATE mymedia.catalog SET added_at=now()-interval '3 minutes',
@@ -142,7 +159,15 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
             INSERT INTO mymedia.episode_target VALUES(11,1,'tv',42,1,2);
             INSERT INTO mymedia.guide(provider,external_id,language,mapping) VALUES ('tmdb','42','zh-CN','');
             INSERT INTO mymedia.guide_episode(provider,external_id,language,mapping,position,season,episode,air) VALUES ('tmdb','42','zh-CN','',1,1,2,'2025-01-01')""")
+        db.execute("""INSERT INTO mymedia.anime_mapping_release(revision,generated_at,subjects,episodes)
+                      VALUES ('v1',now(),1,1)""")
+        assert manage(api)["release"]["revision"] == "v1"
+        rejected(api, action="identify", id=str(item), revision=revision, bid="invalid")
+        rejected(api, action="identify", id=str(item), revision=revision, bid=12)
+        rejected(api, action="refresh", id=str(item), revision=revision + 1)
+        assert db.execute("SELECT revision FROM mymedia.catalog_item WHERE id=%s", (item,)).fetchone() == (revision,)
         assert manage(api, action="identify", id=str(item), revision=revision, bid="11")
+        rejected(api, action="identify", id=str(item), revision=revision, bid=11)
         assert db.execute("SELECT air::text FROM mymedia.anime_identification WHERE item_id=%s",
                           (item,)).fetchone()[0] == "2025-01-01"
         db.execute("""UPDATE mymedia.catalog SET episode_air_date='2025-01-03'
@@ -150,6 +175,19 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         assert manage(api)["count"] == 0
         db.execute("UPDATE mymedia.catalog SET meta_still=NULL WHERE id=%s", (item,))
         assert manage(api)["quality"][0]["issues"] == "缺剧照"
+        failed, = db.execute("""INSERT INTO mymedia.notice(category,library,reason,attempts,status,due)
+            VALUES ('扫描完成','Retry','temporary',5,'发送失败',NULL) RETURNING id""").fetchone()
+        assert manage(api, action="retry", id=failed)
+        rejected(api, action="retry", id=failed)
+        assert db.execute("SELECT attempts<5 FROM mymedia.notice WHERE id=%s", (failed,)).fetchone() == (True,)
+    # The main service only starts the synchronization workers when a peer is configured.
+    db.execute("INSERT INTO mymedia.catalog_identifier VALUES (%s, 'imdb', 'tt1234')", (item,))
+    with server(root, 1, MYMEDIA_ANIME_SYNC="1", MYMEDIA_IMDB_SYNC="1") as api:
+        schedule = "SELECT sync_due,ratings_due FROM mymedia.maintenance"
+        before = db.execute(schedule).fetchone()
+        for action in ("sync", "ratings"):
+            assert "未配置元数据服务" in rejected(api, action=action)
+        assert db.execute(schedule).fetchone() == before
     endpoint.shutdown()
     endpoint.server_close()
     print("Maintenance OK: dependencies, notification recovery, explicit hard-link rule and disable")

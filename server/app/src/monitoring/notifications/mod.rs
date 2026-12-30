@@ -7,7 +7,7 @@ use diesel::{
     sql_types::{BigInt, Text},
 };
 use diesel_async::RunQueryDsl;
-use reqwest::{Client, Url, redirect::Policy};
+use reqwest::{Client, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -35,32 +35,18 @@ pub(crate) struct Change {
 }
 type Result<T> = std::result::Result<T, &'static str>;
 
-fn base() -> Result<String> {
-    let raw = env::var("MYMEDIA_APPRISE_URL").unwrap_or_default();
-    let u = Url::parse(raw.trim()).map_err(|_| "Apprise 地址无效")?;
-    if !matches!(u.scheme(), "http" | "https")
-        || !u.username().is_empty()
-        || u.password().is_some()
-        || u.query().is_some()
-        || u.fragment().is_some()
-    {
-        return Err("Apprise 地址无效");
-    }
-    Ok(u.as_str().trim_end_matches('/').to_owned())
-}
-
 fn load() -> Result<Config> {
     let setting = |name| env::var(name).unwrap_or_default().trim().to_owned();
-    let key = setting("MYMEDIA_APPRISE_KEY");
-    if key.is_empty() {
+    if !mymedia_peers::enabled("MYMEDIA_APPRISE_ENABLED") {
         return Ok(Config::default());
     }
+    let (base, key) = mymedia_peers::integration("notify")?;
     let tag = setting("MYMEDIA_APPRISE_TAG");
-    if !valid(&key) || (!tag.is_empty() && !valid(&tag)) {
-        return Err("Apprise 密钥或标签无效");
+    if !tag.is_empty() && !valid(&tag) {
+        return Err("Apprise 标签无效");
     }
     Ok(Config {
-        base: base()?,
+        base,
         key,
         tag,
         success: setting("MYMEDIA_APPRISE_SUCCESS") == "1",
@@ -99,14 +85,12 @@ async fn send(c: &Config, kind: &str, body: &str) -> Result<()> {
         payload["tag"] = json!(c.tag);
     }
     let client = Client::builder()
+        .no_proxy()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(8))
         .build()
         .map_err(|_| "通知客户端不可用")?;
-    let res = client
-        .post(format!("{}/notify/{}", c.base, c.key))
-        .json(&payload)
-        .send()
+    let res = mymedia_peers::adapter::send(client.post(&c.base).bearer_auth(&c.key).json(&payload))
         .await
         .map_err(|_| "无法连接 Apprise")?;
     if !res.status().is_success() {

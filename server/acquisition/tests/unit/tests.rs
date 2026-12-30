@@ -1,6 +1,7 @@
 use crate::{
     Acquisition, catalog, downloads, entries, feeds, model, now, quality, releases, rows, var,
 };
+use mymedia_subscriptions::network::fetch;
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use tempfile::TempDir;
@@ -172,7 +173,7 @@ fn parses_anibt_feed_and_ignores_untrusted_links() {
         "https://[::1]/",
         "https://192.168.0.1/",
     ] {
-        assert!(crate::network::fetch(url).is_err())
+        assert!(fetch(url).is_err())
     }
 }
 #[test]
@@ -257,7 +258,7 @@ fn runtime_fixture() {
             return crate::compat::start(&["preview".into()]).unwrap();
         }
         assert_eq!(var("MYMEDIA_BIND"), "127.0.0.1:0");
-        for key in ["QB_URL", "MYMEDIA_METADATA_URL", "PROWLARR_URL"] {
+        for key in ["QB_URL", "MYMEDIA_METADATA_URL"] {
             assert!(var(key).is_empty() || var(key).starts_with("http://127.0.0.1:"));
         }
         crate::main().unwrap();

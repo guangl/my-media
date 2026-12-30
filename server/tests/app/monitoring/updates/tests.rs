@@ -1,4 +1,16 @@
-use super::{newer_stable, version};
+use super::{newer_stable, report, version};
+
+#[test]
+fn release_report_includes_running_build_without_waiting_for_updates() {
+    let current = report();
+    assert_eq!(current["running"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(current["api"], 1);
+    assert_eq!(current["built"], env!("MYMEDIA_BUILD_EPOCH"));
+    assert_eq!(
+        current["revision"].as_str(),
+        option_env!("MYMEDIA_SOURCE_REVISION")
+    );
+}
 
 #[test]
 fn candidates_upgrade_to_the_matching_stable_release() {

@@ -142,11 +142,12 @@ pub(crate) fn files(path: &Path, depth: usize, strict: bool, out: &mut Vec<PathB
         if item.file_name().to_string_lossy().starts_with('.') && !strict {
             continue;
         }
-        if ty.is_dir() && depth > 0 {
-            files(&item.path(), depth - 1, strict, out)?
-        }
         if ty.is_file() {
             out.push(item.path())
+        } else if ty.is_dir() && depth > 0 {
+            files(&item.path(), depth - 1, strict, out)?
+        } else if strict {
+            return Err("下载目录含未核验的文件或子目录");
         }
         if out.len() > 100000 {
             return Err("目录文件过多");

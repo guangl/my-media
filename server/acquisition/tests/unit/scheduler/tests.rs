@@ -576,6 +576,29 @@ fn local_episode(base: &Path, n: i64) {
 }
 
 #[test]
+fn confirmed_inventory_recovers_from_an_earlier_feed_outage() {
+    mounted(|app, base| {
+        local_episode(base, 1);
+        let mut show = anime();
+        show["total"] = json!(1);
+        let mut st = app.read();
+        st["shows"]["s"] = show.clone();
+        st["status"]["s"] = json!({"confirmedTotal":1,"errors":["蜜柑 · offline"]});
+        with_http(
+            |_| panic!("complete library should not need the feed"),
+            || {
+                let mut info = review(&app, &st, "s", &show).unwrap().info;
+                assert_eq!(info["errors"], json!([]));
+                info["confirmedTotal"] = json!(1);
+                st["status"]["s"] = info;
+                finish(&mut st, "s");
+                assert_eq!(st["status"]["s"]["finished"], true);
+            },
+        );
+    })
+}
+
+#[test]
 fn local_recheck_never_overwrites_a_concurrent_edit() {
     mounted(|app, base| {
         local_episode(base, 2);

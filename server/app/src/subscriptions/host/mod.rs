@@ -216,7 +216,7 @@ pub(crate) fn start(
             .filter(|s| !s.is_empty())
             .map(PathBuf::from),
         env::var("MYMEDIA_SUBSCRIPTIONS_URL").is_ok_and(|s| !s.trim().is_empty()),
-        env::var("QB_URL").is_ok_and(|s| !s.is_empty())
+        mymedia_peers::enabled("MYMEDIA_QB_ENABLED")
             || env::var("XUNLEI_PRIMARY").as_deref() == Ok("1"),
     )?
     else {
@@ -239,7 +239,7 @@ pub(crate) fn start(
     LOCAL
         .set(service.clone())
         .map_err(|_| io::Error::other("订阅调度已启动"))?;
-    if env::var("QB_URL").is_ok_and(|url| !url.trim().is_empty()) {
+    if mymedia_peers::enabled("MYMEDIA_QB_ENABLED") {
         runtime.spawn(monitor_downloader(service.clone()));
     }
     thread::Builder::new()

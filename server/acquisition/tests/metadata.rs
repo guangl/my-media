@@ -177,7 +177,7 @@ fn central_tmdb_filters_adult_movies_and_rejects_invalid_tokens_before_lookup() 
     let metadata = Metadata::start();
     let dir = tempdir().unwrap();
     let mut vars = metadata.config(dir.path());
-    vars.insert("MYMEDIA_METADATA_TMDB".into(), "1".into());
+    vars.insert("TMDB_API_KEY".into(), "1".into());
     let search = json!({"kind":"movie","q":"Orbit"});
     {
         let service = Service::start(&vars);

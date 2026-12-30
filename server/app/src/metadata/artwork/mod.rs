@@ -42,7 +42,7 @@ pub(super) async fn cached(size: &str, name: &str, background: bool) -> Option<V
     if failures.contains_key(&url) {
         return None;
     }
-    let result = images::cover(endpoint().ok()?, &url).await;
+    let result = images::cover(Some(&endpoint().ok()?), &url).await;
     if result.is_none() && failures.len() < 64 {
         failures.insert(url, Instant::now());
     }

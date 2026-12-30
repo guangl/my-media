@@ -61,12 +61,12 @@ impl Subtitle {
         match codec {
             "microdvd" | "sami" => Some(("srt", "srt")),
             "dvb_subtitle" | "hdmv_text_subtitle" => Some(("matroska", "mks")),
-            _ => match Self::codec(codec)? {
-                Self::SubRip | Self::EmbeddedText => Some(("srt", "srt")),
-                Self::Styled => Some(("ass", "ass")),
-                Self::WebVtt => Some(("webvtt", "vtt")),
-                Self::Pgs => Some(("sup", "sup")),
-                Self::Dvd => Some(("matroska", "mks")),
+            _ => match Self::codec(codec) {
+                Some(Self::SubRip | Self::EmbeddedText) => Some(("srt", "srt")),
+                Some(Self::Styled) => Some(("ass", "ass")),
+                Some(Self::WebVtt) => Some(("webvtt", "vtt")),
+                Some(Self::Pgs) => Some(("sup", "sup")),
+                Some(Self::Dvd) => Some(("matroska", "mks")),
                 _ => None,
             },
         }

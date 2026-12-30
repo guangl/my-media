@@ -226,12 +226,10 @@ impl Acquisition {
         // Project one consistent revision. Release the read lock before any
         // downloader, provider or personal-feed operation can block a writer.
         let mut out = self.project_state(&self.revision().data, b);
-        for k in ["movie", "series"] {
-            let mut label = format!(
-                "{} · {}",
-                crate::catalog::label(crate::gateways::sources(), k),
-                crate::releases::label()
-            );
+        for (k, mut label) in ["movie", "series"]
+            .into_iter()
+            .zip(crate::discovery::labels())
+        {
             if k == "series" && crate::season_packs::enabled() {
                 label.push_str(" · 旋风动漫 / Anime Garden")
             }

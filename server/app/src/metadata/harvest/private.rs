@@ -1,22 +1,26 @@
-//! Private lookups always use the in-process library. Only this adapter writes covers.
+//! Keep paths, edited fields and cover publication local. Only send a product number.
 use super::{CAST_FIELDS, CLIENT};
 use crate::{
     infrastructure::db::{Result, invalid},
     library::poster,
 };
-use metadata_providers::av;
 pub(crate) use metadata_providers::av::filename::{
     private_flat_number, private_number_matches, private_organized_stem,
 };
+use metadata_providers::{api::Endpoint, av};
 
 use serde_json::Value;
 use std::path::Path;
 
 struct Library<'a> {
     claim: &'a str,
+    peer: &'a Endpoint,
 }
 
 impl av::Library for Library<'_> {
+    fn peer(&self) -> Option<&Endpoint> {
+        Some(self.peer)
+    }
     fn patch(&self, record: &Value) -> Value {
         metadata_providers::harvest::patch(record, "", "", &CAST_FIELDS)
     }
@@ -37,7 +41,16 @@ pub(in crate::metadata) async fn private_movie(
     old: &Value,
     language: &str,
 ) -> Result<Option<(String, String, Value)>> {
-    av::private_movie(&CLIENT, &Library { claim }, Path::new(path), old, language)
-        .await
-        .map_err(invalid)
+    av::private_movie(
+        &CLIENT,
+        &Library {
+            claim,
+            peer: &crate::metadata::endpoint()?,
+        },
+        Path::new(path),
+        old,
+        language,
+    )
+    .await
+    .map_err(invalid)
 }

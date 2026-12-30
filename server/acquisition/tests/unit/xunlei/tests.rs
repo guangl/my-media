@@ -459,6 +459,10 @@ fn anime_upgrade_never_relays_private_or_unverified_feed_urls() {
     let data = b"d4:infod4:name3:abcee";
     let m = upgrade_magnet(&j, data).unwrap();
     assert_eq!(m, format!("magnet:?xt=urn:btih:{HASH}"));
+    assert_eq!(
+        upgrade_magnet(&j, b"d4:infod7:privatei0eee"),
+        Some(m.clone())
+    );
     assert!(upgrade_magnet(&j, b"d4:infod7:privatei1eee").is_none());
     assert!(upgrade_magnet(&j, b"not a torrent").is_none());
     for url in [
@@ -471,6 +475,12 @@ fn anime_upgrade_never_relays_private_or_unverified_feed_urls() {
     }
     j["url"] = json!(m);
     assert_eq!(public_hash(&j).as_deref(), Some(HASH));
+    let mut bad = j.clone();
+    bad["tag"] = json!("upgrade-incomplete");
+    assert_eq!(public_hash(&bad), None);
+    bad = j.clone();
+    bad["_selectFeature"]["kind"] = json!("movie");
+    assert_eq!(public_hash(&bad), None);
     j["private"] = json!(true);
     assert!(public_hash(&j).is_none());
 }

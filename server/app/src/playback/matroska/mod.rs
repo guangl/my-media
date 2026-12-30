@@ -1,5 +1,6 @@
 use super::probe;
 use crate::infrastructure::telemetry;
+use crate::media::bandwidth::Source;
 use cues::index;
 use rebuild::rebuild;
 use serde_json::Value;
@@ -32,7 +33,7 @@ pub(super) async fn playable_end(
     let start = (origin + duration - 20.).max(0.);
     let out = timeout(
         Duration::from_secs(3),
-        probe(path)
+        probe(Source::File(path))
             .args([
                 "-read_intervals",
                 &format!("{start}%+#{PACKET_LIMIT}"),

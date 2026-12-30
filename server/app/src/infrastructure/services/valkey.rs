@@ -1,5 +1,7 @@
 use super::managed::setting;
 use crate::infrastructure::db::{Result, invalid};
+use crate::infrastructure::{storage_ip, valid_storage_host};
+use redis::{ConnectionAddr, ConnectionInfo, IntoConnectionInfo};
 use reqwest::Url;
 use std::time::Duration;
 
@@ -27,14 +29,28 @@ pub(super) fn parse(endpoint: &str) -> Result<Url> {
     {
         return Err(bad());
     }
+    if !valid_storage_host(u.host_str().ok_or_else(bad)?.trim_matches(['[', ']'])) {
+        return Err(invalid("Valkey 必须使用内网地址或内网服务名"));
+    }
     Ok(u)
 }
 
-pub(crate) fn valkey_connection() -> Option<String> {
+pub(super) async fn pinned(url: Url) -> Result<ConnectionInfo> {
+    let bad = || invalid("Valkey 必须使用内网地址或内网服务名");
+    let info = url.into_connection_info().map_err(|_| bad())?;
+    let ConnectionAddr::Tcp(host, port) = info.addr() else {
+        return Err(bad());
+    };
+    let ip = storage_ip(host).await.ok_or_else(bad)?;
+    let addr = ConnectionAddr::Tcp(ip.to_string(), *port);
+    Ok(info.set_addr(addr))
+}
+
+pub(crate) async fn valkey_connection() -> Option<ConnectionInfo> {
     if std::env::var("MYMEDIA_CACHE_CANDIDATES").as_deref() != Ok("1") {
         return None;
     }
-    parse(&address()?).ok().map(Into::into)
+    pinned(parse(&address()?).ok()?).await.ok()
 }
 
 pub(super) async fn verify() -> Result<String> {
@@ -49,9 +65,12 @@ pub(super) async fn probe() -> Result<&'static str> {
     let Some(raw) = address() else {
         return Ok("未启用");
     };
-    let url = parse(&raw)?.to_string();
+    let url = parse(&raw)?;
     let probe = async {
-        let mut c = redis::Client::open(url)?
+        let info = pinned(url).await.map_err(|_| {
+            redis::RedisError::from((redis::ErrorKind::InvalidClientConfig, "无效的内网地址"))
+        })?;
+        let mut c = redis::Client::open(info)?
             .get_multiplexed_async_connection()
             .await?;
         let key = format!(

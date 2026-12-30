@@ -33,17 +33,21 @@ fn newer_stable(tag: &str, running: &str) -> Option<bool> {
     Some(target > current || (candidate && target == current))
 }
 
-async fn latest(endpoint: &str) -> Option<Value> {
-    let mut reply = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .ok()?
-        .get(endpoint)
-        .header("User-Agent", concat!("MyMedia/", env!("CARGO_PKG_VERSION")))
-        .send()
-        .await
-        .ok()?;
+async fn latest() -> Option<Value> {
+    let (endpoint, token) = mymedia_peers::integration("release").ok()?;
+    let mut reply = mymedia_peers::adapter::send(
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .ok()?
+            .get(endpoint)
+            .bearer_auth(token)
+            .header("User-Agent", concat!("MyMedia/", env!("CARGO_PKG_VERSION"))),
+    )
+    .await
+    .ok()?;
     if !reply.status().is_success() {
         return None;
     }
@@ -70,14 +74,11 @@ async fn latest(endpoint: &str) -> Option<Value> {
 }
 
 pub(crate) async fn monitor() {
-    let Some(endpoint) = std::env::var("MYMEDIA_RELEASE_URL")
-        .ok()
-        .filter(|s| !s.is_empty())
-    else {
+    if !mymedia_peers::enabled("MYMEDIA_RELEASE_ENABLED") {
         return;
-    };
+    }
     loop {
-        let mut result = latest(&endpoint).await.unwrap_or_else(|| {
+        let mut result = latest().await.unwrap_or_else(|| {
             tracing::warn!("release check failed");
             json!({"state":"failed"})
         });

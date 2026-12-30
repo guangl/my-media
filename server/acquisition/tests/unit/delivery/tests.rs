@@ -11,7 +11,10 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs::{self, File},
-    os::unix::fs::{PermissionsExt, symlink},
+    os::unix::{
+        fs::{PermissionsExt, symlink},
+        net::UnixListener,
+    },
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -103,6 +106,12 @@ fn scans_reject_symlinks_and_limit_depth_and_file_count() {
         files(&dir, 0, false, &mut out).unwrap();
         assert!(out.is_empty());
         files(&dir, 1, true, &mut out).unwrap();
+        assert!(files(&dir, 0, true, &mut vec![]).is_err());
+        let socket = dir.join("socket");
+        let listener = UnixListener::bind(&socket).unwrap();
+        assert!(files(&dir, 1, true, &mut vec![]).is_err());
+        drop(listener);
+        fs::remove_file(socket).unwrap();
         assert_eq!(out.len(), 3);
         let mut full = vec![PathBuf::new(); 100000];
         assert_eq!(

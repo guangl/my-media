@@ -9,25 +9,30 @@ pub(super) const NAME: &str = "qbittorrent";
 
 struct Connection {
     endpoint: String,
-    username: String,
     secret: String,
 }
 
 pub(super) fn managed_secret() -> Option<bool> {
-    managed().map(|connection| !connection.secret.is_empty())
+    enabled().then(|| setting("MYMEDIA_INTEGRATIONS_TOKEN").is_some())
 }
 
-fn managed() -> Option<Connection> {
-    Some(Connection {
-        endpoint: setting("MYMEDIA_QBITTORRENT_URL")?,
-        username: setting("MYMEDIA_QBITTORRENT_USERNAME").unwrap_or_default(),
-        secret: std::env::var("MYMEDIA_QBITTORRENT_PASSWORD").unwrap_or_default(),
+fn enabled() -> bool {
+    mymedia_peers::enabled("MYMEDIA_QBITTORRENT_ENABLED")
+}
+
+fn managed() -> Result<Connection> {
+    if !enabled() {
+        return Err(invalid("未配置 qBittorrent"));
+    }
+    let (endpoint, secret) = mymedia_peers::integration("protection").map_err(invalid)?;
+    Ok(Connection {
+        endpoint: validate(&endpoint)?,
+        secret,
     })
 }
 
 pub(super) fn validate(endpoint: &str) -> Result<String> {
-    let bad =
-        || invalid("MYMEDIA_QBITTORRENT_URL 必须是有效的服务根地址，不能包含凭据、查询参数或片段");
+    let bad = || invalid("集成服务必须是有效的服务根地址，不能包含凭据、查询参数或片段");
     let u = Url::parse(endpoint.trim()).map_err(|_| bad())?;
     if !matches!(u.scheme(), "https" | "http")
         || !u.has_host()
@@ -41,6 +46,14 @@ pub(super) fn validate(endpoint: &str) -> Result<String> {
     Ok(u.as_str().trim_end_matches('/').into())
 }
 
+fn adapter_error(reason: &str, fallback: ConnectError) -> ConnectError {
+    if reason == mymedia_peers::adapter::TIMEOUT {
+        ConnectError::deadline_exceeded(reason.to_owned())
+    } else {
+        fallback
+    }
+}
+
 fn connection_error(error: reqwest::Error, fallback: ConnectError) -> ConnectError {
     if error.is_timeout() {
         ConnectError::deadline_exceeded("第三方服务响应超时")
@@ -50,8 +63,7 @@ fn connection_error(error: reqwest::Error, fallback: ConnectError) -> ConnectErr
 }
 
 pub(super) async fn probe(client: &Client) -> Result<String> {
-    let mut r = managed().ok_or_else(|| invalid("未配置 qBittorrent"))?;
-    r.endpoint = validate(&r.endpoint)?;
+    let r = managed()?;
     login(client, &r).await?;
     read_torrents(client, &r, "incomplete", false).await?;
     Ok("qBittorrent 连接成功，可读取下载列表".into())
@@ -60,14 +72,20 @@ pub(super) async fn probe(client: &Client) -> Result<String> {
 async fn login(client: &Client, r: &Connection) -> Result<()> {
     let url = &r.endpoint;
     let bad = || invalid("下载器登录失败");
-    if !r.username.is_empty() {
-        let response = client
-            .post(format!("{url}/api/v2/auth/login"))
-            .form(&[("username", &r.username), ("password", &r.secret)])
-            .send()
-            .await
-            .map_err(|error| connection_error(error, bad()))?;
-        if !response.status().is_success()
+    {
+        let response = mymedia_peers::adapter::send(
+            client
+                .post(format!("{url}/api/v2/auth/login"))
+                .bearer_auth(&r.secret),
+        )
+        .await
+        .map_err(|e| adapter_error(e, bad()))?;
+        if response.status() == StatusCode::NO_CONTENT {
+            return mymedia_peers::adapter::qb_session(response.headers())
+                .map(|_| ())
+                .ok_or_else(bad);
+        }
+        if response.status() != StatusCode::OK
             || response.content_length().is_none_or(|n| n > 64)
             || response
                 .text()
@@ -87,15 +105,15 @@ pub(crate) async fn downloads() -> Result<Vec<std::path::PathBuf>> {
     torrents("incomplete").await
 }
 pub(crate) async fn torrents(filter: &str) -> Result<Vec<std::path::PathBuf>> {
-    let Some(mut r) = managed() else {
+    if !enabled() {
         return Ok(vec![]);
-    };
-    r.endpoint = validate(&r.endpoint)?;
+    }
+    let r = managed()?;
     // Cache only the authenticated cookie jar. A fresh torrent list protects
     // every file operation, even when several are queued in the same scan.
     static SESSION: Mutex<Option<(blake3::Hash, Client, Instant)>> = Mutex::const_new(None);
     let mut key = blake3::Hasher::new();
-    for part in [&r.endpoint, &r.username, &r.secret] {
+    for part in [&r.endpoint, &r.secret] {
         key.update(&(part.len() as u64).to_le_bytes());
         key.update(part.as_bytes());
     }
@@ -106,6 +124,7 @@ pub(crate) async fn torrents(filter: &str) -> Result<Vec<std::path::PathBuf>> {
         .is_some_and(|(saved, _, at)| *saved == key && at.elapsed() < Duration::from_secs(900));
     if !reused {
         let client = Client::builder()
+            .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .cookie_store(true)
             .timeout(Duration::from_secs(5))
@@ -126,16 +145,17 @@ async fn read_torrents(
     reused: bool,
 ) -> Result<Vec<std::path::PathBuf>> {
     let list = || async {
-        client
-            .get(format!("{}/api/v2/torrents/info", r.endpoint))
-            .query(&[("filter", filter)])
-            .send()
-            .await
-            .map_err(|e| connection_error(e, invalid("无法连接 qBittorrent，请检查地址和网络")))
+        mymedia_peers::adapter::send(
+            client
+                .get(format!("{}/api/v2/torrents/info", r.endpoint))
+                .bearer_auth(&r.secret)
+                .query(&[("filter", filter)]),
+        )
+        .await
+        .map_err(|e| adapter_error(e, invalid("无法连接 qBittorrent，请检查地址和网络")))
     };
     let mut response = list().await?;
     if reused
-        && !r.username.is_empty()
         && matches!(
             response.status(),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN

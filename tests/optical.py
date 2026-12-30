@@ -72,7 +72,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
         head, _ = press("enter")
         assert head["X-Disc-Title"] == "main" and 2500 <= int(head["X-Disc-Time"]) <= 3500, head
         press("close")
-        press("enter", 410)
+        for key in ("enter", "top", "popup", "red", "green", "yellow", "blue"):
+            press(key, 410)
         press("close")
         press("bad", 400)
         # Four independent VMs share a bounded pool. Closing a playback session

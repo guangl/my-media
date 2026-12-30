@@ -1,5 +1,5 @@
 //! The portrait cache is independent of movie revisions, display names and TMDB.
-use super::harvest::CLIENT;
+use super::endpoint;
 use crate::infrastructure::{
     db::{self, Database, Result, ValueRow, offline},
     resources,
@@ -10,7 +10,7 @@ use diesel::{
     sql_types::{Nullable, Text},
 };
 use diesel_async::RunQueryDsl;
-use metadata_providers::av::{actress_portrait, credits::CreditNames};
+use metadata_providers::{av::credits::CreditNames, transfer::Query};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{fs, time::sleep};
 
@@ -49,7 +49,11 @@ pub(crate) async fn portrait(
 }
 
 async fn collect(id: i64, code: &str) -> Option<()> {
-    let bytes = actress_portrait(&CLIENT, code, id).await?;
+    let bytes = endpoint()
+        .ok()?
+        .transfer(Query::Portrait(code.into(), id))
+        .await
+        .ok()?;
     let path = poster::import_bytes(bytes, &format!("actress-{id}")).await?;
     let file = entry(id);
     fs::create_dir_all(file.parent()?).await.ok()?;

@@ -1,4 +1,4 @@
-use super::super::harvest::{CLIENT, automatic};
+use super::super::{endpoint, harvest::automatic};
 use crate::infrastructure::db;
 use crate::infrastructure::db::ValueRow;
 use crate::library::actresses;
@@ -7,6 +7,7 @@ use diesel::sql_query;
 use diesel::sql_types::{Bool, Text};
 use diesel_async::RunQueryDsl;
 use futures_util::TryStreamExt;
+use metadata_providers::transfer::Query;
 use metadata_providers::{
     av::credits::CreditNames,
     localization::Texts,
@@ -80,8 +81,10 @@ async fn supplement_names(names: CreditNames) -> CreditNames {
     });
     if entry.refresh <= Instant::now() {
         // Keep the last good roster when the site is slow or changes format.
-        if let Ok(Some(new)) =
-            timeout(Duration::from_secs(5), CreditNames::directory(&CLIENT)).await
+        if let Ok(Some(new)) = timeout(Duration::from_secs(5), async {
+            endpoint().ok()?.transfer(Query::Directory).await.ok()
+        })
+        .await
         {
             entry.names = new;
             entry.refresh = Instant::now() + Duration::from_secs(86400);

@@ -2,7 +2,7 @@
 use super::{external_audio::Track, inspection::probe_bytes, network, process};
 use crate::{
     infrastructure::db::{Result, invalid},
-    media,
+    media::{self, bandwidth::Source},
 };
 use media_format_core::{Container, Subtitle};
 use serde_json::Value;
@@ -71,7 +71,7 @@ impl Assets {
 
     pub(super) async fn prepare(
         &mut self,
-        source: &str,
+        source: Source<'_>,
         codec: &str,
         audio: Audio,
         companions: &[Track],
@@ -83,10 +83,10 @@ impl Assets {
         let file = self.output("compatible.mp4")?;
         let build = |copy: bool| -> Result<Command> {
             let mut cmd = process("ffmpeg");
-            if source.starts_with("http://127.0.0.1:") {
+            if matches!(source, Source::Reader(_)) {
                 network(&mut cmd);
             }
-            cmd.args(["-y", "-i", source]);
+            cmd.args(["-y", "-i", source.path()]);
             for track in companions {
                 if !track.valid() {
                     return Err(invalid("外挂音轨已变化"));

@@ -1,4 +1,4 @@
-use crate::infrastructure::db::{self, Db, wake::Wake};
+use crate::infrastructure::db::{self, Db, transport, wake::Wake};
 use crate::mymedia::v1::ConfigureRequest;
 use connectrpc::ConnectError;
 use mymedia_core::Budget;
@@ -38,11 +38,12 @@ impl Database {
             .endpoint
             .get()
             .ok_or_else(|| db::invalid("尚未配置数据库"))?;
-        let (client, connection) =
-            timeout(Duration::from_secs(5), tokio_postgres::connect(url, NoTls))
-                .await
-                .map_err(db::offline)?
-                .map_err(db::offline)?;
+        let (client, connection) = timeout(Duration::from_secs(5), async {
+            let config = transport::pinned(url).await.map_err(db::offline)?;
+            config.connect(NoTls).await.map_err(db::offline)
+        })
+        .await
+        .map_err(db::offline)??;
         tokio::spawn(async move {
             if let Err(error) = connection.await {
                 tracing::warn!(%error, "PostgreSQL COPY connection failed");

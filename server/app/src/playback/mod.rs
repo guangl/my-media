@@ -1,6 +1,10 @@
 use crate::{
     infrastructure::db,
-    media::{self, bandwidth::Input, discs},
+    media::{
+        self,
+        bandwidth::{Input, Source},
+        discs,
+    },
 };
 use axum::http::StatusCode;
 pub use delivery::deliver;
@@ -75,7 +79,10 @@ impl Session {
         if absolute {
             cmd.args(["-copyts", "-start_at_zero"]);
         }
-        let source = self.reader.as_ref().map(|reader| reader.url.as_str());
+        let source = self
+            .reader
+            .as_ref()
+            .map(|reader| Source::Reader(reader).path());
         if source.is_some() {
             network(cmd);
         }
@@ -226,9 +233,9 @@ fn network(cmd: &mut Command) {
     cmd.env("no_proxy", "127.0.0.1")
         .args(["-protocol_whitelist", "http,tcp"]);
 }
-fn probe(path: &str) -> Command {
+fn probe(source: Source<'_>) -> Command {
     let mut cmd = process("ffprobe");
-    if path.starts_with("http://127.0.0.1:") {
+    if matches!(source, Source::Reader(_)) {
         network(&mut cmd);
     }
     cmd

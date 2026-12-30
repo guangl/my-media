@@ -1,32 +1,40 @@
 use crate::infrastructure::db::{Result, invalid};
 use metadata_providers::api::{Backend, Endpoint, Validate};
 use metadata_providers::providers::media::MediaProvider;
-use reqwest::Client;
-use std::sync::LazyLock;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
-pub(crate) fn metadata_endpoint() -> Result<Option<&'static Endpoint>> {
-    static CONFIG: LazyLock<std::result::Result<Option<Endpoint>, String>> = LazyLock::new(|| {
-        let address = std::env::var("MYMEDIA_METADATA_URL").unwrap_or_default();
-        if address.trim().is_empty() {
-            return Ok(None);
-        }
-        let token = std::env::var("MYMEDIA_METADATA_TOKEN").unwrap_or_default();
-        Endpoint::new(address.trim(), &token).map(Some)
-    });
-    CONFIG.as_ref().map(Option::as_ref).map_err(|e| invalid(e))
+// Check settings without DNS so a peer still starting up can recover later.
+pub(crate) fn metadata_configured() -> bool {
+    super::managed::setting("MYMEDIA_METADATA_URL").is_some()
+        && super::managed::setting("MYMEDIA_METADATA_TOKEN").is_some()
 }
 
-pub(super) async fn probe(provider: MediaProvider, client: &Client) -> Result<String> {
-    if let Some(endpoint) = metadata_endpoint()? {
-        Backend::Remote(endpoint.clone())
-            .validate(Validate { provider })
-            .await
-            .map_err(|_| invalid("元数据服务验证失败，请检查服务连接与来源凭据"))?;
-    } else {
-        provider
-            .verify(client, &provider.managed_key().unwrap_or_default())
-            .await
-            .map_err(|reason| invalid(&reason))?;
+pub(crate) fn metadata_endpoint() -> Result<Endpoint> {
+    // Refresh pinned container addresses periodically. Never cache a DNS failure.
+    static CONFIG: Mutex<Option<(Instant, Endpoint)>> = Mutex::new(None);
+    if let Some((at, peer)) = &*CONFIG.lock().unwrap()
+        && at.elapsed() < Duration::from_secs(30)
+    {
+        return Ok(peer.clone());
     }
+    let address = std::env::var("MYMEDIA_METADATA_URL").unwrap_or_default();
+    if address.trim().is_empty() {
+        return Err(invalid("未配置元数据服务"));
+    }
+    let token = std::env::var("MYMEDIA_METADATA_TOKEN").unwrap_or_default();
+    let address = mymedia_peers::endpoint(&address).map_err(invalid)?;
+    let peer = Endpoint::new(address.as_str(), &token).map_err(|e| invalid(&e))?;
+    *CONFIG.lock().unwrap() = Some((Instant::now(), peer.clone()));
+    Ok(peer)
+}
+
+pub(super) async fn probe(provider: MediaProvider) -> Result<String> {
+    Backend::Remote(metadata_endpoint()?)
+        .validate(Validate { provider })
+        .await
+        .map_err(|_| invalid("元数据服务验证失败，请检查服务连接与来源凭据"))?;
     Ok("接口验证成功".into())
 }

@@ -131,6 +131,12 @@ def compare(api, db, media, reports):
         done = until(scanned)
         elapsed = time.monotonic() - start
         until(checked, 45)
+        assert db.execute("""
+            SELECT count(*) FROM mymedia.catalog_item
+            WHERE library_id=%s AND provider='auto' AND external_id=''
+              AND refreshed_at IS NOT NULL AND refresh_at > now()
+              AND refresh_failures=0 AND claim IS NULL
+        """, (library,)).fetchone()[0] == 6
         assert done["files"] == 6 and len(playable) == 6
         after = metrics(api)
         delta = {

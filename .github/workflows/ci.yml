@@ -93,6 +93,13 @@ jobs:
       - working-directory: server
         run: |
           cargo fmt --all --check
+          cargo fmt --manifest-path integrations/Cargo.toml --check
+          cargo clippy --locked --manifest-path integrations/Cargo.toml --all-targets -- -D warnings
+          cargo test --locked --manifest-path integrations/Cargo.toml
+          for service in integrations metadata subscriptions subtitles; do
+            cargo build --locked --manifest-path "$service/Cargo.toml"
+          done
+          python3 ../tests/service_egress.py
           cargo fmt --manifest-path metadata/Cargo.toml --all --check
           cargo clippy --locked --manifest-path metadata/Cargo.toml --workspace --all-targets -- -D warnings
           python3 metadata/tests/portable.py
@@ -113,6 +120,7 @@ jobs:
           cargo build --locked --manifest-path server/metadata/Cargo.toml
           export MYMEDIA_TEST_METADATA_BIN="$PWD/server/metadata/target/debug/mymedia-metadata"
           (cd server/acquisition && bash ci/coverage.sh)
+          (cd server/integrations && bash ci/coverage.sh)
   server-web:
     needs: changes
     if: needs.changes.outputs.scope == 'full'
@@ -174,7 +182,7 @@ jobs:
           key: >-
             test-server-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.rustc }}-${{ hashFiles(
               'server/Cargo.*', 'server/app/**', 'server/crates/**', 'server/tests/**',
-              'server/acquisition/**', 'server/subscriptions/**', 'server/translation/core/**',
+              'server/acquisition/**', 'server/integrations/**', 'server/subscriptions/**', 'server/translation/core/**',
               'server/inspector/core/**', 'server/organizer/core/**', 'server/subtitles/core/**',
               'server/inspector/Cargo.toml', 'server/organizer/Cargo.toml', 'server/subtitles/Cargo.toml',
               'server/metadata/Cargo.*', 'server/metadata/providers/**', 'server/metadata/core/**', 'server/metadata/src/rpc.bin', 'server/migrations/**',
@@ -274,7 +282,10 @@ jobs:
         with:
           workspaces: server
           shared-key: acceptance
-      - run: cargo build --locked --manifest-path server/Cargo.toml -p mymedia
+      - run: |
+          cargo build --locked --manifest-path server/Cargo.toml -p mymedia
+          cargo build --locked --manifest-path server/integrations/Cargo.toml
+          cargo build --locked --manifest-path server/metadata/Cargo.toml
       - name: Measure production UI and mixed playback load
         env:
           SUITES: ${{ matrix.suites }}
@@ -513,6 +524,8 @@ jobs:
           source "$RUNNER_TEMP/python/bin/activate"
           MYMEDIA_SERVER_BUILT=1 MYMEDIA_SWIFT_BUILT=1 bash tests/apple-coverage.sh
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            cargo build --locked --manifest-path server/integrations/Cargo.toml
+            cargo build --locked --manifest-path server/subtitles/Cargo.toml
             export MYMEDIA_SCAN_SWIFT=1 MYMEDIA_POSTER_SWIFT=1 MYMEDIA_M7_SWIFT=1 MYMEDIA_TEST_MAC=1
             for suite in scan_load posters offline m7 segments subtitles mount_recovery; do
               createdb -h 127.0.0.1 -p 55432 -U postgres "mymedia_test_$suite"

@@ -43,6 +43,7 @@ pub(crate) async fn call_with<Q: Message, R: Message>(
 ) -> Result<Option<R>, Failure> {
     let url = method_url(base, method)
         .map_err(|reason| (StatusCode::SERVICE_UNAVAILABLE, reason.into()))?;
+    let url = mymedia_peers::endpoint(url.as_str()).map_err(|_| unavailable())?;
     let mut request = CLIENT
         .as_ref()
         .map_err(|_| unavailable())?

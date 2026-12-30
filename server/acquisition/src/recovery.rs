@@ -459,7 +459,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
         let (hash, data) = if let Some(hash) = downloads::magnet(url) {
             (hash, None)
         } else {
-            let data = crate::network::fetch(url)?;
+            let data = crate::discovery::payload(url)?;
             (
                 downloads::torrent_hash(&data).ok_or("种子内容无效")?,
                 Some(data),

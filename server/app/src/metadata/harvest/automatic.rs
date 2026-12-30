@@ -40,7 +40,7 @@ pub(in crate::metadata) async fn suggest(
     movie: bool,
     sources: Vec<(&str, Vec<Candidate>)>,
 ) -> Option<Choice> {
-    let remote = endpoint().ok()??;
+    let remote = endpoint().ok()?;
     let key = reuse::digest(&[
         &remote.scope(),
         &serde_json::to_vec(&(library, title, year, movie, &sources)).ok()?,
@@ -92,9 +92,8 @@ pub(in crate::metadata) async fn complete_fields(
     missing: &[&str],
     language: &str,
 ) -> Option<Value> {
-    let completion = endpoint()
-        .ok()??
-        .lookup_fields(library, evidence, missing, language);
+    let remote = endpoint().ok()?;
+    let completion = remote.lookup_fields(library, evidence, missing, language);
     let key = completion.key();
     // Share a failed attempt for one minute. Only valid answers reach persistent storage.
     let text = reuse::recent(key, async {

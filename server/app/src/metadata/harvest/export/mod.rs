@@ -28,7 +28,7 @@ fn put(zip: &mut ZipWriter<NamedTempFile>, path: String, data: &[u8]) -> Result<
 
 static EXPORT: Semaphore = Semaphore::const_new(1);
 
-pub(super) async fn save(pool: &Db, job: &Value) -> Result<String> {
+pub(super) async fn save(pool: &Db, job: &Value) -> Result<Option<String>> {
     let permit = EXPORT.acquire().await.map_err(offline)?;
     let options =
         json!({"ids":[job["id"]],"library":job["library"],"options":job["request"]["export"]});
@@ -36,22 +36,24 @@ pub(super) async fn save(pool: &Db, job: &Value) -> Result<String> {
     let destination = db::data().join(&path);
     let pool = pool.clone();
     let runtime = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    let result = tokio::task::spawn_blocking(move || {
         let directory = destination
             .parent()
             .ok_or_else(|| invalid("导出目录无效"))?;
         std::fs::create_dir_all(directory).map_err(offline)?;
         let file = NamedTempFile::new_in(directory).map_err(offline)?;
         runtime
-            .block_on(build(&pool, &options, file))?
-            .persist(destination)
-            .map_err(offline)?;
-        Ok::<_, connectrpc::ConnectError>(())
+            .block_on(build(&pool, &options, file, true))
+            .map(|file| file.map(|file| (file, destination, permit)))
     })
     .await
     .map_err(offline)??;
-    Ok(path)
+    let Some((file, destination, _permit)) = result else {
+        return Ok(None);
+    };
+    // Dropping a timed-out task does not stop spawn_blocking. Only the live caller may publish.
+    file.persist(destination).map_err(offline)?;
+    Ok(Some(path))
 }
 
 pub(crate) async fn archive(pool: &Db, v: Value) -> Result<std::fs::File> {
@@ -64,7 +66,10 @@ pub(crate) async fn archive(pool: &Db, v: Value) -> Result<std::fs::File> {
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let file = NamedTempFile::new().map_err(offline)?;
-        let mut output = runtime.block_on(build(&pool, &v, file))?.into_file();
+        let mut output = runtime
+            .block_on(build(&pool, &v, file, false))?
+            .ok_or_else(|| invalid("元数据服务暂不可用"))?
+            .into_file();
         output.rewind().map_err(offline)?;
         Ok(output)
     })
@@ -72,7 +77,12 @@ pub(crate) async fn archive(pool: &Db, v: Value) -> Result<std::fs::File> {
     .map_err(offline)?
 }
 
-async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFile> {
+async fn build(
+    pool: &Db,
+    v: &Value,
+    file: NamedTempFile,
+    automatic: bool,
+) -> Result<Option<NamedTempFile>> {
     let options: OutputOptions =
         serde_json::from_value(v["options"].clone()).map_err(|_| invalid("请选择导出内容"))?;
     options.validate().map_err(invalid)?;
@@ -80,7 +90,8 @@ async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFil
         .as_array()
         .filter(|a| !a.is_empty() && a.len() <= 100)
         .ok_or_else(|| invalid("请选择 1 至 100 条记录"))?;
-    let endpoint = endpoint()?;
+    let remote = endpoint().ok();
+    let endpoint = remote.as_ref();
     let mut zip = ZipWriter::new(file);
     let mut bytes = 0usize;
     let mut scheduled = HashSet::new();
@@ -97,16 +108,21 @@ async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFil
                 // buffered preserves order, so duplicates can copy the first ZIP entry.
                 let first = scheduled.insert(a.url.clone());
                 async move {
-                    let result = if first {
-                        a.download(endpoint).await
-                    } else {
-                        None
+                    let result = match (first, endpoint) {
+                        (false, _) => Ok(None),
+                        (true, Some(peer)) => a.download_from(peer).await,
+                        (true, None) => Err("未配置元数据服务".to_owned()),
                     };
                     (a, result)
                 }
             })
             .buffered(4);
         while let Some((asset, result)) = downloads.next().await {
+            let result = match result {
+                Ok(image) => image,
+                Err(_) if automatic => return Ok(None),
+                Err(_) => None,
+            };
             let original = originals.get(&asset.url);
             if let Some((len, ext)) = result
                 .as_ref()
@@ -173,5 +189,7 @@ async fn build(pool: &Db, v: &Value, file: NamedTempFile) -> Result<NamedTempFil
             put(&mut zip, format!("{dir}{prefix}{path}"), &data)?;
         }
     }
-    zip.finish().map_err(|_| invalid("生成压缩包失败"))
+    zip.finish()
+        .map(Some)
+        .map_err(|_| invalid("生成压缩包失败"))
 }

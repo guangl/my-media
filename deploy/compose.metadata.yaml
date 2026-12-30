@@ -1,4 +1,4 @@
-# Optional overlay. The default deployment uses the in-process providers.
+# Required for online metadata and archive synchronization.
 services:
   metadata:
     build: ../server/metadata
@@ -12,12 +12,11 @@ services:
       MYMEDIA_METADATA_AI_MODEL: ${MYMEDIA_METADATA_AI_MODEL:-}
       MYMEDIA_METADATA_AI_URL: ${MYMEDIA_METADATA_AI_URL:-}
       MYMEDIA_METADATA_AI_API_KEY: ${MYMEDIA_METADATA_AI_API_KEY:-}
+    networks: [backend, upstream]
+    tmpfs: ["/tmp:size=2g"]
     read_only: true
     restart: unless-stopped
   mymedia:
     environment:
       MYMEDIA_METADATA_URL: http://metadata:8789
       MYMEDIA_METADATA_TOKEN: ${MYMEDIA_METADATA_TOKEN:?Set MYMEDIA_METADATA_TOKEN}
-      # Only the metadata process needs provider credentials in remote mode.
-      MYMEDIA_TMDB_API_KEY: ""
-      MYMEDIA_BANGUMI_TOKEN: ""

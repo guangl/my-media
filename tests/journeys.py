@@ -178,6 +178,33 @@ class Journeys(unittest.TestCase):
             self.assertFalse(api("WatchState", event).get("affected"))
             self.assertEqual(api("Playback", dict(itemId=item, player="apple"))["position"], 23)
             self.assertEqual(api("WatchState", dict(action="history", itemId=item))["count"], 1)
+            api("WatchState", dict(event, offlineStarted=0), 400)
+            api("WatchState", dict(event, session=copy["session"]), 400)
+            api("WatchState", dict(action="bookmarks", after="invalid"), 400)
+            api("WatchState", dict(action="saveBookmark"), 400)
+            mark = dict(id=str(uuid4()), itemId=str(uuid4()), start=1, end=3, name="missing")
+            api("WatchState", dict(action="saveBookmark", bookmark=mark), 400)
+            sessions = {event["session"]}
+            bookmarks = set()
+            # Equal timestamps exercise the UUID tie-break at the page boundary.
+            for i in range(51):
+                session, key = str(uuid4()), str(uuid4())
+                sessions.add(session)
+                bookmarks.add(key)
+                api("WatchState", dict(event, session=session))
+                api("WatchState", dict(action="saveBookmark",
+                                       bookmark=dict(mark, id=key, itemId=item, name=f"Scene {i}")))
+            for action, field, key, expected in [
+                ("history", "records", "session", sessions),
+                ("bookmarks", "bookmarks", "id", bookmarks),
+            ]:
+                first = api("WatchState", dict(action=action, itemId=item))
+                self.assertEqual(len(first[field]), 50)
+                self.assertEqual(first["next"], first[field][-1][key])
+                last = api("WatchState", dict(action=action, itemId=item, after=first["next"]))
+                self.assertFalse(last.get("next"))
+                values = [row[key] for row in first[field] + last[field]]
+                self.assertCountEqual(values, expected)
 
     def test_resume_on_another_device_after_restart(self):
         with server(self.root, 1) as api:

@@ -1,7 +1,6 @@
 //! Public inventory of environment-managed connections. Never expose URLs or credentials.
 use super::{torrents, valkey};
 use crate::mymedia::v1::ServiceConfig;
-use metadata_providers::api::credential_sources;
 
 pub(super) fn setting(name: &str) -> Option<String> {
     std::env::var(name)
@@ -38,21 +37,42 @@ fn dependencies() -> impl Iterator<Item = ServiceConfig> {
         ),
         (
             "metadata-translation",
-            "MYMEDIA_METADATA_TRANSLATION_URL",
-            Some("MYMEDIA_METADATA_TRANSLATION_TOKEN"),
+            "MYMEDIA_METADATA_TRANSLATION_ENABLED",
+            Some("MYMEDIA_INTEGRATIONS_TOKEN"),
         ),
-        ("release", "MYMEDIA_RELEASE_URL", None),
+        (
+            "release",
+            "MYMEDIA_RELEASE_ENABLED",
+            Some("MYMEDIA_INTEGRATIONS_TOKEN"),
+        ),
+        (
+            "discovery",
+            "MYMEDIA_DISCOVERY_URL",
+            Some("MYMEDIA_DISCOVERY_TOKEN"),
+        ),
+        (
+            "integrations",
+            "MYMEDIA_INTEGRATIONS_URL",
+            Some("MYMEDIA_INTEGRATIONS_TOKEN"),
+        ),
         ("inspector", "MYMEDIA_INSPECTOR_URL", None),
         ("organizer", "MYMEDIA_ORGANIZER_URL", None),
-        ("subtitles", "MYMEDIA_SUBTITLES_URL", None),
+        (
+            "subtitles",
+            "MYMEDIA_SUBTITLES_URL",
+            Some("MYMEDIA_SUBTITLES_TOKEN"),
+        ),
         (
             "apprise",
-            "MYMEDIA_APPRISE_URL",
-            Some("MYMEDIA_APPRISE_KEY"),
+            "MYMEDIA_APPRISE_ENABLED",
+            Some("MYMEDIA_INTEGRATIONS_TOKEN"),
         ),
     ]
     .into_iter()
     .filter_map(|(name, address, token)| {
+        if address.ends_with("_ENABLED") && !mymedia_peers::enabled(address) {
+            return None;
+        }
         setting(address)?;
         Some(summary(
             name,
@@ -62,9 +82,9 @@ fn dependencies() -> impl Iterator<Item = ServiceConfig> {
 }
 
 pub(crate) fn managed_services() -> impl Iterator<Item = ServiceConfig> {
-    credential_sources()
-        .filter_map(|source| source.managed_key().map(|_| summary(source.code(), true)))
-        .chain(torrents::managed_secret().map(|has_secret| summary(torrents::NAME, has_secret)))
+    torrents::managed_secret()
+        .map(|has_secret| summary(torrents::NAME, has_secret))
+        .into_iter()
         .chain(valkey::managed_secret().map(|has_secret| summary(valkey::NAME, has_secret)))
         .chain(dependencies())
 }

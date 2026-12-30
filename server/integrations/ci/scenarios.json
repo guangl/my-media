@@ -1,0 +1,6 @@
+[
+  "tests::restricts_methods_and_task_ids",
+  "tests::rejects_missing_tokens_whitespace_and_long_ids",
+  "adapters.authenticated_operations",
+  "adapters.fail_closed"
+]
