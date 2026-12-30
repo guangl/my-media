@@ -66,6 +66,21 @@ pub(super) fn synchronize(old: &Path, src: &Path, duration: f64, updated: f64) -
     }
     same_audio(old, src, duration)
 }
+// An alternate release can include extra closing material. Only accept an
+// extension when the original timeline is still present through its last scene.
+pub(super) fn verify_extension(old: &Path, src: &Path, current: &Value, actual: &mut Value) {
+    let duration = current["duration"].as_f64().unwrap_or_default();
+    let extra = actual["duration"].as_f64().unwrap_or_default() - duration;
+    if duration >= 600.
+        && extra > (duration * 0.01).min(60.)
+        && extra <= (duration * 0.10).min(120.)
+        && same_audio(old, src, duration).is_ok()
+        && matches!((sample(old,duration-10.),sample(src,duration-10.)),(Ok(a),Ok(b)) if aligned(&a,&b))
+    {
+        actual["_verifiedExtension"] = json!(true);
+    }
+}
+
 fn same_audio(old: &Path, src: &Path, duration: f64) -> Result<()> {
     for fraction in [0.1, 0.5, 0.9] {
         let t = (duration - 4.) * fraction;
@@ -77,7 +92,32 @@ fn same_audio(old: &Path, src: &Path, duration: f64) -> Result<()> {
 }
 
 // A missing label alone says nothing about the dub. Only infer a single
-// unlabeled track when its audio agrees at all three points on the timeline.
+// unlabeled track when multiple independent samples agree on the same timeline.
+fn confirm_language(old: &Path, src: &Path, duration: f64) -> Result<()> {
+    let mut matched = 0;
+    for fraction in [0.1, 0.5, 0.9] {
+        let t = (duration - 4.) * fraction;
+        if aligned(&sample(old, t)?, &sample(src, t)?) {
+            matched += 1;
+        }
+    }
+    if matched == 3 {
+        return Ok(());
+    }
+    // One scene may be silent or edited. Require two additional independent
+    // matches at the same threshold rather than accepting a weak correlation.
+    if matched == 2 && duration >= 120. {
+        for fraction in [0.3, 0.7] {
+            let t = (duration - 4.) * fraction;
+            if !aligned(&sample(old, t)?, &sample(src, t)?) {
+                return Err(SYNC);
+            }
+        }
+        return Ok(());
+    }
+    Err(SYNC)
+}
+
 pub(super) fn recover_language(old: &Path, src: &Path, current: &Value, actual: &mut Value) {
     let [lang] = rows(&current["languages"]) else {
         return;
@@ -85,7 +125,7 @@ pub(super) fn recover_language(old: &Path, src: &Path, current: &Value, actual: 
     if lang != "und"
         && rows(&actual["languages"]) == [json!("und")]
         && crate::model::matches("^[a-z]{3}$", s(lang))
-        && same_audio(old, src, current["duration"].as_f64().unwrap_or_default()).is_ok()
+        && confirm_language(old, src, current["duration"].as_f64().unwrap_or_default()).is_ok()
     {
         actual["languages"] = current["languages"].clone();
         actual["_language"] = lang.clone();
@@ -178,10 +218,29 @@ pub(super) fn remux(cmd: &Command, format: &str) -> Result<()> {
     {
         return Err(classify(&retry));
     }
-    if !correctable(&retry) {
+    // Some mov_text muxers silently resolve equal DTS on retry. Still
+    // reject any reported jump outside the bounds and verify the output.
+    let subtitle_only = log
+        .lines()
+        .filter(|line| line.contains("Non-monotonic DTS"))
+        .all(|line| line.contains("[sost#") && line.contains("/mov_text "));
+    if !correctable(&retry) && (!subtitle_only || retry.contains("Non-monotonic DTS")) {
         return Err(classify(&log));
     }
     Ok(())
+}
+
+pub(super) fn same_timing(a: &Value, b: &Value) -> bool {
+    let close = |x: &Value, y: &Value| matches!((x.as_f64(),y.as_f64()),(Some(x),Some(y)) if (x-y).abs()<=0.25);
+    match (
+        a["streamDurations"].as_array(),
+        b["streamDurations"].as_array(),
+    ) {
+        (Some(x), Some(y)) if !x.is_empty() => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| close(x, y))
+        }
+        _ => close(&a["duration"], &b["duration"]),
+    }
 }
 
 // Keep the original path and extension so the catalogue, sidecars and resume
@@ -197,13 +256,14 @@ pub(super) fn stage(
     let target = delivery::ext(old);
     let carry = target == "mkv"
         && num(&current["subtitleCount"]) > 0
-        && synchronize(
-            old,
-            src,
-            current["duration"].as_f64().unwrap_or_default(),
-            actual["duration"].as_f64().unwrap_or_default(),
-        )
-        .is_ok();
+        && (actual["_verifiedExtension"] == true
+            || synchronize(
+                old,
+                src,
+                current["duration"].as_f64().unwrap_or_default(),
+                actual["duration"].as_f64().unwrap_or_default(),
+            )
+            .is_ok());
     if !carry && target == delivery::ext(src) && actual["_language"].is_null() {
         return disk::stage(src, old);
     }
@@ -267,16 +327,13 @@ pub(super) fn stage(
         ]);
     }
     remux(cmd.args(["-f", format]).arg(tmp.path()), format)?;
-    let output = probe(tmp.path())?;
+    let mut output = probe(tmp.path())?;
     if format == "matroska" {
         verify_tracks(if carry { current } else { &Value::Null }, actual, &output)?;
     } else if num(&output["subtitleCount"]) != mapped_subtitles {
         return Err("封装后字幕轨道数不一致");
     }
-    if (output["duration"].as_f64().unwrap_or_default()
-        - actual["duration"].as_f64().unwrap_or_default())
-    .abs()
-        > 0.25
+    if !same_timing(actual, &output)
         || [
             "width",
             "height",
@@ -289,6 +346,9 @@ pub(super) fn stage(
         .any(|k| output[*k] != actual[*k])
     {
         return Err(TRACKS);
+    }
+    if actual["_verifiedExtension"] == true {
+        output["_verifiedExtension"] = json!(true);
     }
     safe(current, &output, job, automatic)?;
     disk::sync_stage(&tmp)?;

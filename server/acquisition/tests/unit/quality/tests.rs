@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     Acquisition, Result,
-    delivery::{identity, probe},
+    delivery::{identity, probe, stream_duration},
     downloads::{
         DUPLICATE, Qb, selection,
         tests::{TORRENT, raw},
@@ -1812,6 +1812,7 @@ fn container_checks_leave_the_download_until_the_output_matches() {
                 );
                 let mut shifted = current.clone();
                 shifted["duration"] = json!(12.0);
+                shifted["streamDurations"] = json!([12.0, 12.0]);
                 assert_eq!(
                     subtitles::stage(&old, &src, &current, &shifted, &Value::Null, false).err(),
                     Some("封装后音视频轨道或时长不一致")
@@ -1856,6 +1857,7 @@ fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
             "stall",
             "restart",
             "unconfirmed",
+            "async_stop",
             "renewed",
             "speed",
             "missing",
@@ -1868,6 +1870,7 @@ fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
             st["live"] = json!(true);
             let mut t = task("upgrade-1", "stalledDL");
             t["num_seeds"] = json!(0);
+            t["progress"] = json!(0.);
             t["dlspeed"] = json!(0);
             let mut j = job(&item);
             merge(
@@ -1908,6 +1911,9 @@ fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
                         move |req| match req.url().path() {
                             "/api/v2/torrents/info" => {
                                 calls += 1;
+                                if calls == 4 && case == "async_stop" {
+                                    t["state"] = json!("stoppedDL");
+                                }
                                 if calls == 2 && case == "missing" {
                                     return reply(json!([]));
                                 }
@@ -1923,7 +1929,10 @@ fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
                                 json!({"connection_status": if case=="offline" {"disconnected"}else{"connected"}}),
                             ),
                             "/api/v2/torrents/stop"
-                                if matches!(case, "stall" | "unconfirmed" | "renewed") =>
+                                if matches!(
+                                    case,
+                                    "stall" | "unconfirmed" | "renewed" | "async_stop"
+                                ) =>
                             {
                                 if matches!(case, "stall" | "renewed") {
                                     t["state"] = json!("stoppedDL");
@@ -1936,7 +1945,7 @@ fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
                     )
                 },
             );
-            if matches!(case, "stall" | "restart" | "renewed") {
+            if matches!(case, "stall" | "restart" | "renewed" | "async_stop") {
                 assert_eq!(result["retrying"], true);
                 assert!(st["_upgrades"]["k"].is_null());
                 assert_eq!(st["_quality"]["switch"]["k"]["count"], 1);
@@ -3759,5 +3768,212 @@ fn partial_checks_preserve_warnings_and_total_outages_remain_failures() {
         checked_sources(&[json!({"height":720})], errors, "分辨率偏低".to_owned());
     assert!(
         remaining.is_empty() && detail.contains("来源请求超时") && detail.contains("分辨率偏低")
+    );
+}
+
+#[test]
+fn compares_each_av_stream_independently_of_subtitle_end_times() {
+    assert_eq!(
+        stream_duration(&json!({"duration":"N/A","tags":{"DURATION":"00:23:24.125000000"}})),
+        Some(1404.125)
+    );
+    assert_eq!(
+        stream_duration(&json!({"duration":"0","tags":{"DURATION":"00:61:24.125"}})),
+        None
+    );
+    assert_eq!(stream_duration(&json!({"duration":"NaN"})), None);
+    let before = json!({"duration":1406.38,"streamDurations":[1403.987,1404.041]});
+    let mut after = json!({"duration":1404.5,"streamDurations":[1403.987,1404.0407]});
+    assert!(subtitles::same_timing(&before, &after));
+    after["streamDurations"][0] = json!(1403.1);
+    assert!(!subtitles::same_timing(&before, &after));
+    after["streamDurations"] = Value::Null;
+    assert!(!subtitles::same_timing(&before, &after));
+}
+#[test]
+fn accepts_silent_subtitle_retry_but_rejects_a_new_backward_jump() {
+    let d = TempDir::new().unwrap();
+    let cmd = Command::new(d.path().join("ffmpeg"));
+    for (retry, ok) in [
+        ("", true),
+        (
+            "[sost#0:0/mov_text @ x] Non-monotonic DTS; previous: 100, current: 1;",
+            false,
+        ),
+        ("[error]", false),
+    ] {
+        tool(
+            d.path(),
+            "ffmpeg",
+            &format!(
+                r#"case "$*" in *-xerror*) echo '[sost#0:2/mov_text @ x] Non-monotonic DTS; previous: 1, current: 1;' >&2; exit 234;; esac
+echo '{retry}' >&2; exit 0"#
+            ),
+        );
+        assert_eq!(subtitles::remux(&cmd, "mp4").is_ok(), ok);
+    }
+}
+
+#[test]
+fn quality_transfer_thresholds_and_low_rate_samples_are_bounded() {
+    let mut t = json!({"progress":0.0,"num_seeds":0,"downloaded":100});
+    assert_eq!(failover::stall_window(&t, 900), 180);
+    t["progress"] = json!(0.4);
+    assert_eq!(failover::stall_window(&t, 900), 300);
+    assert_eq!(failover::stall_window(&t, 30), 30);
+    assert_eq!(failover::stall_window(&t, 0), 0);
+    let mut j = json!({});
+    for i in 0..=6 {
+        t["downloaded"] = json!(i * 1000);
+        assert_eq!(failover::slow_due(&mut j, &t, 1000 + 100 * i), i == 6);
+    }
+    t["downloaded"] = json!(100_000_000);
+    assert!(!failover::slow_due(&mut j, &t, 1610));
+    assert!(!failover::slow_due(&mut j, &t, 2300));
+}
+
+#[test]
+fn confirmed_partial_pause_frees_one_slot_and_resumes_only_the_original() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        let mut t = task("upgrade-1", "stalledDL");
+        t["dlspeed"] = json!(0);
+        t["downloaded"] = json!(3000);
+        t["num_seeds"] = json!(1);
+        let mut j = job(&item);
+        merge(
+            &mut j,
+            json!({"_expected":t["hash"],"_watch":{"since":now()-301,"last":now(),"point":recovery::point(&t)}}),
+        );
+        st["_upgrades"]["k"] = j;
+        let mut paused = t.clone();
+        paused["state"] = json!("stoppedDL");
+        with_http(
+            move |req| match req.url().path() {
+                "/api/v2/torrents/info" => reply(json!([t])),
+                "/api/v2/transfer/info" => reply(json!({"connection_status":"connected"})),
+                "/api/v2/torrents/stop" => {
+                    t["state"] = json!("stoppedDL");
+                    reply(json!({}))
+                }
+                other => panic!("{other}"),
+            },
+            || run(app, &mut st, &item, "advance", "").unwrap(),
+        );
+        assert_eq!(vacancies(&st["_upgrades"]), 10);
+        assert!(st["_upgrades"]["k"]["_parkedUntil"].is_number());
+        assert!(st["_quality"]["cleanup"].is_null());
+        assert!(plan(&mut st, &json!({"transfers":true})).unwrap()["itemId"].is_null());
+        st["_upgrades"]["k"]["_parkedUntil"] = json!(now() - 1);
+        st["_quality"]["retry"]["k"] = json!(0);
+        assert_eq!(
+            plan(&mut st, &json!({"transfers":true})).unwrap()["itemId"],
+            "k"
+        );
+        with_http(
+            move |req| match req.url().path() {
+                "/api/v2/torrents/info" => reply(json!([paused])),
+                "/api/v2/torrents/start" => reply(json!({})),
+                other => panic!("{other}"),
+            },
+            || run(app, &mut st, &item, "advance", "").unwrap(),
+        );
+        assert_eq!(vacancies(&st["_upgrades"]), 9);
+        assert_eq!(st["_upgrades"]["k"]["_resuming"], true);
+        assert_eq!(st["_upgrades"]["k"]["tag"], "upgrade-1");
+    });
+}
+
+#[test]
+fn manual_retry_reconsiders_previous_failures_only_until_the_next_result() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"] = json!({"failures":[{"movieId":"k","state":"核验未通过，时长"}],
+            "later":{"k":true},"retry":{"k":now()+100},
+            "rejected":{"k":{"original":1,"ref":2,"versions":{"a":"old","b":"new","c":"other"},
+            "attempts":{"a":{"at":1,"reason":"核验未通过，时长"},"b":{"at":1,"reason":"下载停滞"},"c":{"at":1,"reason":"下载失败"}}}}});
+        let excluded = |st: &Value, hash: &str| {
+            failover::excluded(
+                &st["_quality"]["rejected"]["k"],
+                &json!(1),
+                &json!(2),
+                "",
+                hash,
+            )
+        };
+        assert!(excluded(&st, "a"));
+        run(app, &mut st, &item, "upgrade", "").unwrap();
+        assert!(!excluded(&st, "a") && !excluded(&st, "b") && excluded(&st, "c"));
+        assert!(st["_quality"]["later"]["k"].is_null() && st["_quality"]["retry"]["k"].is_null());
+        st["_quality"]["rejected"]["k"]["attempts"]["a"]["at"] = json!(now());
+        assert!(excluded(&st, "a"));
+        finish(&mut st, "k", "未找到更优版本", false);
+        assert!(excluded(&st, "b"));
+        assert_eq!(rows(&st["_quality"]["failures"]).len(), 1);
+    });
+}
+
+#[test]
+fn audio_evidence_requires_extra_matches_and_a_verified_ending() {
+    let dir = TempDir::new().unwrap();
+    let old = Path::new("original");
+    let src = Path::new("candidate");
+    let current = json!({"languages":["jpn"],"duration":1004.});
+    let source = json!({"languages":["und"],"duration":1030.});
+    fs::write(dir.path().join("audio"), [1_u8; 16000]).unwrap();
+    with_env(&[("TEST_MEDIA_PATH", dir.path().to_str().unwrap())], || {
+        for (miss, lang, extended) in [
+            ("none", true, true),
+            ("500", true, false),
+            ("500|300", false, false),
+            ("994", true, false),
+        ] {
+            tool(
+                dir.path(),
+                "ffmpeg",
+                &format!(
+                    r#"if [ "${{10}}" = candidate ]; then case "$8" in {miss}) exit 0;; esac; fi
+/bin/cat '{}'"#,
+                    dir.path().join("audio").display()
+                ),
+            );
+            let mut actual = source.clone();
+            subtitles::recover_language(old, src, &current, &mut actual);
+            assert_eq!(actual["_language"] == "jpn", lang, "{miss}");
+            subtitles::verify_extension(old, src, &current, &mut actual);
+            assert_eq!(actual["_verifiedExtension"] == true, extended, "{miss}");
+        }
+        for len in [950., 1140.] {
+            let mut actual = json!({"duration":len});
+            subtitles::verify_extension(old, src, &current, &mut actual);
+            assert!(actual["_verifiedExtension"].is_null());
+        }
+    });
+}
+
+#[test]
+fn transfer_plan_prioritizes_stop_acknowledgements_while_another_writer_is_busy() {
+    let dir = TempDir::new().unwrap();
+    let app = service(&dir);
+    let mut st = json!({"live":true,"_upgrades":{"older":{},"pause":{"_stopping":true}},"_quality":{"retry":{"older":1,"pause":2}}});
+    app.commit(&st).unwrap();
+    let guard = app.writer.lock().unwrap();
+    assert_eq!(
+        super::execute(&app, &json!({"op":"plan","transfers":true})).unwrap()["itemId"],
+        "pause"
+    );
+    drop(guard);
+    assert_eq!(public(&st["_upgrades"]["pause"])["state"], "等待暂停确认");
+    failover::park(&mut st, "pause");
+    st["_upgrades"]["pause"]["state"] = json!("下载中");
+    assert_eq!(
+        public(&st["_upgrades"]["pause"])["state"],
+        "已暂停，保留进度"
+    );
+    assert_eq!(
+        plan(&mut st, &json!({"transfers":true})).unwrap()["itemId"],
+        "older"
     );
 }

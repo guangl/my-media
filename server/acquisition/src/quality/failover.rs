@@ -7,6 +7,7 @@ use crate::{
     entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
 use serde_json::{Value, json};
+use std::{thread, time::Duration};
 use unicode_normalization::UnicodeNormalization;
 
 fn name(title: &str) -> String {
@@ -18,6 +19,10 @@ fn name(title: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
         .to_lowercase()
+}
+
+pub(super) fn retryable(reason: &str) -> bool {
+    reason.starts_with("核验未通过") || reason.starts_with("下载停滞")
 }
 
 pub(crate) fn excluded(
@@ -32,6 +37,12 @@ pub(crate) fn excluded(
     }
     let title = name(title);
     entries(&history["versions"]).any(|(key, v)| {
+        let attempt = &history["attempts"][key];
+        if num(&history["retrySince"]) > num(&attempt["at"])
+            && (attempt.is_null() || retryable(s(&attempt["reason"])))
+        {
+            return false;
+        }
         let until = &history["cooldown"][key];
         (key == hash || !title.is_empty() && v == &title) && (until.is_null() || num(until) > now())
     })
@@ -258,6 +269,60 @@ pub(super) fn download_failed(
     }
 }
 
+const SLOW_RATE: i64 = 16 * 1024;
+const SLOW_WINDOW: i64 = 600;
+
+pub(super) fn stall_window(t: &Value, configured: i64) -> i64 {
+    if t["progress"].as_f64() == Some(0.) && t["num_seeds"] == 0 {
+        configured.min(180)
+    } else {
+        configured.min(300)
+    }
+}
+
+fn slow(t: &Value) -> bool {
+    matches!(s(&t["state"]), "downloading" | "stalledDL" | "forcedDL")
+        && t["progress"]
+            .as_f64()
+            .is_some_and(|p| (0.0..0.95).contains(&p))
+        && t["downloaded"].is_i64()
+        && (0..SLOW_RATE).contains(&num(&t["dlspeed"]))
+}
+
+// Measure useful bytes over a whole window. One slow poll or a short burst
+// of network overhead cannot evict a healthy transfer.
+pub(super) fn slow_due(job: &mut Value, t: &Value, time: i64) -> bool {
+    let watch = &mut job["_slowWatch"];
+    let bytes = num(&t["downloaded"]);
+    let elapsed = time - num(&watch["since"]);
+    let delta = bytes - num(&watch["bytes"]);
+    if watch.is_null()
+        || !(0..=120).contains(&(time - num(&watch["last"])))
+        || elapsed < 0
+        || delta < 0
+        || elapsed >= SLOW_WINDOW && delta >= elapsed.saturating_mul(SLOW_RATE)
+    {
+        *watch = json!({"since":time,"last":time,"bytes":bytes});
+        return false;
+    }
+    watch["last"] = json!(time);
+    elapsed >= SLOW_WINDOW
+}
+
+pub(super) fn park(st: &mut Value, k: &str) {
+    let job = &mut st["_upgrades"][k];
+    let count = num(&job["_parks"]).clamp(0, 3);
+    let until = now() + (1800 << count);
+    for key in ["_stopping", "_watch", "_slowWatch", "_slowStop"] {
+        remove(job, key);
+    }
+    job["_parks"] = json!(count + 1);
+    job["_parkedUntil"] = json!(until);
+    job["state"] = json!("已暂停，保留进度");
+    job["speed"] = json!(0);
+    st["_quality"]["retry"][k] = json!(until);
+}
+
 // A stop request is durable before
 // sending it, and no replacement may start until the original has stopped.
 pub(super) fn stalled(
@@ -267,6 +332,8 @@ pub(super) fn stalled(
     k: &str,
     t: &Value,
 ) -> Result<bool> {
+    let waiting =
+        entries(&st["_quality"]["later"]).any(|(id, v)| v == true && st["_upgrades"][id].is_null());
     let j = &mut st["_upgrades"][k];
     let xl = j["_xl"].is_object();
     let measured;
@@ -280,7 +347,11 @@ pub(super) fn stalled(
         if recovery::stopped(t) {
             return Ok(true);
         }
-        if !recovery::stalled(t) || j["_watch"]["point"] != recovery::point(t) {
+        if (!recovery::stalled(t) && !(j["_slowStop"] == true && slow(t)))
+            || j["_watch"]["point"] != recovery::point(t)
+        {
+            remove(j, "_slowStop");
+            remove(j, "_slowWatch");
             remove(j, "transferDetail");
             remove(j, "_stopping");
             remove(j, "_rebalance");
@@ -288,12 +359,26 @@ pub(super) fn stalled(
             return Ok(false);
         }
     }
-    let window = recovery::seconds("QB_STALL_SECONDS");
-    if window == 0 || !recovery::stalled(t) || !xl && !qb.online() {
+    let configured = recovery::seconds("QB_STALL_SECONDS");
+    let window = if xl {
+        configured
+    } else {
+        stall_window(t, configured)
+    };
+    let slow_stop = if configured > 0 && waiting && !xl && slow(t) {
+        slow_due(j, t, now())
+    } else {
+        remove(j, "_slowWatch");
+        false
+    };
+    if window == 0 || !(slow_stop || recovery::stalled(t)) || !xl && !qb.online() {
         remove(j, "_watch");
+        if slow_stop {
+            remove(j, "_slowWatch");
+        }
         return Ok(false);
     }
-    if !recovery::observe(j, t, window, now()) {
+    if !slow_stop && !recovery::observe(j, t, window, now()) {
         return Ok(false);
     }
     let tasks;
@@ -308,15 +393,29 @@ pub(super) fn stalled(
         };
         fresh
     };
-    if recovery::point(fresh) != recovery::point(t) || !recovery::stalled(fresh) {
+    let still_due = if slow_stop {
+        slow(fresh)
+    } else {
+        recovery::stalled(fresh) && (xl || stall_window(fresh, configured) <= window)
+    };
+    if recovery::point(fresh) != recovery::point(t) || !still_due {
         remove(j, "_watch");
         return Ok(false);
     }
     let percent = fresh["progress"].as_f64().unwrap_or_default() * 100.;
-    let mut detail = format!(
-        "{} · 连续 {window} 秒无进展，进度 {percent:.2}%，速度 0 B/s",
-        engine(j)
-    );
+    let mut detail = if slow_stop {
+        j["_slowStop"] = json!(true);
+        j["_watch"]["point"] = recovery::point(fresh);
+        format!(
+            "qBittorrent · 持续低速 10 分钟，进度 {percent:.2}%，速度 {} B/s",
+            num(&fresh["dlspeed"])
+        )
+    } else {
+        format!(
+            "{} · 连续 {window} 秒无进展，进度 {percent:.2}%，速度 0 B/s",
+            engine(j)
+        )
+    };
     for (field, label) in [("num_seeds", "已连接种子"), ("num_leechs", "已连接下载者")] {
         if let Some(n) = fresh[field].as_u64() {
             detail.push_str(&format!("，{label} {n}"));
@@ -331,5 +430,22 @@ pub(super) fn stalled(
         return Ok(recovery::stopped(&xunlei::receipt(job)?));
     }
     qb.action("stop", fresh)?;
-    Ok(downloads::task(&qb.tasks()?, &st["_upgrades"][k])?.is_some_and(recovery::stopped))
+    // qB may acknowledge stop before publishing stoppedDL. Give it a
+    // bounded grace period outside the writer. Never discard late progress.
+    for delay in [0, 200, 500] {
+        if delay > 0 {
+            thread::sleep(Duration::from_millis(delay));
+        }
+        let tasks = qb.tasks()?;
+        let Some(ack) = downloads::task(&tasks, &st["_upgrades"][k])? else {
+            break;
+        };
+        if recovery::point(ack) != recovery::point(fresh) {
+            break;
+        }
+        if recovery::stopped(ack) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

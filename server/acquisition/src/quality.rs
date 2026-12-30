@@ -46,7 +46,12 @@ pub fn public(job: &Value) -> Value {
     if job["_expected"].is_string() && job["kind"].is_string() {
         v["downloader"] = json!(engine(job));
     }
-    if job["phase"].is_string() {
+    if job["_parkedUntil"].is_number() {
+        v["state"] = json!("已暂停，保留进度");
+        v["speed"] = json!(0);
+    } else if job["_stopping"] == true && job["_xl"].is_null() {
+        v["state"] = json!("等待暂停确认");
+    } else if job["phase"].is_string() {
         v["state"] = job["phase"].clone()
     }
     v
@@ -160,14 +165,18 @@ pub fn update(j: &mut Value, tasks: &[Value]) -> Result<Option<Value>> {
     }
     Ok(t)
 }
-// Each durable receipt reserves one slot, including ambiguous submissions.
+// Only a confirmed pause can release a slot while keeping a resumable receipt.
 // Reducing the configured limit never interrupts an existing transfer.
 fn vacancies(jobs: &Value) -> usize {
     crate::var("MYMEDIA_QUALITY_DOWNLOADS")
         .parse::<usize>()
         .unwrap_or(10)
         .clamp(1, 16)
-        .saturating_sub(entries(jobs).count())
+        .saturating_sub(
+            entries(jobs)
+                .filter(|(_, job)| job["_parkedUntil"].is_null())
+                .count(),
+        )
 }
 
 // Balance the bulk recheck against manual and monthly requests. Either
@@ -178,9 +187,12 @@ fn waiting(st: &Value) -> Vec<&str> {
     let batch = rows(&q["recheck"]);
     let replay: HashSet<_> = batch.iter().map(s).collect();
     let mut bulk = entries(jobs)
-        .filter(|(k, _)| replay.contains(k.as_str()))
+        .filter(|(k, job)| job["_parkedUntil"].is_null() && replay.contains(k.as_str()))
         .count();
-    let mut regular = entries(jobs).count() - bulk;
+    let mut regular = entries(jobs)
+        .filter(|(_, job)| job["_parkedUntil"].is_null())
+        .count()
+        - bulk;
     let time = now();
     let eligible = |k: &&str| {
         !k.is_empty()
@@ -215,6 +227,16 @@ fn waiting(st: &Value) -> Vec<&str> {
     order
 }
 
+fn due_job<'a>(jobs: &'a Value, q: &Value, open: usize, time: i64) -> Option<&'a str> {
+    entries(jobs)
+        .filter(|(k, job)| {
+            num(&q["retry"][*k]) <= time
+                && (job["_parkedUntil"].is_null() || open > 0 && num(&job["_parkedUntil"]) <= time)
+        })
+        .min_by_key(|(k, job)| (job["_stopping"] != true, num(&q["retry"][*k])))
+        .map(|(k, _)| k.as_str())
+}
+
 fn plan(st: &mut Value, b: &Value) -> Result<Value> {
     if st["live"] != true {
         return Ok(json!({}));
@@ -241,10 +263,7 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
         failover::retain_legacy(q);
     }
     let time = now();
-    if let Some((k, _)) = entries(&jobs)
-        .filter(|(k, _)| num(&q["retry"][*k]) <= time)
-        .min_by_key(|(k, _)| num(&q["retry"][*k]))
-    {
+    if let Some(k) = due_job(&jobs, q, open, time) {
         return Ok(json!({"itemId":k}));
     }
     if b["transfers"] == true {
@@ -280,6 +299,9 @@ fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
     let job = st["_upgrades"][k].clone();
     remove(&mut st["_upgrades"], k);
     let q = &mut st["_quality"];
+    if q["rejected"][k].is_object() {
+        remove(&mut q["rejected"][k], "retrySince");
+    }
     let failed = !changed && reason != "未找到更优版本";
     let monthly = rows(&q["remaining"]).contains(&json!(k));
     let replay = rows(&q["recheck"]).contains(&json!(k));
@@ -527,6 +549,9 @@ fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
         return Err("分辨率降低，已保留原版");
     }
     if (duration - new["duration"].as_f64().unwrap_or_default()).abs() > (duration * 0.01).min(60.0)
+        && !(automatic
+            && new["_verifiedExtension"] == true
+            && new["duration"].as_f64().unwrap_or_default() > duration)
     {
         return Err("时长差异过大，已保留原版");
     }
@@ -1132,6 +1157,18 @@ impl Acquisition {
                 result.push(k.to_owned());
             }
         }
+        // Only spend idle review capacity on a standby offer.
+        if open == 0 && result.is_empty() && busy.is_empty() {
+            let order = waiting(st);
+            let offers = self.quality_ready.lock().unwrap();
+            if !order
+                .iter()
+                .any(|k| offers.get(*k).is_some_and(|choices| fresh(choices)))
+                && let Some(k) = order.first()
+            {
+                result.push((*k).to_owned());
+            }
+        }
         result
     }
 
@@ -1255,6 +1292,9 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
 }
 
 fn cancel(st: &mut Value, k: &str, cleanup_required: bool) {
+    if st["_quality"]["rejected"][k].is_object() {
+        remove(&mut st["_quality"]["rejected"][k], "retrySince");
+    }
     if cleanup_required {
         cleanup::abandon(st, k);
     }
@@ -1289,6 +1329,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         .map(|x| x["tag"].clone())
         .unwrap_or_default();
     let mut j = st["_upgrades"][k].clone();
+    if op == "status" && j["_parkedUntil"].is_number() {
+        return Ok(json!({"current":current,"job":public(&j)}));
+    }
     if op == "status" && j.is_null() {
         return Ok(json!({"current":current,"restore":revision}));
     }
@@ -1366,6 +1409,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             return Err("备份已变动，无法恢复");
         }
         let staged = disk::stage(&src, &path)?;
+        let rollback = disk::UpgradeBackup::prepare(&path, &prior)?;
         let expected = rows(&st["_revisions"][k]).last().unwrap()["original"].clone();
         work.install(st, || {
             if identity(&src)? != expected {
@@ -1373,10 +1417,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             }
             Ok(())
         })?;
-        let new = disk::replace_staged(
+        let (new, _) = rollback.install(
             staged,
             &path,
-            &prior,
             &path.with_file_name(format!(".quality-{tag}.replaced")),
         )?;
         record(st, k, &prior, new, tag, true);
@@ -1447,6 +1490,37 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     if j["original"] != prior || j["ref"] != item["ref"] {
         return Err("原电影已改变，请取消本次升级");
     }
+    // A suspended qB transfer stays bound to the same tag, hash, path and
+    // original. Reserve the slot durably before asking qB to resume.
+    if automatic && (j["_parkedUntil"].is_number() || j["_resuming"] == true) {
+        if j["_parkedUntil"].is_number()
+            && (num(&j["_parkedUntil"]) > now() || vacancies(&st["_upgrades"]) == 0)
+        {
+            st["_upgrades"][k]["state"] = json!("已暂停，保留进度");
+            return Ok(json!({"waiting":true}));
+        }
+        if let Some(task) = t.as_ref() {
+            remove(&mut j, "_parkedUntil");
+            if recovery::stopped(task) {
+                j["_resuming"] = json!(true);
+                j["state"] = json!("等待下载器确认");
+                st["_upgrades"][k] = j;
+                st["_quality"]["retry"][k] = json!(now() + 30);
+                work.checkpoint(st)?;
+                if qb.action("start", task).is_err() {
+                    // A lost response is ambiguous. Poll the same receipt again.
+                    st["_quality"]["retry"][k] = json!(now() + 60);
+                }
+                return Ok(json!({"waiting":true}));
+            }
+            remove(&mut j, "_resuming");
+            remove(&mut j, "transferDetail");
+            st["_upgrades"][k] = j.clone();
+        } else {
+            work.seal(st)?;
+            return Ok(failover::reject(st, k, "下载失败，暂停任务已不在下载器"));
+        }
+    }
     // A long-running, paused or queued torrent is not a missing submission.
     if automatic && t.is_none() && now() - num(&j["at"]) > 48 * 3600 {
         work.seal(st)?;
@@ -1473,6 +1547,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         ) && j["_expected"].is_string()
             && num(&j["at"]) > 0
             && now() - num(&j["at"]) >= 86400
+            && (j["_parks"].is_null() || task["progress"].as_f64() == Some(0.))
             && task["progress"].as_f64().is_some_and(|p| p < 0.95)
         {
             if j["_xl"].is_object() {
@@ -1498,6 +1573,11 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         && let Some(task) = t.as_ref()
         && failover::stalled(work, st, &qb, k, task)?
     {
+        if !j["_xl"].is_object() && task["progress"].as_f64().is_some_and(|p| p > 0.) {
+            work.seal(st)?;
+            failover::park(st, k);
+            return Ok(json!({"waiting":true}));
+        }
         return failover::download_failed(work, st, k, "下载停滞，已暂停该版本");
     }
     if automatic
@@ -1522,8 +1602,13 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     }
     if j["state"] != "待核验" {
         if automatic {
-            st["_quality"]["retry"][k] = json!(now() + 30);
-            // Poll this job in 30 seconds, but keep checking other catalogue items.
+            let delay = if st["_upgrades"][k]["_stopping"] == true {
+                3
+            } else {
+                30
+            };
+            st["_quality"]["retry"][k] = json!(now() + delay);
+            // An asynchronous pause acknowledgement is due before ordinary polls.
             let waiting = plan(st, &json!({}))?["itemId"].is_null();
             return Ok(json!({"waiting":waiting}));
         }
@@ -1568,6 +1653,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         let mut actual = probe(&src)?;
         if automatic {
             subtitles::recover_language(&path, &src, &current, &mut actual);
+            subtitles::verify_extension(&path, &src, &current, &mut actual);
         }
         // Check the downloaded file before adding any previous tracks or fonts.
         safe(&current, &actual, &j, automatic)?;
@@ -1595,8 +1681,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         result => result?,
     };
     delivery::mark_movie(&show, tmp.as_file());
+    let rollback = disk::UpgradeBackup::prepare(&path, &prior)?;
     work.install(st, || verify_replacement(op, &j, &src, &checked))?;
-    let new = disk::replace_staged(tmp, &path, &prior, &backup)?;
+    let (new, saved) = rollback.install(tmp, &path, &backup)?;
     cleanup::published(st, &j, library_kind, json!([&src, checked, &path, new]));
     let outcome = if automatic {
         finish(st, k, "已升级", true)
@@ -1604,6 +1691,12 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         json!({"changed":true})
     };
     record(st, k, &prior, new, tag, false);
+    if let Some(revision) = st["_revisions"][k]
+        .as_array_mut()
+        .and_then(|v| v.last_mut())
+    {
+        revision["original"] = saved;
+    }
     Ok(outcome)
 }
 fn temporary(reason: &str) -> bool {
@@ -1644,7 +1737,39 @@ fn label(item: &Value) -> String {
         s(&item["title"]).to_owned()
     }
 }
+fn transfer_plan(service: &Acquisition, st: &Value, plan: Value) -> Value {
+    let job = &st["_upgrades"][s(&plan["itemId"])];
+    if plan["due"] != true
+        && job["_stopping"] != true
+        && job["_parkedUntil"].is_null()
+        && st["live"] == true
+        && vacancies(&st["_upgrades"]) > 0
+        && let Some(k) = service.ready_transfer(st)
+    {
+        return json!({"itemId":k});
+    }
+    plan
+}
+
 pub(crate) fn execute(service: &Acquisition, b: &Value) -> Result<Value> {
+    // An ordinary scheduler tick is advisory. Read the published revision
+    // without waiting behind unrelated writes. Advance revalidates the job.
+    if b["op"] == "plan" && b["transfers"] == true {
+        let revision = service.revision();
+        let st = &revision.data;
+        if st["live"] != true {
+            return Ok(json!({}));
+        }
+        let q = &st["_quality"];
+        if (s(&b["month"]).is_empty() || b["month"] == q["month"])
+            && (!q["month"].is_string() || !q["failures"].is_null())
+        {
+            let jobs = &st["_upgrades"];
+            let plan = due_job(jobs, q, vacancies(jobs), now())
+                .map_or_else(|| json!({}), |k| json!({"itemId":k}));
+            return Ok(transfer_plan(service, st, plan));
+        }
+    }
     transaction::execute(service, b)
 }
 
@@ -1658,16 +1783,11 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     let op = s(&b["op"]);
     if op == "plan" {
         let plan = plan(st, b)?;
-        if b["transfers"] == true
-            && plan["itemId"].is_null()
-            && plan["due"] != true
-            && st["live"] == true
-            && vacancies(&st["_upgrades"]) > 0
-            && let Some(k) = service.ready_transfer(st)
-        {
-            return Ok(json!({"itemId":k}));
-        }
-        return Ok(plan);
+        return Ok(if b["transfers"] == true {
+            transfer_plan(service, st, plan)
+        } else {
+            plan
+        });
     }
     if matches!(op, "advance" | "upgrade" | "defer") && st["live"] != true {
         return Err("调度已暂停");
@@ -1703,7 +1823,22 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         }
         "upgrade" => {
             if st["_upgrades"][k].is_null() {
-                st["_quality"]["manual"][k] = json!(label(&b["_movie"]))
+                let q = &mut st["_quality"];
+                if rows(&q["failures"])
+                    .iter()
+                    .any(|r| r["movieId"] == k && failover::retryable(s(&r["state"])))
+                {
+                    // Give previously failed releases one more chance, only on
+                    // explicit request. Never reuse a filtered, cached offer.
+                    if q["rejected"][k].is_object() {
+                        q["rejected"][k]["retrySince"] = json!(now());
+                    }
+                    for key in ["retry", "later", "switch", "bindRetries"] {
+                        remove(&mut q[key], k);
+                    }
+                    service.quality_ready.lock().unwrap().remove(k);
+                }
+                q["manual"][k] = json!(label(&b["_movie"]))
             }
             Ok(json!({"queued":true}))
         }

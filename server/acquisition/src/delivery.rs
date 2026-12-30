@@ -379,10 +379,27 @@ pub(crate) fn audio_language(raw: &str) -> String {
     }
     .to_owned()
 }
+// Matroska commonly stores the stream endpoint as a tag. A subtitle cue or
+// an attachment may extend format.duration without extending either A/V stream.
+pub(crate) fn stream_duration(stream: &Value) -> Option<f64> {
+    let valid = |d: &f64| d.is_finite() && *d > 0.;
+    if let Some(d) = s(&stream["duration"]).parse::<f64>().ok().filter(valid) {
+        return Some(d);
+    }
+    let mut fields = s(&stream["tags"]["DURATION"]).split(':');
+    let h = fields.next()?.parse::<u32>().ok()?;
+    let m = fields.next()?.parse::<u32>().ok()?;
+    let sec = fields.next()?.parse::<f64>().ok()?;
+    if fields.next().is_some() || m >= 60 || !(0.0..60.).contains(&sec) {
+        return None;
+    }
+    Some(f64::from(h) * 3600. + f64::from(m) * 60. + sec).filter(valid)
+}
+
 fn inspect(p: &Path, require_audio: bool) -> Result<Value> {
     let before = identity(p)?;
     let err = "视频检测失败";
-    let output=crate::playback::run_checked(Command::new("ffprobe").args(["-v","error","-protocol_whitelist","file","-show_entries","stream=codec_type,codec_name,width,height,pix_fmt,color_transfer,channels:stream_disposition=attached_pic:stream_tags=language:format=duration","-of","json"]).arg(p),90,"正片无法解析");
+    let output=crate::playback::run_checked(Command::new("ffprobe").args(["-v","error","-protocol_whitelist","file","-show_entries","stream=codec_type,codec_name,width,height,pix_fmt,color_transfer,channels,duration:stream_disposition=attached_pic:stream_tags=language,DURATION:format=duration","-of","json"]).arg(p),90,"正片无法解析");
     if identity(p)? != before {
         return Err(err);
     }
@@ -418,6 +435,14 @@ fn inspect(p: &Path, require_audio: bool) -> Result<Value> {
     if num(&v["height"]) <= 0 || num(&v["width"]) <= 0 {
         return Err(err);
     }
+    let timings = std::iter::once(v)
+        .chain(audio.iter().copied())
+        .map(stream_duration)
+        .collect::<Option<Vec<_>>>();
+    let duration = timings
+        .as_ref()
+        .map(|d| d.iter().copied().fold(0., f64::max))
+        .unwrap_or(duration);
     let languages: Vec<_> = audio
         .iter()
         .map(|v| audio_language(s(&v["tags"]["language"])))
@@ -446,7 +471,7 @@ fn inspect(p: &Path, require_audio: bool) -> Result<Value> {
         .collect::<Vec<_>>()
         .join(" / ");
     Ok(
-        json!({"subtitleCount":subs.len(),"subtitleCodecs":streams.iter().filter(|x|x["codec_type"]=="subtitle").map(|x|s(&x["codec_name"])).collect::<Vec<_>>(),"audioCount":audio.len(),"attachmentCount":streams.iter().filter(|x|x["codec_type"]=="attachment").count(),"height":v["height"],"width":v["width"],"codec":s(&v["codec_name"]).to_uppercase(),"color":color,"depth":depth,"audio":tracks,"subtitles":if subs.is_empty(){"无内封字幕".into()}else{subs.join(" / ")},"duration":duration,"bitrate":(num(&before[2])as f64*8./duration).round()as i64,"size":before[2],"medium":ext(p).to_uppercase(),"languages":languages,"channels":audio.iter().map(|x|num(&x["channels"])).max(),"chinese":subs.iter().any(|x|matches!(*x,"chi"|"zho"|"zh"|"chs"|"cht"))}),
+        json!({"subtitleCount":subs.len(),"subtitleCodecs":streams.iter().filter(|x|x["codec_type"]=="subtitle").map(|x|s(&x["codec_name"])).collect::<Vec<_>>(),"audioCount":audio.len(),"attachmentCount":streams.iter().filter(|x|x["codec_type"]=="attachment").count(),"height":v["height"],"width":v["width"],"codec":s(&v["codec_name"]).to_uppercase(),"color":color,"depth":depth,"audio":tracks,"subtitles":if subs.is_empty(){"无内封字幕".into()}else{subs.join(" / ")},"duration":duration,"streamDurations":timings,"bitrate":(num(&before[2])as f64*8./duration).round()as i64,"size":before[2],"medium":ext(p).to_uppercase(),"languages":languages,"channels":audio.iter().map(|x|num(&x["channels"])).max(),"chinese":subs.iter().any(|x|matches!(*x,"chi"|"zho"|"zh"|"chs"|"cht"))}),
     )
 }
 const AMBIGUOUS: &str = "需人工确认多文件或空任务";
