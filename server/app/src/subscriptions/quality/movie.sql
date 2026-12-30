@@ -18,7 +18,7 @@ LEFT JOIN LATERAL (
  JOIN mymedia.anime_episode a USING(bangumi_episode)
  LEFT JOIN mymedia.anime_broadcast b ON b.subject=a.bangumi AND b.id=a.bangumi_episode
  LEFT JOIN mymedia.anime_catalog ac ON ac.subject=a.bangumi
- WHERE l.kind='anime' AND c.provider='tmdb' AND t.kind='tv'
+ WHERE l.kind=@{archive_kind} AND c.provider=@{guide} AND t.kind=@{guide_kind}
    AND t.tmdb_id=CASE WHEN c.external_id ~ '^[1-9][0-9]{0,8}$' THEN c.external_id::integer END
    AND t.season=CASE WHEN c.season ~ '^[1-9][0-9]{0,2}$' THEN c.season::integer END
    AND t.episode=CASE WHEN c.episode ~ '^[1-9][0-9]{0,3}$' THEN c.episode::integer END
