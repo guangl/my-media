@@ -2,7 +2,7 @@
 //! catalogue binding must never inherit another file's failed releases.
 use super::{cleanup, engine, finish, transaction::Work};
 use crate::{
-    Result,
+    Result, delivery,
     downloads::{self, Qb},
     entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
@@ -114,6 +114,66 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
     json!({"retrying":true,"reason":reason})
 }
 
+const OVERFLOW: &str = "迅雷下载位已满，未开始的排队任务转交 qBittorrent";
+
+fn untouched(job: &Value, task: &Value) -> bool {
+    task["progress"] == 0.0
+        && num(&task["dlspeed"]) == 0
+        && num(&task["downloaded"]) == 0
+        && delivery::root("xunlei").is_ok_and(|base| {
+            let path = base.join(s(&job["tag"]));
+            path.canonicalize().is_ok_and(|p| p == path)
+                && path.read_dir().is_ok_and(|mut dir| dir.next().is_none())
+        })
+}
+
+// Older versions could fill every slot with Xunlei receipts. Rebalance
+// only unstarted overflow, never an active or manually paused transfer.
+pub(super) fn rebalance(
+    work: &mut Work<'_>,
+    st: &mut Value,
+    k: &str,
+    task: &Value,
+) -> Result<bool> {
+    let job = &st["_upgrades"][k];
+    if task["state"] != "queuedDL"
+        || !job["_xl"]["id"].is_string()
+        || job["_stopping"] == true
+        || now().saturating_sub(num(&job["at"])) < 60
+        || downloads::xunlei_load(st) <= downloads::XUNLEI_SLOTS
+        || !untouched(job, task)
+        || !downloads::enabled()
+    {
+        return Ok(false);
+    }
+    let (qb, tasks) = Qb::poll();
+    if !qb.can_take_over(job)
+        || downloads::contains_hash(&tasks, s(&job["_expected"]))
+        || !qb.online()
+    {
+        return Ok(false);
+    }
+    let fresh = xunlei::observed(job)?;
+    if fresh["state"] != "queuedDL" || !untouched(job, &fresh) {
+        return Ok(false);
+    }
+    let job = &mut st["_upgrades"][k];
+    job["transferDetail"] = json!(OVERFLOW);
+    job["_rebalance"] = json!(true);
+    job["_stopping"] = json!(true);
+    work.checkpoint(st)?;
+    let job = &mut st["_upgrades"][k];
+    let latest = xunlei::receipt(job)?;
+    if latest["state"] != "queuedDL" || !untouched(job, &latest) {
+        remove(job, "_rebalance");
+        remove(job, "_stopping");
+        remove(job, "transferDetail");
+        return Ok(true);
+    }
+    xunlei::control(job, "stop")?;
+    Ok(true)
+}
+
 // Keep the release eligible until qB has tried it. A distinct tag lets the
 // cleanup worker identify the old transfer independently of the new one.
 pub(super) fn download_failed(
@@ -162,6 +222,16 @@ pub(super) fn download_failed(
     next["previousTransfer"] = json!(job["transferDetail"].as_str().unwrap_or(reason));
     if job["_xl"]["id"].is_string() {
         let fresh = xunlei::receipt(&mut job.clone())?;
+        if job["_rebalance"] == true && recovery::stopped(&fresh) && !untouched(job, &fresh) {
+            // Xunlei began writing between the final check and the pause.
+            // Resume that receipt instead of discarding partial data.
+            let job = &mut st["_upgrades"][k];
+            xunlei::control(job, "startTask")?;
+            remove(job, "_stopping");
+            remove(job, "_rebalance");
+            remove(job, "transferDetail");
+            return Ok(json!({"waiting":true}));
+        }
         if num(&fresh["dlspeed"]) > 0
             || fresh["state"] != "error" && !(job["_stopping"] == true && recovery::stopped(&fresh))
         {
@@ -212,6 +282,7 @@ pub(super) fn stalled(
         if !recovery::stalled(t) || j["_watch"]["point"] != recovery::point(t) {
             remove(j, "transferDetail");
             remove(j, "_stopping");
+            remove(j, "_rebalance");
             remove(j, "_watch");
             return Ok(false);
         }

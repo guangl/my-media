@@ -31,6 +31,21 @@ pub(crate) fn collides(jobs: &Value, job: &Value) -> bool {
         })
 }
 
+// Xunlei NAS has five execution slots. Count our reservations before
+// resolving a new upgrade, including requests with an uncertain receipt.
+pub(crate) const XUNLEI_SLOTS: usize = 5;
+pub(crate) fn xunlei_load(st: &Value) -> usize {
+    ["jobs", "_upgrades"]
+        .into_iter()
+        .flat_map(|section| entries(&st[section]))
+        .filter(|(_, j)| {
+            j["_xl"].is_object()
+                && active(j)
+                && !matches!(s(&j["state"]), "待核验" | "已暂停" | "暂停")
+        })
+        .count()
+}
+
 pub(crate) const IN_FLIGHT: &str = "同一资源正在升级其他条目";
 pub(crate) const DUPLICATE: &str = "下载器已有此版本或种子无效，请选择其他版本";
 const INVALID: &str = "无法核实下载任务";
@@ -440,14 +455,16 @@ impl Qb {
             }
             ("jobs", tag.as_str())
         };
+        let overflow = upgrade && xunlei_load(st) >= XUNLEI_SLOTS && self.can_take_over(&job);
         if upgrade
+            && !overflow
             && let Some(data) = payload.as_deref()
             && let Some(url) = crate::xunlei::upgrade_magnet(&job, data)
         {
             // Keep the original payload for a confirmed qB fallback.
             job["url"] = json!(url);
         }
-        if let Some(xl) = crate::xunlei::prepare(&job) {
+        if !overflow && let Some(xl) = crate::xunlei::prepare(&job) {
             job["_xl"] = xl;
         }
         if !job["_xl"].is_object() {

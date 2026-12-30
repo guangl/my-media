@@ -165,7 +165,7 @@ pub fn update(j: &mut Value, tasks: &[Value]) -> Result<Option<Value>> {
 fn vacancies(jobs: &Value) -> usize {
     crate::var("MYMEDIA_QUALITY_DOWNLOADS")
         .parse::<usize>()
-        .unwrap_or(5)
+        .unwrap_or(10)
         .clamp(1, 16)
         .saturating_sub(entries(jobs).count())
 }
@@ -1412,6 +1412,13 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             }
             return failover::download_failed(work, st, k, "下载超时，24 小时进度不足 95%");
         }
+    }
+    if automatic
+        && let Some(task) = t.as_ref()
+        && failover::rebalance(work, st, k, task)?
+    {
+        st["_quality"]["retry"][k] = json!(now() + 5);
+        return Ok(json!({"waiting":true}));
     }
     if automatic
         && let Some(task) = t.as_ref()

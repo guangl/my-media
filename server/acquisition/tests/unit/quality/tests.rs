@@ -97,8 +97,9 @@ fn monthly_plan_prioritizes_due_jobs_and_defers_conflicting_checks() {
     );
     assert_eq!(st["_quality"]["remaining"], json!(["a", "b", "c"]));
     st["_upgrades"]["a"] = json!({});
-    for id in ["slot2", "slot3", "slot4", "slot5"] {
-        st["_upgrades"][id] = json!({});
+    for i in 2..=10 {
+        let id = format!("slot{i}");
+        st["_upgrades"][&id] = json!({});
         st["_quality"]["retry"][id] = json!(now() + 600);
     }
     st["_quality"]["manual"] = json!({"b":"B"});
@@ -675,7 +676,7 @@ fn manual_replacement_requires_inspection_and_restore_verifies_the_backup() {
 fn parallel_reviews_fill_slots_once_across_queues_even_when_downloads_are_full() {
     let dir = TempDir::new().unwrap();
     let app = service(&dir);
-    let mut st = json!({"live":true,"_upgrades":{"active":{},"second":{},"third":{},"fourth":{},"fifth":{}},
+    let mut st = json!({"live":true,"_upgrades":{"active":{},"second":{},"third":{},"fourth":{},"fifth":{},"sixth":{},"seventh":{},"eighth":{},"ninth":{},"tenth":{}},
         "_quality":{"manual":{"manual":"M"},"retry":{"retry":now()+600},"later":{"waiting":true},
             "recheck":["busy","active","manual","retry","waiting","a","a","b"],
             "remaining":["active","month","b"]}});
@@ -700,7 +701,7 @@ fn review_queues_a_candidate_without_a_download_slot_and_submits_it_only_once() 
         let mut st = app.read();
         st["live"] = json!(true);
         st["_quality"]["recheck"] = json!(["k"]);
-        for id in ["a", "b", "c", "d", "e"] {
+        for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"] {
             st["_upgrades"][id] = json!({"at":now()});
             st["_quality"]["retry"][id] = json!(now() + 600);
         }
@@ -799,7 +800,8 @@ fn automatic_search_distinguishes_source_failures_missing_upgrades_and_contentio
                 );
             },
         );
-        st["_upgrades"] = json!({"a":{},"b":{},"c":{},"d":{},"e":{}});
+        st["_upgrades"] =
+            json!({"a":{},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"i":{},"j":{}});
         with_provider(json!([release(4000)]), json!([]), || {
             assert_eq!(advance(&mut st), json!({}))
         });
@@ -2465,7 +2467,7 @@ fn monthly_failures_survive_eviction_and_successful_rechecks() {
 #[test]
 fn quality_downloads_fill_new_slots_immediately_and_honor_a_lower_limit() {
     let mut st = json!({"live":true,"_quality":{"remaining":["a","b","c"],"retry":{"a":now()+20},"later":{"b":true}},"_upgrades":{"a":{"at":now()}}});
-    assert_eq!(vacancies(&st["_upgrades"]), 4);
+    assert_eq!(vacancies(&st["_upgrades"]), 9);
     assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "b");
     st["_upgrades"]["z"] = json!({"at":now()-7200});
     st["_quality"]["retry"]["z"] = json!(now() + 60);
@@ -2475,7 +2477,7 @@ fn quality_downloads_fill_new_slots_immediately_and_honor_a_lower_limit() {
         ("2", 0),
         ("3", 1),
         ("99", 14),
-        ("bad", 3),
+        ("bad", 8),
     ] {
         with_env(&[("MYMEDIA_QUALITY_DOWNLOADS", setting)], || {
             assert_eq!(vacancies(&st["_upgrades"]), free);
@@ -2507,7 +2509,10 @@ fn restart_refreshes_multiple_waiting_candidates_without_starving_new_reviews() 
         .lock()
         .unwrap()
         .insert("r3".into(), vec![json!({"until":now()+900})]);
-    assert_eq!(app.quality_checks(&busy, 3, 0), ["r2", "new"]);
+    assert_eq!(app.quality_checks(&busy, 3, 0), ["r2", "m2", "new"]);
+    with_env(&[("MYMEDIA_QUALITY_DOWNLOADS", "5")], || {
+        assert_eq!(app.quality_checks(&busy, 3, 0), ["r2", "new"]);
+    });
     assert_eq!(app.ready_transfer(&st).as_deref(), Some("r3"));
     st["_upgrades"]["r1"] = json!({"at":now()});
     st["_upgrades"]["r2"] = json!({"at":now()});
@@ -2902,6 +2907,116 @@ fn xunlei_upgrade_preserves_uncertain_submissions_and_abandons_known_failures() 
                 );
             }
         });
+    });
+}
+
+#[test]
+fn only_empty_queued_overflow_switches_after_pause_is_confirmed() {
+    with_media(|app, root, item| {
+        let mount = root.join("xl");
+        let dir = mount.join(REJECTED);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(mount.join(".media-subscriptions-root"), "").unwrap();
+        with_env(
+            &[
+                ("XUNLEI_STAGE", mount.to_str().unwrap()),
+                ("XUNLEI_API_KEY", "test"),
+            ],
+            || {
+                let initial = app.read();
+                for case in [
+                    "empty",
+                    "active",
+                    "paused",
+                    "partial",
+                    "writing",
+                    "offline",
+                    "late",
+                    "duplicate",
+                    "recent",
+                    "within",
+                ] {
+                    let mut st = initial.clone();
+                    st["live"] = json!(true);
+                    st["_upgrades"]["k"] = xunlei_upgrade(&item);
+                    if case != "recent" {
+                        st["_upgrades"]["k"]["at"] = json!(now() - 120);
+                    }
+                    let url = st["_upgrades"]["k"]["url"].clone();
+                    if case != "within" {
+                        for i in 0..5 {
+                            st["_upgrades"][i.to_string()] =
+                                json!({"_xl":{"id":i},"state":"下载中"});
+                        }
+                    }
+                    let file = dir.join("part.xltd");
+                    if case == "writing" {
+                        fs::write(&file, "data").unwrap();
+                    }
+                    let mut status = match case {
+                        "active" => "running",
+                        "paused" => "paused",
+                        _ => "pending",
+                    };
+                    with_http(
+                        move |req| match req.url().path() {
+                            "/v1/tasks/t" => reply(
+                                json!({"id":"t","destination_id":"dir","url":url,"status":status,"progress":if case=="partial"{10}else{0},"speed_bytes_per_second":0}),
+                            ),
+                            "/v1/device" => reply(json!({"logged_in":true,"online":true})),
+                            "/api/v2/torrents/info" if case == "duplicate" => {
+                                reply(json!([task("other", "downloading")]))
+                            }
+                            "/api/v2/torrents/info" => reply(json!([])),
+                            "/api/v2/transfer/info" => reply(
+                                json!({"connection_status":if case=="offline"{"disconnected"}else{"connected"}}),
+                            ),
+                            "/v1/tasks/t/pause" => {
+                                assert!(matches!(case, "empty" | "late"));
+                                assert_eq!(status, "pending");
+                                status = "paused";
+                                reply(json!({"operation":{"status":"confirmed"}}))
+                            }
+                            "/v1/tasks/t/resume" => {
+                                assert_eq!(case, "late");
+                                status = "running";
+                                reply(json!({"operation":{"status":"confirmed"}}))
+                            }
+                            "/api/v2/torrents/add" => {
+                                assert_eq!(case, "empty");
+                                assert_eq!(status, "paused");
+                                raw("Ok.")
+                            }
+                            path => panic!("{path}"),
+                        },
+                        || {
+                            run(app, &mut st, &item, "advance", "").unwrap();
+                            assert_eq!(st["_upgrades"]["k"]["tag"], REJECTED);
+                            if matches!(case, "empty" | "late") {
+                                assert_eq!(st["_upgrades"]["k"]["_stopping"], true);
+                                if case == "late" {
+                                    fs::write(&file, "data").unwrap();
+                                }
+                                run(app, &mut st, &item, "advance", "").unwrap();
+                            }
+                            let j = &st["_upgrades"]["k"];
+                            if case == "empty" {
+                                assert!(j["_xl"].is_null());
+                                assert!(s(&j["previousTransfer"]).contains("下载位已满"));
+                                assert_eq!(j["_expected"], "a".repeat(40));
+                            } else {
+                                assert!(j["_xl"].is_object());
+                                assert!(j["_stopping"].is_null());
+                                assert!(st["_quality"]["cleanup"][REJECTED].is_null());
+                            }
+                        },
+                    );
+                    if file.exists() {
+                        fs::remove_file(&file).unwrap();
+                    }
+                }
+            },
+        );
     });
 }
 
@@ -3479,14 +3594,15 @@ PATH="${{PATH#*:}}" exec {name} "$@""#,
 }
 
 #[test]
-fn five_upgrades_can_download_together_and_a_vacancy_refills_without_an_age_gate() {
+fn ten_upgrades_can_download_together_and_a_vacancy_refills_without_an_age_gate() {
     with_media(|app, root, item| {
         let mut st = app.read();
         st["live"] = json!(true);
-        st["_quality"]["recheck"] = json!(["a", "b", "c", "d", "e", "f"]);
+        let ids = ["a", "b", "c", "d", "e", "1", "2", "3", "4", "5", "f"];
+        st["_quality"]["recheck"] = json!(ids);
         app.commit(&st).unwrap();
         let mut items = vec![];
-        for id in ["a", "b", "c", "d", "e", "f"] {
+        for id in ids {
             let mut movie = item.clone();
             let file = root.join(format!("movie/{id}.mkv"));
             fs::copy(root.join("movie/Demo.mkv"), &file).unwrap();
@@ -3501,7 +3617,7 @@ fn five_upgrades_can_download_together_and_a_vacancy_refills_without_an_age_gate
             items.push(movie);
         }
         let plan = json!({"op":"plan","transfers":true});
-        for movie in items.iter().take(5) {
+        for movie in items.iter().take(10) {
             assert_eq!(
                 app.command("quality", &plan).unwrap()["itemId"],
                 movie["itemId"]
@@ -3515,12 +3631,12 @@ fn five_upgrades_can_download_together_and_a_vacancy_refills_without_an_age_gate
             app.commit(&current).unwrap();
         }
         let full = app.read();
-        assert_eq!(entries(&full["_upgrades"]).count(), 5);
+        assert_eq!(entries(&full["_upgrades"]).count(), 10);
         assert!(app.command("quality", &plan).unwrap()["itemId"].is_null());
         assert_eq!(
             app.command(
                 "quality",
-                &json!({"op":"advance","transfers":true,"_movie":items[5]})
+                &json!({"op":"advance","transfers":true,"_movie":items[10]})
             )
             .unwrap(),
             json!({})
@@ -3533,12 +3649,12 @@ fn five_upgrades_can_download_together_and_a_vacancy_refills_without_an_age_gate
         with_provider(json!([]), json!([]), || {
             app.command(
                 "quality",
-                &json!({"op":"advance","transfers":true,"_movie":items[5]}),
+                &json!({"op":"advance","transfers":true,"_movie":items[10]}),
             )
             .unwrap()
         });
         let latest = app.read();
-        assert_eq!(entries(&latest["_upgrades"]).count(), 5);
+        assert_eq!(entries(&latest["_upgrades"]).count(), 10);
         assert_eq!(latest["_upgrades"]["f"]["_expected"], "f".repeat(40));
         assert_eq!(latest["_upgrades"]["b"], full["_upgrades"]["b"]);
     });

@@ -1,6 +1,6 @@
 use super::{
     INVALID, Qb, Transfer, completed, control, digest, guard_start, info_bytes, magnet, remote,
-    report, selection, skip, status, submission_url, task, torrent_hash,
+    report, selection, skip, status, submission_url, task, torrent_hash, xunlei_load,
 };
 use crate::{
     Acquisition, Result, merge, now, s,
@@ -904,5 +904,58 @@ fn rejected_upgrades_recheck_free_space_before_qb_fallback() {
                 assert!(state["_upgrades"]["k"]["_xl"].is_null());
             },
         );
+    });
+}
+
+#[test]
+fn new_upgrades_use_qb_when_xunlei_is_full_without_moving_live_receipts() {
+    mounted(|app, root| {
+        let xl = root.join("xl");
+        fs::create_dir(&xl).unwrap();
+        fs::write(xl.join(".media-subscriptions-root"), "").unwrap();
+        let mut state = app.read();
+        for i in 0..4 {
+            state["_upgrades"][i.to_string()] = json!({"state":"下载中","_xl":{"id":i}});
+        }
+        state["jobs"]["old"] = json!({"state":"完成","_xl":{"id":"old"}});
+        state["_upgrades"]["verify"] = json!({"state":"待核验","_xl":{"id":"done"}});
+        state["_upgrades"]["qb"] = json!({"state":"下载中"});
+        assert_eq!(xunlei_load(&state), 4);
+        state["jobs"]["pending"] = json!({"state":"等待迅雷确认","_xl":{"digest":SECOND}});
+        assert_eq!(xunlei_load(&state), 5);
+        let before = state.clone();
+        let qb = Qb::connect(1).unwrap();
+        let job = json!({"movieId":"new","kind":"movie","url":format!("magnet:?xt=urn:btih:{HASH}"),
+            "_selectFeature":{"kind":"movie"},"version":{"size":1048576}});
+        with_env(
+            &[
+                ("XUNLEI_PRIMARY", "1"),
+                ("XUNLEI_STAGE", xl.to_str().unwrap()),
+                ("XUNLEI_API_KEY", "test"),
+            ],
+            || {
+                with_http(
+                    |req| {
+                        assert_eq!(req.url().path(), "/api/v2/torrents/add");
+                        raw("Ok.")
+                    },
+                    || {
+                        qb.submit_with(&mut |st| app.commit(st), &mut state, "new", job, &[])
+                            .unwrap();
+                    },
+                )
+            },
+        );
+        let new = state["_upgrades"]
+            .as_object_mut()
+            .unwrap()
+            .remove("new")
+            .unwrap();
+        assert!(new["_xl"].is_null());
+        assert!(new["previousTransfer"].is_null());
+        assert_eq!(new["_expected"], HASH);
+        assert_eq!(before, state);
+        state["jobs"]["pending"]["state"] = json!("取消");
+        assert_eq!(xunlei_load(&state), 4);
     });
 }
