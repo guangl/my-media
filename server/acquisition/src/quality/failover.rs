@@ -1,8 +1,8 @@
 //! Keep failed releases separate from the short-lived retry queue. A fresh
 //! catalogue binding must never inherit another file's failed releases.
-use super::{cleanup, engine, finish};
+use super::{cleanup, engine, finish, transaction::Work};
 use crate::{
-    Acquisition, Result,
+    Result,
     downloads::{self, Qb},
     entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
@@ -117,18 +117,20 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
 // Keep the release eligible until qB has tried it. A distinct tag lets the
 // cleanup worker identify the old transfer independently of the new one.
 pub(super) fn download_failed(
-    service: &Acquisition,
+    work: &mut Work<'_>,
     st: &mut Value,
     k: &str,
     reason: &str,
 ) -> Result<Value> {
     let job = &st["_upgrades"][k];
     if !job["_xl"].is_object() || !downloads::enabled() {
+        work.seal(st)?;
         return Ok(reject(st, k, reason));
     }
     let (qb, tasks) = Qb::poll();
     if !qb.can_take_over(job) {
         if now() - num(&job["at"]) > 48 * 3600 {
+            work.seal(st)?;
             return Ok(reject(st, k, reason));
         }
         st["_upgrades"][k]["state"] = json!("等待 qBittorrent");
@@ -136,6 +138,7 @@ pub(super) fn download_failed(
         return Ok(json!({"waiting":true}));
     }
     if downloads::contains_hash(&tasks, s(&job["_expected"])) {
+        work.seal(st)?;
         return Ok(reject(st, k, reason));
     }
     let mut next = project(
@@ -174,9 +177,12 @@ pub(super) fn download_failed(
     st["_upgrades"][k] = next;
     st["_quality"]["retry"][k] = json!(now() + 30);
     // A lost response must only lead to polling this tag, never another add.
-    service.commit(st)?;
+    work.checkpoint(st)?;
     match qb.add(&st["_upgrades"][k], None, false) {
-        Err("下载器拒绝任务") => Ok(reject(st, k, "下载失败，qBittorrent 拒绝任务")),
+        Err("下载器拒绝任务") => {
+            work.seal(st)?;
+            Ok(reject(st, k, "下载失败，qBittorrent 拒绝任务"))
+        }
         _ => Ok(json!({"waiting":true})),
     }
 }
@@ -184,7 +190,7 @@ pub(super) fn download_failed(
 // A stop request is durable before
 // sending it, and no replacement may start until the original has stopped.
 pub(super) fn stalled(
-    service: &Acquisition,
+    work: &mut Work<'_>,
     st: &mut Value,
     qb: &Qb,
     k: &str,
@@ -246,7 +252,7 @@ pub(super) fn stalled(
     }
     j["transferDetail"] = json!(detail);
     j["_stopping"] = json!(true);
-    service.commit(st)?;
+    work.checkpoint(st)?;
     if xl {
         let job = &mut st["_upgrades"][k];
         xunlei::control(job, "stop")?;

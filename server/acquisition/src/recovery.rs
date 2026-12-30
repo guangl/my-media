@@ -248,7 +248,7 @@ fn reconcile(service: &Acquisition, st: &mut Value, tag: &str, qb: &Qb) -> Resul
                 &mut st["jobs"][tag]["_swap"],
                 json!({"phase":name,"at":now()}),
             );
-            service.commit(st)
+            service.save_subscriptions(st)
         };
         if swap["cancel"] == true || !enabled(st, &j) {
             return cancel(st, qb, tag, &tasks);
@@ -418,14 +418,14 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
     let initial = service.read();
     let mut online = None;
     for (tag, j) in entries(&initial["jobs"]).filter(|(_, j)| active(j)) {
-        let guard = service.writer.lock().unwrap();
+        let guard = service.subscriptions.lock().unwrap();
         let mut st = service.read();
         if st["jobs"][tag] != *j || st["live"] != true {
             continue;
         }
         if j["_swap"].is_object() {
             let result = reconcile(service, &mut st, tag, qb);
-            service.commit(&st)?;
+            service.save_subscriptions(&st)?;
             result?;
             continue;
         }
@@ -435,7 +435,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
             if j["_watch"].is_object() || j["_switchRequested"].is_number() {
                 remove(&mut st["jobs"][tag], "_watch");
                 remove(&mut st["jobs"][tag], "_switchRequested");
-                service.commit(&st)?;
+                service.save_subscriptions(&st)?;
             }
             continue;
         }
@@ -448,7 +448,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
         let Ok(Some(ref t)) = source(tasks, j) else {
             if j["_xl"].is_object() && j["_watch"].is_object() {
                 remove(&mut st["jobs"][tag], "_watch");
-                service.commit(&st)?;
+                service.save_subscriptions(&st)?;
             }
             continue;
         };
@@ -460,7 +460,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
         if !eligible {
             if j["_watch"].is_object() {
                 remove(&mut st["jobs"][tag], "_watch");
-                service.commit(&st)?
+                service.save_subscriptions(&st)?
             }
             continue;
         }
@@ -472,7 +472,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
             remove(&mut st["jobs"][tag], "_switchRequested");
             st["jobs"][tag]["_retryAfter"] = json!(now() + seconds("QB_RETRY_SECONDS"))
         }
-        service.commit(&st)?;
+        service.save_subscriptions(&st)?;
         if !due || !missing(&st, j) {
             continue;
         }
@@ -519,7 +519,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
         if !same && !eligible_source(&next, &tried, &hash) {
             continue;
         }
-        let _guard = service.writer.lock().unwrap();
+        let _guard = service.subscriptions.lock().unwrap();
         let mut current = service.read();
         if current["jobs"][tag] != st["jobs"][tag]
             || current["shows"][key] != st["shows"][key]
@@ -562,10 +562,10 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
             original,
             json!({"_switches":count,"_tried":tried,"_swap":{"phase":"offer","next":next,"at":now(),"point":point(t),"reason":reason}}),
         );
-        service.commit(&current)?;
+        service.save_subscriptions(&current)?;
         qb.add(&next, data, true)?;
         reconcile(service, &mut current, tag, qb)?;
-        service.commit(&current)?;
+        service.save_subscriptions(&current)?;
         break;
     }
     Ok(())

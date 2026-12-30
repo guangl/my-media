@@ -338,7 +338,8 @@ jobs:
           python="$RUNNER_TEMP/pg/bin/python"
           "$python" -m pip install docker
           docker compose -f deploy/compose.yaml --profile translation config --quiet
-          docker compose -f deploy/compose.yaml -f deploy/compose.tools.yaml --profile translation config --quiet
+          MYMEDIA_SUBTITLES_TOKEN="$(openssl rand -hex 32)" \
+            docker compose -f deploy/compose.yaml -f deploy/compose.tools.yaml --profile translation config --quiet
           docker pull prom/prometheus:v3.5.0
           docker pull grafana/grafana:12.1.1
           MYMEDIA_MONITOR_TEST=1 "$python" tests/release.py

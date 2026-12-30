@@ -362,12 +362,12 @@ pub fn preview(service: &Acquisition, key: &str) -> Result<Value> {
         .filter(|(k, v)| (key.is_empty() || *k == key) && v["enabled"] == true)
     {
         let r = review(service, &service.read(), k, v)?;
-        let _guard = service.writer.lock().unwrap();
+        let _guard = service.subscriptions.lock().unwrap();
         let mut st = service.read();
         if st["shows"][k] == *v {
             st["status"][k] = r.info;
             st["shows"][k]["total"] = json!(r.total);
-            service.commit(&st)?
+            service.save_subscriptions(&st)?
         }
     }
     Ok(json!({"ok":true}))
@@ -473,7 +473,7 @@ fn advance(
                     json!({"tag":tag,"key":key,"kind":job["kind"],"_expected":hash,"at":now(),"state":"等待下载器确认","progress":0,"speed":0,"previousTransfer":crate::xunlei::FAILED}),
                 );
                 st["jobs"][tag] = next;
-                service.commit(st)?;
+                service.save_subscriptions(st)?;
                 return qb.add(&st["jobs"][tag], None, false);
             }
             Err(error) => {
@@ -498,7 +498,7 @@ fn advance(
         if downloads::selection::prepare(qb, &mut job)? {
             merge(&mut job, json!({"state":"等待下载器","error":""}));
             st["jobs"][tag] = job;
-            service.commit(st)?;
+            service.save_subscriptions(st)?;
             qb.action("start", t)?;
         }
         return Ok(());
@@ -510,7 +510,7 @@ fn advance(
         crate::remove(&mut job, "_selecting");
         job["state"] = json!("等待下载器");
         st["jobs"][tag] = job;
-        service.commit(st)?;
+        service.save_subscriptions(st)?;
         return qb.action("start", t);
     }
     merge(
@@ -563,7 +563,7 @@ fn advance(
                 n = next;
                 job["n"] = json!(n);
                 st["jobs"][tag] = job.clone();
-                service.commit(st)?;
+                service.save_subscriptions(st)?;
             } else if complete {
                 job["state"] = json!("完成");
                 job["speed"] = json!(0);
@@ -599,9 +599,9 @@ fn advance(
             record_receipt(st, &key, ep, receipt);
             crate::remove(&mut job, "_watch");
             st["jobs"][tag] = job.clone();
-            service.commit(st)?;
+            service.save_subscriptions(st)?;
             if !complete {
-                // Release the writer between large copies and poll again promptly.
+                // Release the subscription lane between large copies and poll again promptly.
                 let _ = service.wake.try_send(());
                 return Ok(());
             }
@@ -620,7 +620,7 @@ fn advance(
             crate::remove(&mut receipt, "_copies");
             record_receipt(st, &key, n, receipt);
             st["jobs"][tag] = job;
-            return service.commit(st);
+            return service.save_subscriptions(st);
         }
     }
     if complete && job["_manual"] != true {
@@ -760,11 +760,11 @@ impl Acquisition {
             && crate::notifications::enabled()
             && notifications::notify(msg).is_ok()
         {
-            let _guard = self.writer.lock().unwrap();
+            let _guard = self.subscriptions.lock().unwrap();
             let mut st = self.read();
             if st["outbox"][0] == msg {
                 st["outbox"].as_array_mut().unwrap().remove(0);
-                self.commit(&st)?
+                self.save_subscriptions(&st)?
             }
         }
         if start["live"] != true {
@@ -773,12 +773,16 @@ impl Acquisition {
         let (qb, tasks) = Qb::poll();
         let mut published = Vec::new();
         {
-            let _guard = self.writer.lock().unwrap();
+            let _guard = self.subscriptions.lock().unwrap();
             let mut st = self.read();
             if st["live"] != true {
                 return Ok(None);
             }
-            quality::cleanup::tick(self, &qb, &mut st)?;
+            // Cleanup may remove a transfer by hash. Leave its durable receipt
+            // queued while a quality operation is using the downloader.
+            if let Ok(_idle) = self.transfers.try_lock() {
+                quality::cleanup::tick(self, &qb, &mut st)?;
+            }
             for (tag, j) in entries(&start["jobs"]).filter(|(_, j)| active(j)) {
                 if st["jobs"][tag] != *j {
                     continue;
@@ -793,24 +797,36 @@ impl Acquisition {
                     )
                 }
                 if st["jobs"][tag]["state"] == "完成" {
-                    self.commit(&st)?
-                }
-            }
-            if qb.available()
-                && let Some(map) = st["_upgrades"].as_object_mut()
-            {
-                for j in map.values_mut().filter(|j| j["_xl"].is_null()) {
-                    let _ = quality::update(j, &tasks);
+                    self.save_subscriptions(&st)?
                 }
             }
             if st != self.read() {
-                self.commit(&st)?
+                self.save_subscriptions(&st)?
             }
             for (key, receipts) in entries(&st["history"]) {
                 for (ep, r) in entries(receipts) {
                     if r != &start["history"][key][ep] {
                         published.extend(r["path"].as_str().map(std::path::PathBuf::from));
                     }
+                }
+            }
+        }
+        // Never poll a receipt captured before a simultaneous transfer.
+        if qb.available()
+            && let Ok(_idle) = self.transfers.try_lock()
+        {
+            let mut jobs = start["_upgrades"].clone();
+            if let Some(map) = jobs.as_object_mut() {
+                for job in map.values_mut().filter(|job| job["_xl"].is_null()) {
+                    let _ = quality::update(job, &tasks);
+                }
+            }
+            if jobs != start["_upgrades"] {
+                let _writer = self.writer.lock().map_err(|_| "订阅写入不可用")?;
+                let mut current = self.read();
+                if current["_upgrades"] == start["_upgrades"] {
+                    current["_upgrades"] = jobs;
+                    self.commit(&current)?;
                 }
             }
         }
@@ -919,7 +935,7 @@ impl Acquisition {
                     review(self, &before, k, v)
                 }
             });
-            let _guard = self.writer.lock().unwrap();
+            let _guard = self.subscriptions.lock().unwrap();
             let mut st = self.read();
             if self.stopping()
                 || st["live"] != true
@@ -933,7 +949,7 @@ impl Acquisition {
                 Err(e) => {
                     crate::remove(&mut st["status"][k], "retryAt");
                     merge(&mut st["status"][k], json!({"at":now(),"errors":[e]}));
-                    self.commit(&st)?;
+                    self.save_subscriptions(&st)?;
                     continue;
                 }
             };
@@ -979,7 +995,7 @@ impl Acquisition {
                 st["seen"][k] = r.seen
             }
             finish(&mut st, k);
-            self.commit(&st)?;
+            self.save_subscriptions(&st)?;
             if !r.picks.is_empty() {
                 let offer = Offer {
                     key: k.clone(),
@@ -1009,7 +1025,7 @@ impl Acquisition {
                 .collect::<Vec<_>>();
             let finished = complete(v, prev, &have);
             have.retain(|n| total == 0 || *n <= total);
-            let _guard = self.writer.lock().unwrap();
+            let _guard = self.subscriptions.lock().unwrap();
             let mut st = self.read();
             if st["live"] == true
                 && st["shows"][k] == *v
@@ -1020,15 +1036,15 @@ impl Acquisition {
                     &mut st["status"][k],
                     json!({"have":have,"localCheck":now(),"gaps":missing,"finished":finished}),
                 );
-                self.commit(&st)?
+                self.save_subscriptions(&st)?
             }
         }
         Ok(())
     }
-    // Acquire the writer lock only after preparing metadata. The library
+    // Enter the subscription lane only after preparing metadata. The library
     // and job list may have changed while public sources were queried.
     pub fn submit(&self, round: &Round, offer: Offer, metadata: Option<Value>) -> Result<()> {
-        let _guard = self.writer.lock().unwrap();
+        let _guard = self.subscriptions.lock().unwrap();
         let mut st = self.read();
         let Offer {
             key,
@@ -1067,7 +1083,7 @@ impl Acquisition {
             Ok(have) => have,
             Err(e) => {
                 st["status"][k]["errors"] = json!([e]);
-                return self.commit(st);
+                return self.save_subscriptions(st);
             }
         };
         for (n, row) in picks {
@@ -1077,7 +1093,7 @@ impl Acquisition {
             if !crate::recovery::slots(st, tasks, qb.available()) {
                 if st["live"] == true {
                     st["status"][k]["retryAt"] = json!(now() + 30);
-                    self.commit(st)?;
+                    self.save_subscriptions(st)?;
                 }
                 break;
             }
@@ -1097,7 +1113,7 @@ impl Acquisition {
                 {
                     st["status"][k]["retryAt"] = json!(now() + 30);
                 }
-                self.commit(st)?;
+                self.save_subscriptions(st)?;
             }
         }
         Ok(())

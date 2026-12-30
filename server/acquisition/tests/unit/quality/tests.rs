@@ -1,3 +1,4 @@
+use super::transaction::Work;
 use super::{
     best_version, check_space, cleanup, command, describe, failover, finish, label, plan, public,
     record, safe, snapshot, subtitles, target, update, verify_replacement,
@@ -20,7 +21,14 @@ use mymedia_subscriptions::feeds::quality_episode;
 use rustix::fs::StatVfs;
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet, fs, os::unix::fs::MetadataExt, path::Path, process::Command, sync::Arc,
+    collections::HashSet,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    process::Command,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -1136,10 +1144,14 @@ fn reclaims_only_rejected_upgrade_files_after_downloader_confirmation() {
             json!({"tag":REJECTED,"_expected":"a".repeat(40),"_wanted":[["season/Demo.2020.mkv",len]]}),
         );
         st["_upgrades"]["k"] = j;
+        app.commit(&st).unwrap();
         with_provider(json!([]), json!([t]), || {
-            let r = run(app, &mut st, &item, "advance", "").unwrap();
+            let r = app
+                .command("quality", &json!({"op":"advance","_movie":item}))
+                .unwrap();
             assert!(s(&r["reason"]).contains("分辨率降低"));
         });
+        let mut st = app.read();
         assert_eq!(st["_quality"]["cleanup"][REJECTED]["empty"], false);
         let files = json!([{"name":"season/Demo.2020.mkv","size":len,"priority":1},{"name":"season/other.mkv","size":100,"priority":0},{"name":"season/absent.mkv","size":40,"priority":0}]);
         cleanup_run(app, &mut st, json!([t]), files.clone(), true);
@@ -2036,9 +2048,13 @@ fn retry_budget_and_torrent_identity_survive_new_links_and_manual_checks() {
             },
             || {
                 assert_eq!(
-                    Qb::connect(1)
-                        .unwrap()
-                        .submit(app, &mut st, "k", j.clone(), &[]),
+                    Qb::connect(1).unwrap().submit_with(
+                        &mut |state| app.commit(state),
+                        &mut st,
+                        "k",
+                        j.clone(),
+                        &[]
+                    ),
                     Err(DUPLICATE)
                 );
             },
@@ -2584,7 +2600,8 @@ fn public_anime_upgrade_runs_on_xunlei_without_qb_and_cleans_after_binding_loss(
                     },
                     || {
                         let qb = Qb::disconnected();
-                        qb.submit(app, &mut st, "k", job, &[]).unwrap();
+                        qb.submit_with(&mut |state| app.commit(state), &mut st, "k", job, &[])
+                            .unwrap();
                         let j = &mut st["_upgrades"]["k"];
                         let tag = s(&j["tag"]).to_string();
                         assert_eq!(public(j)["downloader"], "迅雷");
@@ -2849,7 +2866,7 @@ fn stalled_xunlei_upgrades_recheck_activity_and_confirm_pause_before_switching()
         let url = st["_upgrades"]["k"]["url"].clone();
         assert_eq!(
             failover::stalled(
-                app,
+                &mut Work::fixture(app),
                 &mut st,
                 &Qb::disconnected(),
                 "k",
@@ -3240,5 +3257,172 @@ fn replay_exposes_qualified_files_and_suppresses_stale_no_match_rows() {
             }
         );
         assert_eq!(matches[0]["title"], id.to_uppercase());
+    }
+}
+
+#[test]
+fn downloader_checkpoints_keep_concurrent_reviews_and_reserve_before_add() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["remaining"] = json!(["k", "other"]);
+        app.commit(&st).unwrap();
+        with_provider(json!([release(4000)]), json!([]), || {
+            app.check_quality(&item).unwrap()
+        });
+        let owner = app.clone();
+        let request = json!({"op":"advance","transfers":true,"_movie":item});
+        let duplicate = request.clone();
+        with_http(
+            move |req| {
+                assert!(owner.writer.try_lock().is_ok());
+                assert!(owner.command("quality", &duplicate).is_err());
+                match req.url().path() {
+                    "/api/v2/torrents/info" => {
+                        owner.command("quality",&json!({"op":"upgrade","_movie":{"itemId":"queued","title":"queued"}})).unwrap();
+                        reply(json!([]))
+                    }
+                    "/api/v2/torrents/add" => {
+                        let saved: Value =
+                            serde_json::from_slice(&fs::read(&owner.path).unwrap()).unwrap();
+                        assert_eq!(saved["_upgrades"]["k"]["state"], "提交中");
+                        assert_eq!(saved["_quality"]["manual"]["queued"], "queued");
+                        owner
+                            .command(
+                                "quality",
+                                &json!({"op":"defer","review":true,"itemId":"other","busy":true}),
+                            )
+                            .unwrap();
+                        raw("Ok.")
+                    }
+                    path => panic!("unexpected {path}"),
+                }
+            },
+            || assert_eq!(app.command("quality", &request).unwrap()["waiting"], true),
+        );
+        let saved = app.read();
+        assert_eq!(saved["_upgrades"]["k"]["state"], "等待下载器确认");
+        assert!(num(&saved["_quality"]["retry"]["other"]) > now());
+        assert_eq!(saved["_quality"]["manual"]["queued"], "queued");
+    });
+}
+
+#[test]
+fn ordinary_subscription_writes_preserve_new_review_results_and_reject_duplicate_hashes() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["remaining"] = json!(["k"]);
+        app.commit(&st).unwrap();
+        let _guard = app.subscriptions.lock().unwrap();
+        with_provider(json!([]), json!([]), || app.check_quality(&item).unwrap());
+        st["interval"] = json!(30);
+        app.save_subscriptions(&st).unwrap();
+        let mut updated = app.read();
+        assert_eq!(updated["_quality"]["checked"], 1);
+        assert_eq!(updated["interval"], 30);
+        updated["_upgrades"]["u"] = json!({"_expected":"a".repeat(40)});
+        app.commit(&updated).unwrap();
+        st["jobs"]["pending"] = json!({"_expected":"a".repeat(40)});
+        assert_eq!(app.save_subscriptions(&st), Err(DUPLICATE));
+        assert_eq!(app.read(), updated);
+    });
+}
+
+#[test]
+fn probing_and_remux_leave_the_writer_free_and_recheck_cancellation_before_install() {
+    for mode in ["publish", "cancel", "pause"] {
+        with_media(|app, root, mut item| {
+            let dir = root.join("stage").join(REJECTED);
+            fs::create_dir(&dir).unwrap();
+            let clip = dir.join("Demo.2020.mp4");
+            video_duration(&clip, "640x360", "5");
+            let path = root.join("movie/Demo.mkv");
+            fs::remove_file(&path).unwrap();
+            video_duration(&path, "128x72", "5");
+            item["fingerprint"] = json!(fingerprint(&path));
+            let original = fs::read(&path).unwrap();
+            let mut j = job(&item);
+            merge(
+                &mut j,
+                json!({"tag":REJECTED,"_expected":"a".repeat(40),"version":{"title":"Demo 1080p"}}),
+            );
+            let mut st = app.read();
+            st["live"] = json!(true);
+            st["_upgrades"]["k"] = j;
+            st["_quality"]["remaining"] = json!(["k", "other"]);
+            app.commit(&st).unwrap();
+            let tools = TempDir::new().unwrap();
+            let search = format!(
+                "{}:{}",
+                tools.path().display(),
+                std::env::var("PATH").unwrap()
+            );
+            for name in ["ffprobe", "ffmpeg"] {
+                tool(
+                    tools.path(),
+                    name,
+                    &format!(
+                        r#"
+p='{}/{name}'
+touch "$p.entered"
+i=0
+while [ ! -f "$p.resume" ]; do
+  i=$((i+1))
+  [ "$i" -lt 500 ] || exit 1
+  sleep .01
+done
+PATH="${{PATH#*:}}" exec {name} "$@""#,
+                        tools.path().display()
+                    ),
+                );
+            }
+            let result = thread::scope(|scope| {
+                let worker=scope.spawn(|| {
+                    for name in ["ffprobe","ffmpeg"] {
+                        let start=Instant::now();
+                        while !tools.path().join(format!("{name}.entered")).exists() {
+                            assert!(start.elapsed()<Duration::from_secs(7),"did not reach {name}");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        assert!(app.writer.try_lock().is_ok(),"{name} held the writer");
+                        if name=="ffprobe" {
+                            app.command("quality",&json!({"op":"upgrade","_movie":{"itemId":"review","title":"concurrent"}})).unwrap();
+                        } else {
+                            app.command("quality",&json!({"op":"defer","review":true,"itemId":"other","busy":true})).unwrap();
+                            if mode=="cancel" {
+                                app.command("quality",&json!({"op":"cancel","tag":REJECTED,"_movie":item})).unwrap();
+                            } else if mode=="pause" {
+                                app.command("pause",&json!({})).unwrap();
+                            }
+                        }
+                        fs::write(tools.path().join(format!("{name}.resume")), "").unwrap();
+                    }
+                });
+                let result = with_env(&[("TEST_MEDIA_PATH", &search)], || {
+                    with_provider(json!([]), json!([task(REJECTED, "stalledUP")]), || {
+                        app.command(
+                            "quality",
+                            &json!({"op":"advance","transfers":true,"_movie":item}),
+                        )
+                    })
+                });
+                worker.join().unwrap();
+                result
+            });
+            let saved = app.read();
+            assert_eq!(saved["_quality"]["manual"]["review"], "concurrent");
+            assert!(num(&saved["_quality"]["retry"]["other"]) > now());
+            if mode == "publish" {
+                assert_eq!(result.unwrap()["changed"], true);
+                assert_eq!(saved["_quality"]["upgraded"], 1);
+                assert_ne!(fs::read(&path).unwrap(), original);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(fs::read(&path).unwrap(), original);
+                assert!(saved["_revisions"]["k"].is_null());
+                assert_eq!(saved["_upgrades"]["k"].is_null(), mode == "cancel");
+            }
+        });
     }
 }

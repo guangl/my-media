@@ -249,7 +249,7 @@ fn clear_xunlei(
         }
     }
     st["_quality"]["cleanup"][tag]["requested"] = json!(true);
-    service.commit(st)?;
+    service.save_receipt(st, Some(tag))?;
     if xl.is_object() {
         crate::xunlei::remove_transfer(&xl, receipt["partial"] == true)?;
         st["_quality"]["cleanup"][tag]["confirmed"] = json!(true);
@@ -380,7 +380,7 @@ fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<
         }
         if job["files"].is_null() {
             st["_quality"]["cleanup"][tag]["files"] = files;
-            service.commit(st)?;
+            service.save_receipt(st, Some(tag))?;
         } else if job["files"] != files {
             return Err(UNSAFE);
         }
@@ -429,5 +429,5 @@ pub(crate) fn tick(service: &Acquisition, qb: &Qb, st: &mut Value) -> Result<()>
             }
         }
     }
-    service.commit(st)
+    service.save_receipt(st, Some(&tag))
 }

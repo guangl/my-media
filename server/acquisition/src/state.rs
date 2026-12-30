@@ -80,7 +80,11 @@ pub struct Acquisition {
     pub(crate) preview: bool,
     pub(crate) private: bool,
     pub(crate) state: RwLock<Arc<Revision>>,
+    // Only publication and the final atomic file swap use the state writer.
+    // Neither the subscription lane nor the quality lane owns review slots.
     pub(crate) writer: Mutex<()>,
+    pub(crate) subscriptions: Mutex<()>,
+    pub(crate) transfers: Mutex<()>,
     pub(crate) wake: mpsc::SyncSender<()>,
     pub(crate) stopping: AtomicBool,
     pub(crate) archive: Mutex<Option<delivery::Work>>,
@@ -203,6 +207,8 @@ impl Acquisition {
                 private,
                 state: RwLock::new(Arc::new(Revision::new(state))),
                 writer: Mutex::new(()),
+                subscriptions: Mutex::new(()),
+                transfers: Mutex::new(()),
                 wake,
                 stopping: AtomicBool::new(false),
                 archive: Mutex::new(None),
@@ -228,9 +234,11 @@ impl Acquisition {
     /// A writer can have published the file but not yet committed its
     /// receipt. In that case the caller must defer movement and retry.
     pub fn organized_paths(&self) -> Option<Arc<DeliveryIndex>> {
+        let subscriptions = self.subscriptions.try_lock().ok()?;
         let guard = self.writer.try_lock().ok()?;
         let revision = self.revision();
         drop(guard);
+        drop(subscriptions);
         let index = revision.deliveries.get_or_init(|| {
             let mut paths = HashSet::new();
             for (_, history) in entries(&revision.data["history"]) {
@@ -247,6 +255,58 @@ impl Acquisition {
             Arc::new(DeliveryIndex(paths))
         });
         Some(index.clone())
+    }
+
+    // Subscription commands are serialized with each other. Their snapshots
+    // can span network requests and copies, so never publish the old review
+    // queues, upgrade jobs or replacement records alongside their own edits.
+    pub(crate) fn save_subscriptions(&self, st: &Value) -> Result<()> {
+        self.save_receipt(st, None)
+    }
+
+    pub(crate) fn save_receipt(&self, st: &Value, receipt: Option<&str>) -> Result<()> {
+        let _writer = self.writer.lock().map_err(|_| "订阅写入不可用")?;
+        let current = self.revision();
+        let latest = &current.data;
+        for (id, job) in entries(&st["jobs"]) {
+            let previous = &latest["jobs"][id];
+            for (old, new) in [
+                (previous, job),
+                (&previous["_swap"]["next"], &job["_swap"]["next"]),
+            ] {
+                if new["_expected"] != old["_expected"]
+                    && crate::downloads::collides(&latest["_upgrades"], new)
+                {
+                    return Err(crate::downloads::DUPLICATE);
+                }
+            }
+        }
+        let mut next = st.clone();
+        for name in ["_upgrades", "_quality", "_revisions"] {
+            if let Some(value) = latest.get(name) {
+                next[name] = value.clone();
+            } else {
+                crate::remove(&mut next, name);
+            }
+        }
+        // Only this lane consumes cleanup records. A completed subscription
+        // can also enqueue a new receipt while a quality check is running.
+        for (tag, value) in entries(&st["_quality"]["cleanup"]) {
+            if value["delivery"] == true && latest["_quality"]["cleanup"][tag].is_null() {
+                next["_quality"]["cleanup"][tag] = value.clone();
+            }
+        }
+        if let Some(tag) = receipt {
+            if let Some(value) = st["_quality"]["cleanup"].get(tag) {
+                next["_quality"]["cleanup"][tag] = value.clone();
+            } else if next["_quality"].is_object() {
+                crate::remove(&mut next["_quality"]["cleanup"], tag);
+            }
+        }
+        if next != *latest {
+            self.commit(&next)?;
+        }
+        Ok(())
     }
 
     // Called only by a serialized writer. Publish after durable replacement.

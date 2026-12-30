@@ -11,7 +11,7 @@ pub(crate) use mymedia_subscriptions::feeds::{episode, mikan, normalize, parse};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs};
 pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
-    let _guard = service.writer.lock().unwrap();
+    let _guard = service.subscriptions.lock().unwrap();
     let mut st = service.read();
     let path = service.path.with_extension("anibt");
     if b["disconnect"] == true {
@@ -24,7 +24,7 @@ pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
             }
         }
         st["anibtPaused"] = json!(paused);
-        service.commit(&st)?;
+        service.save_subscriptions(&st)?;
         if path.exists() {
             fs::remove_file(path).map_err(|_| "无法移除个人 RSS")?
         }
@@ -79,7 +79,7 @@ pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
     if b["link"].is_string() {
         write_json(&path, &params)?
     }
-    service.commit(&st)?;
+    service.save_subscriptions(&st)?;
     *service.personal.lock().unwrap() =
         json!({"connected":true,"at":now(),"added":added,"matched":found.len(),"skipped":skipped});
     let _ = service.wake.try_send(());

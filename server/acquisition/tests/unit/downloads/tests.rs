@@ -445,7 +445,16 @@ fn submits_only_new_torrents_and_persists_uncertain_add_results() {
                 assert!(body.contains("paused=true"));
                 raw("Ok.")
             },
-            || qb.submit(&service, &mut st, "m", upgrade, &[]).unwrap(),
+            || {
+                qb.submit_with(
+                    &mut |state| service.commit(state),
+                    &mut st,
+                    "m",
+                    upgrade,
+                    &[],
+                )
+                .unwrap()
+            },
         );
         assert_eq!(st["_upgrades"]["m"]["_selecting"], true);
         assert!(s(&st["_upgrades"]["m"]["tag"]).starts_with("upgrade-"));
@@ -770,7 +779,13 @@ fn offline_and_rejected_requests_are_distinct_from_unknown_submissions() {
             |_| raw("Fails."),
             || {
                 assert_eq!(
-                    qb.submit(&service, &mut st, "m", upgrade, &[]),
+                    qb.submit_with(
+                        &mut |state| service.commit(state),
+                        &mut st,
+                        "m",
+                        upgrade,
+                        &[]
+                    ),
                     Err("下载器拒绝任务")
                 );
                 assert_eq!(st["_upgrades"]["m"]["state"], "异常");
@@ -797,7 +812,7 @@ fn offline_and_rejected_requests_are_distinct_from_unknown_submissions() {
                         |_| reply(json!({"operation":{"status":"failed"}})),
                         || {
                             let transfer = super::Transfer {
-                                service: &service,
+                                save: &mut |state| service.commit(state),
                                 qb: engine,
                                 state: &mut st,
                                 section: "jobs",
@@ -812,7 +827,7 @@ fn offline_and_rejected_requests_are_distinct_from_unknown_submissions() {
             }
             st["jobs"][&tag] = xl;
             let transfer = super::Transfer {
-                service: &service,
+                save: &mut |state| service.commit(state),
                 qb: &qb,
                 state: &mut st,
                 section: "jobs",
@@ -846,7 +861,7 @@ fn rejected_upgrades_recheck_free_space_before_qb_fallback() {
                                 "_xl":{"dest":"d","digest":HASH,"indices":[0]}
                             });
                             let transfer = Transfer {
-                                service: &app,
+                                save: &mut |state| app.commit(state),
                                 state: &mut state,
                                 qb: &qb,
                                 section: "_upgrades",
@@ -878,14 +893,13 @@ fn rejected_upgrades_recheck_free_space_before_qb_fallback() {
             || {
                 let url = "https://anibt.net/api/torrent/rel_private.torrent";
                 let mut state = app.read();
-                qb.submit(
-                    &app,
-                    &mut state,
-                    "k",
-                    json!({"kind":"anime","movieId":"k","url":url}),
-                    &[],
-                )
-                .unwrap();
+                let job = json!({"kind":"anime","movieId":"k","url":url});
+                assert_eq!(
+                    qb.submit(&app, &mut state, "k", job.clone(), &[]),
+                    Err("画质任务需要独立提交")
+                );
+                qb.submit_with(&mut |state| app.commit(state), &mut state, "k", job, &[])
+                    .unwrap();
                 assert_eq!(state["_upgrades"]["k"]["url"], url);
                 assert!(state["_upgrades"]["k"]["_xl"].is_null());
             },

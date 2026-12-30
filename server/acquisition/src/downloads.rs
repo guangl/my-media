@@ -20,6 +20,17 @@ use std::collections::BTreeSet;
 
 pub(crate) mod selection;
 
+pub(crate) fn collides(jobs: &Value, job: &Value) -> bool {
+    let hash = &job["_expected"];
+    hash.is_string()
+        && entries(jobs).any(|(_, other)| {
+            active(other)
+                && (other["_expected"] == *hash
+                    || other["_swap"]["next"]["_expected"] == *hash
+                    || job["url"].is_string() && job["url"] == other["url"])
+        })
+}
+
 pub(crate) const DUPLICATE: &str = "下载器已有此版本或种子无效，请选择其他版本";
 const INVALID: &str = "无法核实下载任务";
 pub(crate) fn remote(tag: &str) -> String {
@@ -125,7 +136,7 @@ pub(crate) fn reject(st: &mut Value, tag: &str, reason: &str) {
 /// Single-use downloader capability. A timeout consumes the capability.
 /// Only a confirmed refusal can give the host a second submission path.
 struct Transfer<'a> {
-    service: &'a Acquisition,
+    save: &'a mut dyn FnMut(&mut Value) -> Result<()>,
     qb: &'a Qb,
     state: &'a mut Value,
     section: &'a str,
@@ -150,12 +161,12 @@ impl Transfer<'_> {
         }
         if !self.qb.can_take_over(job) {
             remove(&mut self.state[self.section], self.index);
-            self.service.commit(self.state)?;
+            (self.save)(self.state)?;
             return Err("迅雷拒绝任务，等待可用下载器");
         }
         job["previousTransfer"] = json!(crate::xunlei::FAILED);
         remove(job, "_xl");
-        self.service.commit(self.state)?;
+        (self.save)(self.state)?;
         Ok(Some(self))
     }
     pub fn qbittorrent(self) -> Result<()> {
@@ -334,6 +345,26 @@ impl Qb {
         service: &Acquisition,
         st: &mut Value,
         key: &str,
+        job: Value,
+        tasks: &[Value],
+    ) -> Result<()> {
+        if job.get("movieId").is_some() {
+            return Err("画质任务需要独立提交");
+        }
+        self.submit_with(
+            &mut |state| service.save_subscriptions(state),
+            st,
+            key,
+            job,
+            tasks,
+        )
+    }
+
+    pub(crate) fn submit_with(
+        &self,
+        save: &mut dyn FnMut(&mut Value) -> Result<()>,
+        st: &mut Value,
+        key: &str,
         mut job: Value,
         tasks: &[Value],
     ) -> Result<()> {
@@ -427,9 +458,14 @@ impl Qb {
             st["_metadata"][key] = fields;
         }
         st[section][index] = job.clone();
-        service.commit(st)?;
+        // Reserve the digest durably before any request. A competing lane
+        // can have claimed the same release while we resolved the manifest.
+        if let Err(error) = save(st) {
+            remove(&mut st[section], index);
+            return Err(error);
+        }
         let result = Transfer {
-            service,
+            save,
             qb: self,
             state: st,
             section,
@@ -453,7 +489,7 @@ impl Qb {
         } else if result.is_err() {
             st[section][index]["error"] = json!("任务提交结果未知，请核实下载器")
         }
-        service.commit(st)?;
+        save(st)?;
         result
     }
 }

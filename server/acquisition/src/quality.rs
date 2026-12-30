@@ -1,4 +1,5 @@
 //! Catalogue-bound quality checks and recoverable replacements.
+use self::transaction::Work;
 use crate::discovery::quality_episode;
 use crate::{
     Acquisition, Result,
@@ -23,6 +24,7 @@ use tests::statvfs;
 pub(crate) mod cleanup;
 pub(crate) mod failover;
 mod subtitles;
+mod transaction;
 
 pub fn public(job: &Value) -> Value {
     let mut v = project(
@@ -1022,6 +1024,7 @@ impl Acquisition {
             return Ok(());
         }
         let result = inspect(self, &before.data, item);
+        let changed = result.is_ok() && target(item).is_err();
         let _guard = self.writer.lock().map_err(|_| "订阅写入不可用")?;
         let latest = self.revision();
         let q = &latest.data["_quality"];
@@ -1039,7 +1042,7 @@ impl Acquisition {
         remove(&mut st["_quality"]["bindRetries"], k);
         st["_quality"]["titles"][k] = json!(label(item));
         // A rename or replacement during the lookup invalidates this result.
-        if result.is_ok() && target(item).is_err() {
+        if changed {
             st["_quality"]["retry"][k] = json!(now() + 60);
         } else {
             match result {
@@ -1069,7 +1072,8 @@ impl Acquisition {
 
 // Submission is serialized. Rebind to the catalogue and recheck the file,
 // slot, and release identity before consuming a short-lived offer.
-fn transfer(service: &Acquisition, st: &mut Value, item: &Value) -> Result<Value> {
+fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> {
+    let service = work.owner;
     let k = s(&item["itemId"]);
     if !capacity(&st["_upgrades"]) || !scheduled(st, k) || st["_quality"]["later"][k] != true {
         return Ok(json!({}));
@@ -1089,18 +1093,20 @@ fn transfer(service: &Acquisition, st: &mut Value, item: &Value) -> Result<Value
         let key = id();
         cache_choices(service, vec![(key.clone(), choice)]);
         match operate(
-            service,
+            work,
             st,
             &json!({"op":"download","choice":key,"_movie":item}),
         ) {
             Err(downloads::DUPLICATE) => continue,
             Err("下载器拒绝任务") => {
+                work.seal(st)?;
                 return Ok(failover::reject(st, k, "下载失败，qBittorrent 拒绝任务"));
             }
             Err(e) => return Err(e),
             Ok(_) => return Ok(json!({"waiting":true})),
         }
     }
+    work.seal(st)?;
     Ok(unmatched(
         st,
         k,
@@ -1109,7 +1115,29 @@ fn transfer(service: &Acquisition, st: &mut Value, item: &Value) -> Result<Value
     ))
 }
 
-fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
+fn cancel(st: &mut Value, k: &str, cleanup_required: bool) {
+    if cleanup_required {
+        cleanup::abandon(st, k);
+    }
+    remove(&mut st["_upgrades"], k);
+    if let Some(ids) = st["_quality"]["recheck"].as_array_mut() {
+        ids.retain(|id| id != k);
+    }
+    for field in [
+        "manual",
+        "retry",
+        "later",
+        "switch",
+        "bindRetries",
+        "titles",
+        "errors",
+    ] {
+        remove(&mut st["_quality"][field], k);
+    }
+}
+
+fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
+    let service = work.owner;
     let item = &b["_movie"];
     let k = s(&item["itemId"]);
     let op = s(&b["op"]);
@@ -1135,6 +1163,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             && switching.is_object()
             && (history["original"] != prior || history["ref"] != item["ref"])
         {
+            work.seal(st)?;
             return Ok(finish(st, k, "原文件已变动，停止换源", false));
         }
         let Versions {
@@ -1159,11 +1188,12 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             check_space(path.parent().unwrap(), best["size"].as_u64().unwrap_or(0))?;
             let choice = best["choice"].clone();
             match operate(
-                service,
+                work,
                 st,
                 &json!({"op":"download","choice":choice,"_movie":item}),
             ) {
                 Err("下载器拒绝任务") => {
+                    work.seal(st)?;
                     return Ok(failover::reject(st, k, "下载失败，qBittorrent 拒绝任务"));
                 }
                 Err(downloads::DUPLICATE) => {
@@ -1179,6 +1209,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         } else {
             explain(&options, &current, found, excluded, unresolved)
         };
+        work.seal(st)?;
         return Ok(unmatched(st, k, errors, explanation));
     }
     if op == "restore" && j.is_null() && !revision.is_null() && revision == b["tag"] {
@@ -1190,8 +1221,16 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         if identity(&src)? != rows(&st["_revisions"][k]).last().unwrap()["original"] {
             return Err("备份已变动，无法恢复");
         }
-        let new = disk::replace(
-            &src,
+        let staged = disk::stage(&src, &path)?;
+        let expected = rows(&st["_revisions"][k]).last().unwrap()["original"].clone();
+        work.install(st, || {
+            if identity(&src)? != expected {
+                return Err("备份已变动，无法恢复");
+            }
+            Ok(())
+        })?;
+        let new = disk::replace_staged(
+            staged,
             &path,
             &prior,
             &path.with_file_name(format!(".quality-{tag}.replaced")),
@@ -1217,7 +1256,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         if choice["episodeFile"].is_object() {
             job["_selectFeature"]["episodeFile"] = choice["episodeFile"].clone();
         }
-        qb.submit(service, st, k, job, &tasks)?;
+        qb.submit_with(&mut |state| work.checkpoint(state), st, k, job, &tasks)?;
         merge(
             &mut st["_quality"],
             json!({"active":label(item),"owner":k,"release":choice["version"]["title"]}),
@@ -1237,30 +1276,14 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     let t = match update(&mut j, &tasks) {
         Err(xunlei::FAILED) if automatic && j["original"] == prior && j["ref"] == item["ref"] => {
             st["_upgrades"][k]["transferDetail"] = json!(xunlei::FAILED);
-            return failover::download_failed(service, st, k, "下载失败，迅雷拒绝任务");
+            return failover::download_failed(work, st, k, "下载失败，迅雷拒绝任务");
         }
         result => result?,
     };
     st["_upgrades"][k] = j.clone();
     if op == "cancel" {
-        if t.is_some() {
-            cleanup::abandon(st, k);
-        }
-        remove(&mut st["_upgrades"], k);
-        if let Some(ids) = st["_quality"]["recheck"].as_array_mut() {
-            ids.retain(|id| id != k);
-        }
-        for field in [
-            "manual",
-            "retry",
-            "later",
-            "switch",
-            "bindRetries",
-            "titles",
-            "errors",
-        ] {
-            remove(&mut st["_quality"][field], k);
-        }
+        work.seal(st)?;
+        cancel(st, k, t.is_some());
         return Ok(json!({"current":current,"restore":revision}));
     }
     if op == "status" {
@@ -1271,6 +1294,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     }
     // A long-running, paused or queued torrent is not a missing submission.
     if automatic && t.is_none() && now() - num(&j["at"]) > 48 * 3600 {
+        work.seal(st)?;
         return Ok(finish(st, k, "下载超时，保留原版", false));
     }
     if automatic && t.is_none() {
@@ -1282,10 +1306,11 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             && num(&j["version"]["size"]) > 0
             && num(&j["version"]["size"]) < num(&current["size"])
         {
+            work.seal(st)?;
             return Ok(failover::reject(st, k, "核验未通过，预估总码率低于原版"));
         }
         if matches!(s(&task["state"]), "error" | "missingFiles") {
-            return failover::download_failed(service, st, k, "下载失败，保留原版");
+            return failover::download_failed(work, st, k, "下载失败，保留原版");
         }
         if matches!(
             s(&task["state"]),
@@ -1297,21 +1322,21 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         {
             if j["_xl"].is_object() {
                 st["_upgrades"][k]["_stopping"] = json!(true);
-                service.commit(st)?;
+                work.checkpoint(st)?;
                 xunlei::control(&mut j, "stop")?;
                 if !recovery::stopped(&xunlei::receipt(&mut j)?) {
                     st["_quality"]["retry"][k] = json!(now() + 30);
                     return Ok(json!({"waiting":true}));
                 }
             }
-            return failover::download_failed(service, st, k, "下载超时，24 小时进度不足 95%");
+            return failover::download_failed(work, st, k, "下载超时，24 小时进度不足 95%");
         }
     }
     if automatic
         && let Some(task) = t.as_ref()
-        && failover::stalled(service, st, &qb, k, task)?
+        && failover::stalled(work, st, &qb, k, task)?
     {
-        return failover::download_failed(service, st, k, "下载停滞，已暂停该版本");
+        return failover::download_failed(work, st, k, "下载停滞，已暂停该版本");
     }
     if automatic
         && let Some(t) = t.as_ref()
@@ -1320,12 +1345,13 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         match downloads::selection::prepare(&qb, &mut j) {
             Ok(true) => {
                 st["_upgrades"][k] = j.clone();
-                service.commit(st)?;
+                work.checkpoint(st)?;
                 qb.action("start", t)?;
             }
             Err(downloads::selection::INVALID) => {
                 cleanup::enqueue(st, k, true);
                 let message = format!("核验未通过，保留原版（{}）", downloads::selection::INVALID);
+                work.seal(st)?;
                 return Ok(failover::reject(st, k, &message));
             }
             Err(error) => return Err(error),
@@ -1346,6 +1372,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             || j["n"] != item["qualityNumber"]
             || j["number"] != n
         {
+            work.seal(st)?;
             return Ok(rejected_video(st, k, "番剧分集映射已变更"));
         }
         show = linked_anime(item).ok_or("番剧分集映射已变更")?;
@@ -1366,6 +1393,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     };
     let (src, checked, actual) = match verify() {
         Err(e) if automatic && !temporary(e) && identity(&path)? == prior => {
+            work.seal(st)?;
             return Ok(rejected_video(st, k, e));
         }
         result => result?,
@@ -1379,12 +1407,13 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     let backup = path.with_file_name(format!(".quality-{tag}.bak"));
     let tmp = match subtitles::stage(&path, &src, &current, &actual, &j, automatic) {
         Err(e) if automatic && !temporary(e) && identity(&path)? == prior => {
+            work.seal(st)?;
             return Ok(rejected_video(st, k, e));
         }
         result => result?,
     };
-    verify_replacement(op, &j, &src, &checked)?;
     delivery::mark_movie(&show, tmp.as_file());
+    work.install(st, || verify_replacement(op, &j, &src, &checked))?;
     let new = disk::replace_staged(tmp, &path, &prior, &backup)?;
     cleanup::published(st, &j, library_kind, json!([&src, checked, &path, new]));
     let outcome = if automatic {
@@ -1433,7 +1462,17 @@ fn label(item: &Value) -> String {
         s(&item["title"]).to_owned()
     }
 }
+pub(crate) fn execute(service: &Acquisition, b: &Value) -> Result<Value> {
+    transaction::execute(service, b)
+}
+
+#[cfg(test)]
 pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
+    dispatch(&mut Work::fixture(service), st, b)
+}
+
+fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
+    let service = work.owner;
     let op = s(&b["op"]);
     if op == "plan" {
         let plan = plan(st, b)?;
@@ -1497,10 +1536,24 @@ pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value
             }
             st["_quality"]["titles"][k] = json!(label(&b["_movie"]));
             let outcome = if b["transfers"] == true && st["_upgrades"][k].is_null() {
-                transfer(service, st, &b["_movie"])
+                transfer(work, st, &b["_movie"])
             } else {
-                operate(service, st, b)
+                operate(work, st, b)
             };
+            if outcome == Err(transaction::STALE) {
+                return outcome;
+            }
+            let original = if outcome.is_err() && st["_upgrades"][k].is_object() {
+                let job = &st["_upgrades"][k];
+                target(&b["_movie"]).is_ok_and(|(_, fp, _)| {
+                    fp == job["original"] && b["_movie"]["ref"] == job["ref"]
+                })
+            } else {
+                false
+            };
+            if outcome.is_err() {
+                work.seal(st)?;
+            }
             match outcome {
                 Ok(v) => Ok(v),
                 Err(reason) if st["_upgrades"][k].is_object() => {
@@ -1520,9 +1573,7 @@ pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value
                         st["_quality"]["retry"][k] = json!(now() + 300);
                         return Ok(json!({"waiting":true}));
                     }
-                    if target(&b["_movie"]).is_ok_and(|(_, fp, _)| {
-                        fp == job["original"] && b["_movie"]["ref"] == job["ref"]
-                    }) {
+                    if original {
                         if job["state"] == "待核验" {
                             cleanup::enqueue(st, k, false);
                         } else if job["state"] == "下载中" || job["_xl"]["id"].is_string() {
@@ -1537,7 +1588,7 @@ pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value
                 }
             }
         }
-        _ => operate(service, st, b),
+        _ => operate(work, st, b),
     }
 }
 

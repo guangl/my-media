@@ -112,7 +112,7 @@ pub fn command(service: &Acquisition, b: &Value, automatic: bool) -> Result<Valu
             error = "暂无可确认的相关作品"
         }
     }
-    let _guard = service.writer.lock().unwrap();
+    let _guard = service.subscriptions.lock().unwrap();
     let mut next = service.read();
     let ok = json!({"ok":true});
     if manage && next["people"][key] != *rule || automatic && next["live"] != true {
@@ -195,7 +195,7 @@ pub fn command(service: &Acquisition, b: &Value, automatic: bool) -> Result<Valu
         }
         _ => return Err("未知的人物订阅操作"),
     }
-    service.commit(&next)?;
+    service.save_subscriptions(&next)?;
     if !automatic {
         let _ = service.wake.try_send(());
     }

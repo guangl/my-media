@@ -83,6 +83,8 @@ impl Acquisition {
         let key = s(&b["key"]);
         match action {
             "state" => Ok(self.snapshot(b)),
+            "quality" if crate::migration::legacy(&b["_movie"]) => Err("旧任务待迁移"),
+            "quality" => quality::execute(self, b),
             "collection" => self.collection(b),
             "previewDelete" => self.preview_delete(b),
             "seasons" => Ok(json!({"seasons":discovery::seasons(s(&b["ref"]))?})),
@@ -110,7 +112,7 @@ impl Acquisition {
         if seasons.is_empty() {
             return Err("未找到可订阅的正季");
         }
-        let _guard = self.writer.lock().map_err(|_| "订阅写入不可用")?;
+        let _guard = self.subscriptions.lock().map_err(|_| "订阅写入不可用")?;
         let mut st = self.read();
         let mut keys = Vec::new();
         let mut added = 0;
@@ -147,7 +149,7 @@ impl Acquisition {
             };
             keys.push(key);
         }
-        self.commit(&st)?;
+        self.save_subscriptions(&st)?;
         let _ = self.wake.try_send(());
         Ok(json!({"ok":true,"keys":keys,"added":added,"live":st["live"]==true}))
     }
@@ -160,7 +162,7 @@ impl Acquisition {
         if numbers.is_empty() || b["seasons"] != json!(numbers) {
             return Err("季数已变化，请重新打开作品资料");
         }
-        let _guard = self.writer.lock().unwrap();
+        let _guard = self.subscriptions.lock().unwrap();
         let mut st = self.read();
         let mut added = 0;
         for n in numbers {
@@ -177,7 +179,7 @@ impl Acquisition {
         }
         if added > 0 {
             event(&mut st, "", &format!("新增 {added} 季订阅"), false);
-            self.commit(&st)?;
+            self.save_subscriptions(&st)?;
             let _ = self.wake.try_send(());
         }
         Ok(json!({"ok":true,"added":added}))
@@ -260,7 +262,7 @@ impl Acquisition {
     }
     fn change(&self, action: &str, key: &str, b: &Value) -> Result<Value> {
         let mut key = key.to_owned();
-        let _guard = self.writer.lock().map_err(|_| "订阅写入不可用")?;
+        let _guard = self.subscriptions.lock().map_err(|_| "订阅写入不可用")?;
         let mut st = self.read();
         let mut result = json!({"ok":true});
         let mut log = true;
@@ -346,18 +348,13 @@ impl Acquisition {
                 people::resolve(&mut st, b, self.private)?;
                 log = false
             }
-            "quality" if crate::migration::legacy(&b["_movie"]) => return Err("旧任务待迁移"),
-            "quality" => {
-                result = quality::command(self, &mut st, b)?;
-                log = false
-            }
             _ => return Err("未知操作"),
         }
         if log {
             event(&mut st, &key, msg, false)
         }
         if st != self.read() {
-            self.commit(&st)?;
+            self.save_subscriptions(&st)?;
             let _ = self.wake.try_send(());
         }
         Ok(result)

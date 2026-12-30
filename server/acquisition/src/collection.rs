@@ -31,8 +31,11 @@ impl Acquisition {
         if !movies.is_object() {
             return Err("合集成员无效");
         }
+        if !selected.is_empty() && self.writer.is_poisoned() {
+            return Err("订阅写入不可用");
+        }
         let _guard = (!selected.is_empty())
-            .then(|| self.writer.lock())
+            .then(|| self.subscriptions.lock())
             .transpose()
             .map_err(|_| "订阅写入不可用")?;
         let mut st = self.read();
@@ -62,7 +65,7 @@ impl Acquisition {
             }
         }
         if added > 0 {
-            self.commit(&st)?;
+            self.save_subscriptions(&st)?;
             let _ = self.wake.try_send(());
         }
         Ok(
