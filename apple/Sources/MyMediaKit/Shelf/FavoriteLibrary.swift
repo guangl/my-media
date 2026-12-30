@@ -22,6 +22,30 @@ struct ShelfSyncNotice: View {
   }
 }
 
+struct PendingShelfChanges: View {
+  let store: ShelfStore
+  let loading: Bool
+  let retry: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      ShelfSyncNotice(store: store, retry: retry).disabled(loading)
+      if store.conflict {
+        let saving = store.pending.first?.action == "save"
+        if saving {
+          Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
+        }
+        Button(
+          saving ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
+          role: .destructive
+        ) {
+          Task { await store.resolve(duplicate: false) }
+        }
+      }
+    }.buttonStyle(MediaButtonStyle(.inline)).padding(.horizontal, Cinema.inset)
+  }
+}
+
 struct ShelfSyncState<Empty: View>: View {
   let store: ShelfStore
   @ViewBuilder let empty: () -> Empty

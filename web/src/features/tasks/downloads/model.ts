@@ -85,6 +85,16 @@ function releaseLabel(item: Item | undefined, job: Job) {
   return { title: job.n ? title + " · 第 " + job.n + " 集" : title, release };
 }
 
+export function downloadTimes(job: Job, format: (at: number) => string) {
+  const result = job.tag.startsWith("result-");
+  const entries = [
+    [result ? job.submittedAt : job.at, "提交"],
+    [job.stoppedAt, "停止"],
+    [result ? job.at : undefined, "结束"],
+  ] as const;
+  return entries.flatMap(([at, label]) => (at ? [format(at * 1000) + " " + label] : []));
+}
+
 export function downloadRows({
   items,
   jobs,
@@ -99,9 +109,11 @@ export function downloadRows({
       job,
       title: job.title,
       type: "画质升级",
-      detail: [reason.join("，"), job.version.title].filter(Boolean).join(" · "),
+      detail: [reason.join("，"), job.error, job.version.title].filter(Boolean).join(" · "),
       group:
-        job.state === "异常" || /失败|未通过|不可用|超时|停滞/.test(job.state)
+        job.failed ||
+        job.state === "异常" ||
+        /失败|未通过|不可用|超时|停滞|停止换源/.test(job.state)
           ? "异常"
           : job.tag.startsWith("result-")
             ? "已结束"

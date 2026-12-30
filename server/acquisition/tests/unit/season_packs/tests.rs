@@ -15,7 +15,7 @@ pub(crate) fn show() -> Value {
     json!({"kind":"series","ref":"tvmaze:42","title":"12.3","year":2018,"season":2,"total":2})
 }
 
-pub(super) fn data(names: &[&str]) -> Vec<u8> {
+pub(crate) fn data(names: &[&str]) -> Vec<u8> {
     let files = names
         .iter()
         .map(|x| format!("d6:lengthi1048576e4:pathl{}:{x}ee", x.len()))

@@ -2,6 +2,7 @@ import MyMediaUI
 import SwiftUI
 
 struct FeatureBanner: View {
+  @Environment(\.artworkRefresh) private var refresh
   @Environment(\.colorScheme) private var scheme
   private var ink: Color {
     scheme == .light ? .black : .white
@@ -33,6 +34,7 @@ struct FeatureBanner: View {
       let current = HomeArtwork.index(page, count: items.count)
       let item = items[current]
       carousel(item)
+        .onChange(of: refresh) { if !unavailable.isEmpty { unavailable.removeAll() } }
         .foregroundStyle(ink)
         .buttonStyle(MediaCardButtonStyle())
         .overlay(alignment: .bottomTrailing) {

@@ -14,27 +14,6 @@ extension PlaybackClient {
   func shelf(_ request: ShelfCall) async throws -> ShelfData {
     try await SystemRPC(address).shelf(request: request)
   }
-
-}
-
-// Refreshing an existing page must not change its layout or expose the offline list.
-enum HomeSource {
-  case initial, online, offline
-
-  func showsCache(hasLocal: Bool) -> Bool {
-    self == .offline && hasLocal
-  }
-}
-
-struct HomePreview {
-  let libraries: [Mymedia_V1_Library]
-  let counts: LibraryCounts?
-  let clips: [String: Clip]
-  let created = ContinuousClock.now
-
-  func valid(at now: ContinuousClock.Instant = .now) -> Bool {
-    created.duration(to: now) < .seconds(120)
-  }
 }
 
 @MainActor @Observable
@@ -43,7 +22,7 @@ final class ShelfStore {
   // Keep presentation separate from freshness. Saving playback invalidates the
   // read, but existing cards can still open while that read is in flight.
   @ObservationIgnored private(set) var homeCards: [String: Clip] = [:]
-  @ObservationIgnored private var homeRead: Task<Void, Never>?
+  @ObservationIgnored private var homeRead: (revision: Int, task: Task<Void, Never>)?
   @ObservationIgnored private var lastHome: (revision: Int, time: ContinuousClock.Instant)?
   private static var endpoints: [String: ShelfStore] = [:]
   static func shared(_ client: PlaybackClient) -> ShelfStore {
@@ -225,6 +204,9 @@ final class ShelfStore {
     persist()
   }
 
+}
+
+extension ShelfStore {
   // Rehydrate the last shelf while the network refresh runs. Never resurrect a
   // preview invalidated by a playback change or a source deletion.
   func mirroredHome(rows: [HomeRow], mirror: LibraryMirror) async -> [String: Clip]? {
@@ -241,7 +223,12 @@ final class ShelfStore {
   // A split view can mount the same home twice while settling its navigation state.
   // Let a replacement view join the original read even when the first view disappears.
   func loadHome(force: Bool = false) async {
-    if let homeRead { await homeRead.value }
+    if let homeRead {
+      await homeRead.task.value
+      // Callers that joined this read share its outcome, including a failure.
+      // The short cache window below is only for new requests after completion.
+      if !force, homeRead.revision == ViewingChanges.shared.revision(client.address) { return }
+    }
     guard !Task.isCancelled else { return }
     let revision = ViewingChanges.shared.revision(client.address)
     if !force, pending.isEmpty, !syncFailed, let lastHome, lastHome.revision == revision,
@@ -249,10 +236,17 @@ final class ShelfStore {
     {
       return
     }
-    let task = Task.immediate { await sync(home: true) }
-    homeRead = task
+    let task = Task.immediate {
+      // A list refresh or a pending write can own the store when home mounts.
+      // Wait for it to finish instead of treating the skipped read as success.
+      while busy {
+        do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+      }
+      await sync(home: true)
+    }
+    homeRead = (revision, task)
     await task.value
-    if homeRead == task { homeRead = nil }
+    if homeRead?.task == task { homeRead = nil }
   }
 
   private func flushPending() async throws {
@@ -280,7 +274,7 @@ final class ShelfStore {
         try await flushPending()
         var request = ShelfCall()
         request.action = home ? "home" : "list"
-        var reply = try await send(request)
+        var reply = try await home ? HomeRefresh.read { try await send(request) } : send(request)
         if !pending.isEmpty { continue }
         if !home {
           reply.recent = data.recent

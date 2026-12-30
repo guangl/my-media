@@ -72,6 +72,7 @@ extension View {
 }
 
 struct CinemaImage: View {
+  @Environment(\.artworkRefresh) private var refresh
   let client: PlaybackClient
   let item: Clip
   var width = 960
@@ -130,6 +131,7 @@ struct CinemaImage: View {
         }
       }.frame(width: size.width, height: size.height).clipped()
     }.accessibilityHidden(true)
+      .onChange(of: refresh) { if !failed.isEmpty { failed.removeAll() } }
   }
   // Diffuse a second, undistorted copy behind the top edge of the full-resolution image.
   func extended(_ image: Image, size: CGSize) -> some View {

@@ -12,6 +12,7 @@
     private(set) var interval = 20
     private(set) var connected = true
     var failNext: String?
+    var disconnectNext: String?
     var canPrepare = false
     var details: Object = ["title": "灯塔", "summary": "海岸往事", "date": "2026-01-22"]
     var stateDelay: Duration?
@@ -140,6 +141,10 @@
         #expect(body["compact"] == nil)
       }
       calls.append((action, body))
+      if disconnectNext == action {
+        disconnectNext = nil
+        throw URLError(.networkConnectionLost)
+      }
       let result: Any
       let failed = failNext == action
       if failed {

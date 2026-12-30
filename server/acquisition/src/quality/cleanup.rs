@@ -15,13 +15,43 @@ use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt, path::Path};
 const UNSAFE: &str = "无法确认下载暂存文件归属";
 const IO: &str = "无法清理下载暂存文件";
 
+fn transfer(job: &Value) -> Value {
+    let mut receipt = project(job, &["tag", "_expected"]);
+    if job["_xl"].is_object() {
+        receipt["transfer"] = project(
+            job,
+            &[
+                "tag",
+                "_expected",
+                "movieId",
+                "kind",
+                "url",
+                "_selectFeature",
+                "_xl",
+                "hash",
+            ],
+        );
+    }
+    receipt
+}
+
+pub(super) fn abandon(st: &mut Value, k: &str) {
+    let tag = s(&st["_upgrades"][k]["tag"]).to_owned();
+    if st["_quality"]["cleanup"][&tag].is_null() {
+        enqueue(st, k, false);
+        if st["_quality"]["cleanup"][&tag].is_object() {
+            st["_quality"]["cleanup"][tag]["partial"] = json!(true);
+        }
+    }
+}
+
 pub(super) fn enqueue(st: &mut Value, k: &str, empty: bool) {
     let job = &st["_upgrades"][k];
     let tag = s(&job["tag"]).to_owned();
     if model::matches("^upgrade-[a-f0-9]{32}$", &tag)
         && downloads::digest(s(&job["_expected"])).is_some()
     {
-        let mut receipt = project(job, &["tag", "_expected"]);
+        let mut receipt = transfer(job);
         receipt["empty"] = json!(empty);
         st["_quality"]["cleanup"][tag] = receipt;
     }
@@ -41,7 +71,8 @@ pub(crate) fn delivered(st: &mut Value, job: &Value) {
 pub(super) fn published(st: &mut Value, job: &Value, kind: &str, copy: Value) {
     let tag = s(&job["tag"]);
     if model::matches("^upgrade-[a-f0-9]{32}$", tag) {
-        let mut r = project(job, &["tag", "_expected", "movieId"]);
+        let mut r = transfer(job);
+        r["movieId"] = job["movieId"].clone();
         r["kind"] = json!(kind);
         r["copy"] = copy;
         st["_quality"]["cleanup"][tag] = r;
@@ -142,14 +173,64 @@ fn clear_xunlei(
     st: &mut Value,
     tag: &str,
     base: &Path,
-    required: &Value,
+    required: &mut Value,
 ) -> Result<bool> {
     let mut paths = vec![];
     if base.try_exists().map_err(|_| IO)? {
         delivery::files(base, 12, true, &mut paths)?;
     }
-    if st["_quality"]["cleanup"][tag]["requested"] == true && paths.is_empty() {
+    let receipt = st["_quality"]["cleanup"][tag].clone();
+    let mut xl = receipt["transfer"].clone();
+    if receipt["requested"] == true
+        && paths.is_empty()
+        && (!xl.is_object() || receipt["confirmed"] == true)
+    {
         return Ok(true);
+    }
+    if xl.is_object() {
+        if xl["tag"] != tag
+            || xl["_expected"] != receipt["_expected"]
+            || !xl["_xl"]["id"].is_string()
+        {
+            return Err(UNSAFE);
+        }
+        let task = crate::xunlei::receipt(&mut xl)?;
+        if receipt["partial"] == true && matches!(s(&task["state"]), "downloading" | "queuedDL") {
+            crate::xunlei::control(&mut xl, "stop")?;
+            return Ok(false);
+        }
+        for path in &paths {
+            let name = path
+                .strip_prefix(base)
+                .map_err(|_| UNSAFE)?
+                .to_str()
+                .ok_or(UNSAFE)?;
+            let source = name.strip_suffix(".xltd").unwrap_or(name);
+            let stamp = fingerprint(path)?.ok_or(UNSAFE)?;
+            let manifest = &xl["_xl"]["files"];
+            // Xunlei may wrap a single file in a directory of the same name.
+            // Only accept the exact source already bound to a published copy.
+            let limit = if let Some(size) = manifest[source].as_u64() {
+                size
+            } else if paths.len() == 1
+                && receipt["copy"].is_array()
+                && required[name] == stamp
+                && entries(manifest).count() == 1
+                && let Some((dir, file)) = name.split_once('/')
+                && dir == file
+                && manifest[file] == stamp[2]
+            {
+                manifest[file].as_u64().ok_or(UNSAFE)?
+            } else {
+                return Err(UNSAFE);
+            };
+            if !valid(name) || stamp[2].as_u64().is_none_or(|n| n > limit) {
+                return Err(UNSAFE);
+            }
+            if required[name].is_null() {
+                required[name] = stamp;
+            }
+        }
     }
     // The engine deletes a whole task. Refuse unexpected files before sending
     // the request and use the same idempotency key on a lost response.
@@ -163,7 +244,12 @@ fn clear_xunlei(
     }
     st["_quality"]["cleanup"][tag]["requested"] = json!(true);
     service.commit(st)?;
-    crate::xunlei::remove_completed(&st["jobs"][tag])?;
+    if xl.is_object() {
+        crate::xunlei::remove_transfer(&xl, receipt["partial"] == true)?;
+        st["_quality"]["cleanup"][tag]["confirmed"] = json!(true);
+    } else {
+        crate::xunlei::remove_completed(&st["jobs"][tag])?;
+    }
     Ok(false)
 }
 
@@ -180,6 +266,7 @@ fn capture(qb: &Qb, receipt: &Value, base: &Path) -> Result<Value> {
         qb.get("torrents/files")
             .query(&[("hash", s(&receipt["_expected"]))]),
     )?;
+    let partial = receipt["partial"] == true;
     let mut saved = json!({});
     for row in list.as_array().ok_or(UNSAFE)? {
         let name = s(&row["name"]);
@@ -188,14 +275,17 @@ fn capture(qb: &Qb, receipt: &Value, base: &Path) -> Result<Value> {
         }
         let size = row["size"].as_u64().ok_or(UNSAFE)?;
         match fingerprint(&base.join(name))? {
-            None if row["priority"] == 0 => continue,
-            Some(fp) if fp[2] == size || row["priority"] == 0 && fp[2].as_u64().unwrap() < size => {
+            None if partial || row["priority"] == 0 => continue,
+            Some(fp)
+                if fp[2] == size
+                    || (partial || row["priority"] == 0) && fp[2].as_u64().unwrap() < size =>
+            {
                 saved[name] = fp
             }
             _ => return Err(UNSAFE),
         }
     }
-    if entries(&saved).next().is_none() {
+    if !partial && entries(&saved).next().is_none() {
         return Err(UNSAFE);
     }
     let part = format!(".{}.parts", s(&receipt["_expected"]));
@@ -223,14 +313,11 @@ fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<
     {
         return Err(UNSAFE);
     }
-    let xl = delivered && st["jobs"][tag]["_xl"].is_object();
+    let xl = job["transfer"].is_object() || delivered && st["jobs"][tag]["_xl"].is_object();
     let base = delivery::root(if xl { "xunlei" } else { "stage" })?.join(tag);
     let mut required = json!({});
     if delivered {
         verify_delivery(st, &job, &base, &mut required)?;
-        if xl {
-            return clear_xunlei(service, st, tag, &base, &required);
-        }
     } else if job["copy"].is_array() {
         verify_upgrade(st, &job, &base, &mut required)?;
     } else if entries(&st["_revisions"])
@@ -238,6 +325,9 @@ fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<
         .any(|r| r["tag"] == tag)
     {
         return Err(UNSAFE);
+    }
+    if xl {
+        return clear_xunlei(service, st, tag, &base, &mut required);
     }
     let tasks = qb.tasks()?;
     let t = downloads::task(&tasks, &job)?;
@@ -262,9 +352,22 @@ fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<
             json!({})
         } else {
             if !downloads::completed(t) {
-                return Err(UNSAFE);
+                if job["partial"] != true {
+                    return Err(UNSAFE);
+                }
+                if !matches!(
+                    s(&t["state"]),
+                    "stoppedDL" | "pausedDL" | "error" | "missingFiles"
+                ) {
+                    qb.action("stop", t)?;
+                    return Ok(false);
+                }
             }
-            capture(qb, &job, &base)?
+            if job["partial"] == true && !base.try_exists().map_err(|_| IO)? {
+                json!({})
+            } else {
+                capture(qb, &job, &base)?
+            }
         };
         if entries(&required).any(|(name, fp)| files[name] != *fp) {
             return Err(UNSAFE);
@@ -278,6 +381,9 @@ fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<
         qb.action("delete", t)?;
         return Ok(false);
     }
+    if job["partial"] == true && !base.try_exists().map_err(|_| IO)? {
+        return Ok(true);
+    }
     if !job["files"].is_object() || entries(&required).any(|(name, fp)| job["files"][name] != *fp) {
         return Err(UNSAFE);
     }
@@ -289,7 +395,10 @@ fn process(service: &Acquisition, st: &mut Value, qb: &Qb, tag: &str) -> Result<
 pub(crate) fn tick(service: &Acquisition, qb: &Qb, st: &mut Value) -> Result<()> {
     let Some(tag) = entries(&st["_quality"]["cleanup"])
         .find(|(tag, r)| {
-            num(&r["retry"]) <= now() && (qb.available() || st["jobs"][*tag]["_xl"].is_object())
+            num(&r["retry"]) <= now()
+                && (qb.available()
+                    || r["transfer"].is_object()
+                    || st["jobs"][*tag]["_xl"].is_object())
         })
         .map(|(k, _)| k.clone())
     else {

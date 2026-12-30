@@ -83,9 +83,10 @@ async fn control(c: &mut Conn, change: Control) -> Result<()> {
     };
     // Lock in item order. An obsolete selection aborts the entire batch.
     let sql = if change.kind == "metadata" {
+        let current = db::projection::render("@{metadata_status}");
         format!("WITH selected AS MATERIALIZED (
         SELECT item_id FROM mymedia.metadata_queue WHERE control=ANY($1::text[]::uuid[])
-        AND status IN {allowed} ORDER BY item_id FOR UPDATE
+        AND {current} IN {allowed} ORDER BY item_id FOR UPDATE
         ) UPDATE mymedia.catalog_item SET claim=NULL,claimed_until=NULL,
             refresh_priority=coalesce($3,refresh_priority),
             refresh_hold=CASE WHEN $2 IN ('paused','cancelled') THEN $2 WHEN $2='' THEN refresh_hold END,

@@ -170,7 +170,7 @@ pub(super) async fn probe_bytes(path: &str) -> Result<Bytes> {
             .ok_or_else(|| invalid("无法读取视频轨道"));
     }
     let _guard = telemetry::Counter::enter(&telemetry::CHILDREN);
-    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,forced,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
+    let out=tokio::time::timeout(Duration::from_secs(12),probe(path).args(["-show_entries","format=format_name,start_time,duration,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,codec_tag_string,avg_frame_rate,width,height,channels,sample_rate,bit_rate:stream_side_data=side_data_type,dv_profile:stream_tags=language,title:stream_disposition=attached_pic,comment,forced,hearing_impaired:chapter=start_time:chapter_tags=title","-of","json","-i",path]).output()).await;
     if let Ok(Ok(v)) = out
         && v.status.success()
     {

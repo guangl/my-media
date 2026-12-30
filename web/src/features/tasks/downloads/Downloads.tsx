@@ -11,7 +11,14 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Notice } from "../../ui/Notice";
 import { Pager } from "../../ui/Pager";
 import { SearchField } from "../../ui/SearchField";
-import { actions, downloadFilters, downloadRows, scanProgress, transferProgress } from "./model";
+import {
+  actions,
+  downloadFilters,
+  downloadRows,
+  downloadTimes,
+  scanProgress,
+  transferProgress,
+} from "./model";
 import type { Download, DownloadGroup } from "./model";
 import "./downloads.css";
 
@@ -44,8 +51,9 @@ function DownloadRow({
         <Group gap="xs">
           <span className="downloadState">{status}</span>
           <small>
-            {row.type}
-            {job?.at ? " · " + date.format(job.at * 1000) + " 提交" : ""}
+            {[row.type, job?.downloader, ...(job ? downloadTimes(job, date.format) : [])]
+              .filter(Boolean)
+              .join(" · ")}
           </small>
         </Group>
         <strong>{title}</strong>
@@ -135,7 +143,7 @@ function QualityScan({
           <Popover.Dropdown>
             <strong>本月累计失败 {scan.failed} 项</strong>
             <p className="scanExplanation">
-              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未找到更优版本单独统计。下方任务列表只保留部分结果。
+              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未找到更优版本单独统计。本月失败明细会保留到下次月检，旧版未记录的明细无法补回。
             </p>
           </Popover.Dropdown>
         </Popover>

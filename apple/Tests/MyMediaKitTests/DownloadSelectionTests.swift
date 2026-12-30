@@ -95,6 +95,94 @@ private func episode(_ id: String, season: String = "1", number: String = "1") -
   #expect(files[0].summary.contains("4K"))
 }
 
+@Test @MainActor func selectingASavedEpisodeShowsOnlyThatFileAndDoesNotWakeOldTasks() throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  var old = episode("old", number: "12")
+  old.series = "旧任务"
+  old.workKey = "old-work"
+  let pending = try store.entry("home", clip: old)
+  pending.queued = true
+  for index in 1...55 {
+    _ = try store.entry("home", clip: episode("other-\(index)", number: String(index)))
+  }
+  let selected = episode("selected", season: "2", number: "24")
+  let alternate = episode("alternate", season: "2", number: "24")
+  let picker = DownloadSelection(clip: selected, episodes: [old, alternate]) { _ in }
+  #expect(picker.rows == [selected, alternate])
+  #expect(picker.selection(for: .current, preferred: old, custom: []) == [selected])
+  #expect(picker.selection(for: .series, preferred: old, custom: []) == [selected])
+  #expect(picker.selection(for: .custom, preferred: selected, custom: [old.id]).isEmpty)
+  let copy = try store.entry("home", clip: selected)
+  _ = try store.entry("home", clip: alternate)
+  _ = try store.entry("elsewhere", clip: selected)
+  copy.size = 2
+  copy.received = 2
+  copy.playback = try SessionInfo.with {
+    $0.session = "saved"
+    $0.duration = 24
+  }.serializedData()
+  try Data([1, 2]).write(to: copy.file(in: root))
+  store.persist()
+  #expect(DownloadAction.resolve(store, server: "home", item: selected.id) == .saved)
+  let before = store.revision
+  var flow = DownloadFlow()
+  flow.open()
+  flow.submit([selected]) { store.enqueue($0, server: "home") }
+  flow.closeSelection()
+  let batch = try #require(flow.presented)
+  #expect(batch.items == [selected.id])
+  #expect(store.active == nil && !store.running(pending))
+  #expect(store.revision == before && !copy.queued)
+  #expect(try store.rows("home", selection: batch.items).map(\.key) == [copy.key])
+  #expect(try store.rows("home", selection: [old.id, selected.id]).count == 2)
+  #expect(try store.rows("home", selection: ["removed"]).isEmpty)
+  #expect(try store.rows("home").count == 50)
+  flow.presented = nil
+  flow.open()
+  flow.closeSelection()
+  #expect(flow.presented == nil)
+}
+
+@Test @MainActor func offlineHomeRequiresPlayableFilesAndGroupsEpisodesByWork() throws {
+  let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try DownloadStore(directory: root)
+  let client = PlaybackClient(address: "home")
+  let info = SessionInfo.with {
+    $0.session = "local"
+    $0.duration = 90
+  }
+  for number in [1, 2, 3, 4, 5, 6, 7, 8, 10] {
+    var clip = episode("id-\(number)", number: String(number))
+    if number == 6 { clip.libraryID = "other" }
+    if number == 7 { clip.workKey = "remake" }
+    let row = try store.entry(number == 8 ? "other-server" : client.address, clip: clip)
+    if number != 5 { row.playback = try info.serializedData() }
+    row.size = 2
+    row.received = number == 3 ? 1 : 2
+    if number != 4 { try Data([1, 2]).write(to: row.file(in: root)) }
+    if number == 10 {
+      row.position = 12
+      row.duration = 90
+    }
+  }
+  try store.context.save()
+  let works = try store.offlineWorks(client.address)
+  #expect(Set(works.map(\.id)) == ["id-10", "id-6", "id-7"])
+  let series = try #require(works.first { $0.id == "id-10" })
+  #expect(series.episodes.map(\.episode) == ["1", "2", "10"])
+  #expect(series.clip.progress.position == 12)
+  let owner = ShelfPlayback()
+  owner.present(series.clip, localQueue: series.episodes)
+  #expect(owner.selection?.localQueue == series.episodes)
+  let playback = try #require(
+    OfflinePlayback(store: store, client: client, clip: series.clip, native: true))
+  #expect(playback.session.position == 12)
+  playback.finish()
+}
+
 @Test @MainActor func offlineQueueSortsNumericallyAndExcludesOtherWorks() throws {
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }

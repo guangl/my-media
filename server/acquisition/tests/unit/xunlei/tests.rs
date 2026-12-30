@@ -1,4 +1,4 @@
-use super::{ERROR, control, create, prepare, public_hash, receipt};
+use super::{ERROR, control, create, prepare, public_hash, receipt, upgrade_magnet};
 use crate::support::{reply, with_env, with_http};
 use serde_json::{Value, json};
 use std::fs;
@@ -451,4 +451,26 @@ fn observations_require_a_live_device_and_track_writes_when_bytes_are_unknown() 
             }
         },
     );
+}
+
+#[test]
+fn anime_upgrade_never_relays_private_or_unverified_feed_urls() {
+    let mut j = json!({"movieId":"media","tag":"upgrade-0123456789abcdef0123456789abcdef","kind":"anime","_selectFeature":{"kind":"anime"},"_expected":HASH,"url":format!("https://mikanani.me/Download/20230101/{HASH}.torrent")});
+    let data = b"d4:infod4:name3:abcee";
+    let m = upgrade_magnet(&j, data).unwrap();
+    assert_eq!(m, format!("magnet:?xt=urn:btih:{HASH}"));
+    assert!(upgrade_magnet(&j, b"d4:infod7:privatei1eee").is_none());
+    assert!(upgrade_magnet(&j, b"not a torrent").is_none());
+    for url in [
+        "https://unknown.invalid/file.torrent",
+        "https://anibt.net/api/torrent/rel_abc.torrent?key=private",
+        "https://mikanani.me/Download/20230101/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.torrent",
+    ] {
+        j["url"] = json!(url);
+        assert!(upgrade_magnet(&j, data).is_none());
+    }
+    j["url"] = json!(m);
+    assert_eq!(public_hash(&j).as_deref(), Some(HASH));
+    j["private"] = json!(true);
+    assert!(public_hash(&j).is_none());
 }

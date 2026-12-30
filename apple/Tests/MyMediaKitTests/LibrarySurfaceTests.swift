@@ -118,13 +118,15 @@
 
   @Test @MainActor func offlinePlaybackDiagnosisAndCustomDownloadSelection() async throws {
     let client = isolatedClient()
-    let clips = libraryClips()
+    var clips = libraryClips()
+    clips[1].series = clips[0].series
     let player = PlayerModel(client: client, downloads: nil)
     defer { player.close() }
     let selection = DownloadSelection(
       clip: clips[0], episodes: clips, client: client, scope: .custom
     ) { _ in }
-    let items = selection.selection(for: .custom, preferred: clips[0], custom: [clips[1].id])
+    let items = selection.selection(
+      for: .custom, preferred: clips[0], custom: [clips[1].id, clips[2].id])
     #expect(items.map(\.id) == [clips[1].id])
     try await render(
       VStack {

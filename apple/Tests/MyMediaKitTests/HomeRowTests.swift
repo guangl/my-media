@@ -75,11 +75,18 @@ import Testing
   #expect(!rows.contains { $0.id == .featured })
 }
 
-@Test func homeCacheRequiresConfirmedOfflineState() {
-  #expect(!HomeSource.initial.showsCache(hasLocal: true))
-  #expect(!HomeSource.online.showsCache(hasLocal: true))
-  #expect(!HomeSource.offline.showsCache(hasLocal: false))
-  #expect(HomeSource.offline.showsCache(hasLocal: true))
+@Test func homeNeverStacksOfflineContentOnTheCarousel() {
+  #expect(!HomeSource.initial.showsShelves)
+  #expect(!HomeSource.offline.showsShelves)
+  #expect(HomeSource.partial.showsShelves)
+  #expect(HomeSource.online.showsShelves)
+  let page = [Clip()]
+  #expect(HomeSource.resolved(page: page, shelfFailed: false, directoryLoaded: false) == .partial)
+  #expect(HomeSource.resolved(page: page, shelfFailed: true, directoryLoaded: true) == .partial)
+  #expect(HomeSource.resolved(page: nil, shelfFailed: false, directoryLoaded: true) == .partial)
+  #expect(HomeSource.resolved(page: nil, shelfFailed: true, directoryLoaded: false) == .offline)
+  #expect(HomeSource.resolved(page: [], shelfFailed: true, directoryLoaded: false) == .offline)
+  #expect(HomeSource.resolved(page: [], shelfFailed: false, directoryLoaded: true) == .online)
 }
 
 @Test func homeArtworkReservesOnlyTheGradientAboveTheNormalImage() {

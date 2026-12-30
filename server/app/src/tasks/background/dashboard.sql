@@ -11,7 +11,7 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
  (SELECT 'deep',item_id,NULL,status,updated,@{inspection_detail},control,priority,started,progress,failures,retry_at,NULL
   FROM mymedia.deep_check)
  UNION ALL
- (SELECT 'metadata',item_id,NULL,status,updated,CASE WHEN status='running' THEN @{harvesting} ELSE note END,
+ (SELECT 'metadata',item_id,NULL,@{metadata_status},updated,CASE WHEN status='running' THEN @{harvesting} ELSE note END,
   NULL,priority,started,NULL,failures,retry_at,NULL
   FROM mymedia.metadata_queue)
  UNION ALL
@@ -28,7 +28,9 @@ WITH recent(kind,item,library,status,updated,detail,control,priority,started,pro
  FROM grouped WHERE $2='' OR bucket=$2
  WINDOW w AS (PARTITION BY kind,bucket ORDER BY updated DESC,item,library,control ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
 ), page AS MATERIALIZED (SELECT * FROM ranked WHERE pos>$3 AND pos<=$3+100), rows AS (
- SELECT r.available,r.pos,r.kind,r.updated,r.detail,r.status,coalesce(c.path,l.name) AS source,CASE WHEN r.kind='metadata' THEN (md5(concat_ws(':',c.id,c.revision,c.claim,c.refresh_at,c.refresh_hold,c.refresh_priority)))::uuid ELSE r.control END AS control,r.priority,r.failures,r.retry_at,
+ SELECT r.available,r.pos,r.kind,r.updated,r.detail,r.status,coalesce(c.path,l.name) AS source,CASE WHEN r.kind='metadata' THEN (md5(concat_ws(':',c.id,c.revision,c.claim,c.refresh_at,c.refresh_hold,c.refresh_priority)))::uuid ELSE r.control END AS control,r.priority,r.failures,
+ CASE WHEN r.kind='metadata' AND r.status='queued' AND c.note=@{pending_translation}
+      THEN c.refresh_at ELSE r.retry_at END AS retry_at,
  (SELECT seconds FROM mymedia.job_duration WHERE kind=r.kind) AS typical,
  CASE WHEN r.status='running' THEN extract(epoch FROM now()-r.started) END AS elapsed,
  CASE WHEN r.status='running' THEN r.progress END AS progress,

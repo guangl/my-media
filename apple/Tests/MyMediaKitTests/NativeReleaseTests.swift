@@ -78,7 +78,8 @@
       #expect(updates[2]?.detail.contains(" / ") == true)
       row.size = 0
       actions.publishDownloads(store, server: "home")
-      #expect(updates.last??.progress == nil && updates.last??.detail.hasPrefix("已下载") == true)
+      #expect(updates.last??.progress == nil && updates.last??.phase == "服务器准备中")
+      #expect(updates.last??.metric == "" && updates.last??.detail == "正在准备离线副本")
     }
 
     @Test func unavailablePictureInPicturePreservesReverseScanSession() async throws {

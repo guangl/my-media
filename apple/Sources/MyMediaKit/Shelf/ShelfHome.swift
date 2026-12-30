@@ -17,6 +17,7 @@ public struct ShelfHome: View {
   @AppStorage private var savedRows: Data?
   @State private var playlists = false
   @State private var refresh = 0
+  @State private var artworkRefresh = 0
   @Environment(\.scenePhase) private var phase
   @State private var loading = false
   #if os(macOS)
@@ -24,7 +25,7 @@ public struct ShelfHome: View {
   #endif
   @State private var displayedData: ShelfData?
   @AppStorage("mirrorLimitMiB") private var capacity = 512
-  @State private var local: [Clip] = []
+  @State private var localPanel: OfflineHome.Panel?
   @State private var source: HomeSource
   private var client: PlaybackClient { store.client }
 
@@ -38,7 +39,7 @@ public struct ShelfHome: View {
 
   init(
     store: ShelfStore, rows: [HomeRow]? = nil, libraries: [Mymedia_V1_Library] = [],
-    clips: [String: Clip] = [:], local: [Clip] = [], dismissedID: String? = nil
+    clips: [String: Clip] = [:], dismissedID: String? = nil
   ) {
     self.store = store
     let layoutKey = "MyMedia.home." + store.client.address
@@ -47,16 +48,15 @@ public struct ShelfHome: View {
     _rows = State(initialValue: rows ?? HomeRow.restore(bytes))
     _libraries = State(initialValue: libraries)
     _clips = State(initialValue: clips)
-    _local = State(initialValue: local)
     _dismissedID = State(initialValue: dismissedID)
-    _source = State(initialValue: !local.isEmpty ? .offline : (clips.isEmpty ? .initial : .online))
+    _source = State(initialValue: clips.isEmpty ? .initial : .online)
   }
 
   public var body: some View {
     NavigationStack {
       shelves
         .toolbar {
-          if showsEditor && phase.monitorsViewing {
+          if source != .offline && showsEditor && phase.monitorsViewing {
             ToolbarItem(placement: .primaryAction) {
               Button("编辑首页", systemImage: "slider.horizontal.3") { settings = true }
                 .labelStyle(.iconOnly).help("编辑首页")
@@ -88,13 +88,13 @@ public struct ShelfHome: View {
           }
           .onChange(of: store.clearedCards) {
             clips = [:]
-            local = []
             displayedData = nil
             source = .initial
             refresh += 1
           }
         #endif
         .mediaSheet(isPresented: $styling) { if let theme { ThemeEditor(store: theme) } }
+        .mediaSheet(item: $localPanel) { $0.destination(client: client) }
         .mediaSheet(
           isPresented: $settings, onDismiss: { refresh += 1 },
           content: { HomeLayout(rows: $rows) }
@@ -129,7 +129,7 @@ public struct ShelfHome: View {
           while phase.monitorsViewing && !Task.isCancelled {
             await reload()
             do {
-              try await Task.sleep(for: .seconds(source == .offline && !store.conflict ? 10 : 120))
+              try await Task.sleep(for: .seconds(source == .online || store.conflict ? 120 : 10))
             } catch { return }
           }
         }
@@ -148,8 +148,6 @@ public struct ShelfHome: View {
             source = .online
           }
           while !Task.isCancelled {
-            local = Array(
-              ((try? await mirror.page(client.address, query: "", offset: 0)) ?? []).prefix(12))
             if !UserDefaults.standard.bool(forKey: "MyMedia.pauseMirror." + client.address) {
               try? await mirror.sync(client.address, limit: capacity << 20)
               #if os(iOS)
@@ -166,13 +164,13 @@ public struct ShelfHome: View {
 
   private var leadingBanner: Bool {
     if source == .initial { return true }
-    return !clips.isEmpty && source == .online
-      && store.message.isEmpty && !store.conflict && theme?.remote == nil
+    return !clips.isEmpty && source.showsShelves
+      && !hasPendingNotice && theme?.remote == nil
       && hasContent(HomeRow(.featured))
   }
 
-  private var showsLibrary: Bool {
-    !libraries.isEmpty
+  private var hasPendingNotice: Bool {
+    store.conflict || (!store.pending.isEmpty && !store.message.isEmpty)
   }
 
   private var shelves: some View {
@@ -181,66 +179,18 @@ public struct ShelfHome: View {
         if source == .initial {
           HomePlaceholder(banner: leadingBanner)
         } else {
-          if source.showsCache(hasLocal: !local.isEmpty) {
-            VStack(alignment: .leading, spacing: 14) {
-              MediaHeading("本机缓存")
-              ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 16) {
-                  ForEach(local, id: \.id) { clip in
-                    CachedEntry(client: client, clip: clip).posterCard
-                  }
-                }
-              }
-            }.padding(.horizontal, Cinema.inset)
-          }
           if theme?.remote != nil {
             MediaNotice("外观同步冲突", .warning) {
               Button("选择保留的版本") { styling = true }
             }.padding(.horizontal, Cinema.inset)
           }
-          if !store.message.isEmpty || source == .offline {
-            ShelfSyncNotice(store: store, retry: { refresh += 1 })
-              .disabled(loading).padding(.horizontal, Cinema.inset)
+          if hasPendingNotice {
+            PendingShelfChanges(store: store, loading: loading) { refresh += 1 }
           }
-          if store.conflict {
-            Section("待同步操作") {
-              if store.pending.first?.action == "save" {
-                Button("将本机修改另存为新片单") { Task { await store.resolve(duplicate: true) } }
-              }
-              Button(
-                store.pending.first?.action == "save" ? "放弃该片单的全部本机修改，读取服务器版本" : "放弃这次操作，读取服务器版本",
-                role: .destructive
-              ) {
-                Task { await store.resolve(duplicate: false) }
-              }
-            }.buttonStyle(MediaButtonStyle(.inline))
-          }
-          // Give the lazy stack one child per visible section, so it can defer
-          // building offscreen card grids during navigation.
-          let visible = HomeRow.displayed(rows).filter { hasContent($0) }
-          #if os(macOS)
-            let limit = initialLayout && visible.first?.id == .featured ? 2 : visible.count
-            ForEach(visible.prefix(limit)) { row in section(row) }
-          #else
-            ForEach(visible) { row in section(row) }
-          #endif
-          if !source.showsCache(hasLocal: !local.isEmpty) && visible.isEmpty {
-            if source == .online {
-              MediaEmptyState(
-                "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。")
-              )
-              .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { height, _ in
-                height * 0.8
-              }
-            } else {
-              MediaEmptyState(
-                "首页加载失败", systemImage: "arrow.triangle.2.circlepath",
-                description: Text("请检查服务器连接，稍后将自动重试。")
-              )
-              .frame(maxWidth: .infinity).containerRelativeFrame(.vertical) { height, _ in
-                height * 0.8
-              }
-            }
+          if source.showsShelves {
+            onlineRows.environment(\.artworkRefresh, artworkRefresh)
+          } else {
+            OfflineHome(client: client, loading: loading, panel: $localPanel) { refresh += 1 }
           }
         }
       }.padding(.bottom, 36)
@@ -253,6 +203,31 @@ public struct ShelfHome: View {
           showsEditor = visible
         }
       #endif
+  }
+
+  @ViewBuilder private var onlineRows: some View {
+    let visible = HomeRow.displayed(rows).filter { hasContent($0) }
+    let featured = visible.first?.id == .featured
+    if featured { section(HomeRow(.featured)) }
+    if source == .partial && !hasPendingNotice {
+      HStack {
+        Text("部分内容暂未更新").foregroundStyle(.secondary)
+        Spacer()
+        MediaRetry { refresh += 1 }.disabled(loading)
+      }.padding(.horizontal, Cinema.inset)
+    }
+    // Keep a lazy child per row so navigating home does not build every grid.
+    let rest = visible.dropFirst(featured ? 1 : 0)
+    #if os(macOS)
+      ForEach(rest.prefix(initialLayout && featured ? 1 : rest.count)) { row in section(row) }
+    #else
+      ForEach(rest) { row in section(row) }
+    #endif
+    if visible.isEmpty && source == .online {
+      MediaEmptyState(
+        "暂无首页内容", systemImage: "film.stack", description: Text("请检查媒体库和首页显示设置。")
+      ).containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+    }
   }
 }
 
@@ -297,7 +272,7 @@ extension ShelfHome {
 
   private func hasContent(_ row: HomeRow) -> Bool {
     switch row.id {
-    case .libraryCards: return showsLibrary
+    case .libraryCards: return !libraries.isEmpty
     case .pinned: return !store.data.playlists.isEmpty
     case .favorites: return !store.data.visibleFavorites.isEmpty
     default: return !visibleItems(row).isEmpty
@@ -345,46 +320,22 @@ extension ShelfHome {
   }
 
   private func loadHome() async {
-    let revision = ViewingChanges.shared.revision(client.address)
-    let initial = refresh == 0
-    async let listing = try? store.directory.load(reuseRecent: initial)
-    await ProgressJournal.shared.flush(client)
-    await store.loadHome(force: !initial)
-    guard !Task.isCancelled else { return }
-    let ids = HomeRow.clipIDs(rows, data: store.data)
-    let remote = try? await client.clips(ids)
-    guard !Task.isCancelled, revision == ViewingChanges.shared.revision(client.address) else {
-      return
-    }
-    let page = remote ?? store.downloadedClips(ids)
-    if !store.syncFailed, let remote {
-      store.rememberHome(remote, revision: revision)
-    }
-    // Show cards without waiting for counts. Empty and offline states still need the directory.
-    let ready = !page.isEmpty && !store.syncFailed
-    if ready {
-      show(page)
-      source = .online
-      store.preview = HomePreview(libraries: libraries, counts: libraryCounts, clips: clips)
-    }
-    let response = await listing
-    guard !Task.isCancelled, revision == ViewingChanges.shared.revision(client.address) else {
-      return
-    }
-    if !ready && (remote != nil || clips.isEmpty) { show(page) }
-    if let response {
+    let request = HomeRefresh(store: store, rows: rows, force: refresh != 0)
+    guard let result = await request.load(show: show) else { return }
+    if let response = result.directory {
       libraryCounts = response.counts ?? libraryCounts
       libraries = libraryCounts?.visible(response.libraries) ?? response.libraries
     }
-    source =
-      response == nil || remote == nil || (store.syncFailed && !store.conflict) ? .offline : .online
+    source = result.source
     if source == .online {
       store.preview = HomePreview(libraries: libraries, counts: libraryCounts, clips: clips)
     }
   }
 
-  private func show(_ page: [Clip]) {
-    clips = Dictionary(uniqueKeysWithValues: page.map { ($0.id, $0) })
+  private func show(_ page: [Clip], source: HomeSource) {
+    clips = Dictionary(page.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     displayedData = nil
+    self.source = source
+    artworkRefresh += 1
   }
 }

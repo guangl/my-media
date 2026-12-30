@@ -14,14 +14,15 @@ extension HomeRow {
 @MainActor @Observable final class ShelfPlayback {
   struct Selection: Identifiable {
     let clip: Clip
+    let localQueue: [Clip]?
     var id: String { clip.id }
   }
 
   var selection: Selection?
 
-  func present(_ clip: Clip) {
+  func present(_ clip: Clip, localQueue: [Clip]? = nil) {
     guard selection == nil, clip.playable else { return }
-    selection = Selection(clip: clip)
+    selection = Selection(clip: clip, localQueue: localQueue)
   }
 }
 
@@ -35,7 +36,7 @@ extension HomeRow {
     func body(content: Content) -> some View {
       content.environment(playback)
         .fullScreenCover(item: $playback.selection) { selection in
-          DirectPlayback(client: client, clip: selection.clip)
+          DirectPlayback(client: client, clip: selection.clip, localQueue: selection.localQueue)
         }
     }
   }
@@ -45,6 +46,7 @@ extension HomeRow {
 struct ShelfPlayButton<Label: View>: View {
   let client: PlaybackClient
   let clip: Clip
+  var localQueue: [Clip]?
   @ViewBuilder let label: () -> Label
   #if os(iOS)
     @Environment(ShelfPlayback.self) private var playback: ShelfPlayback?
@@ -54,7 +56,7 @@ struct ShelfPlayButton<Label: View>: View {
     #if os(iOS)
       if let playback {
         Button {
-          playback.present(clip)
+          playback.present(clip, localQueue: localQueue)
         } label: {
           label()
         }
@@ -68,7 +70,7 @@ struct ShelfPlayButton<Label: View>: View {
 
   private var standalone: some View {
     PlaybackLink {
-      DirectPlayback(client: client, clip: clip)
+      DirectPlayback(client: client, clip: clip, localQueue: localQueue)
     } label: {
       label()
     }
@@ -286,9 +288,11 @@ struct DirectPlayback: View {
   let client: PlaybackClient
   let clip: Clip
   var initialMark: PlaybackPoint?
+  var localQueue: [Clip]?
   var body: some View {
     PlayerScreen(
-      client: client, clip: clip, episodes: [clip], mode: "auto", initialMark: initialMark,
-      lookupMovieSet: true, paged: clip.supportsEpisodes)
+      client: client, clip: clip, episodes: localQueue ?? [clip], mode: "auto",
+      initialMark: initialMark, lookupMovieSet: localQueue == nil, exactVersion: localQueue != nil,
+      paged: localQueue == nil && clip.supportsEpisodes)
   }
 }

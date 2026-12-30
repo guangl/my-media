@@ -77,8 +77,21 @@ struct SubscriptionService: Sendable {
   }
 
   func discover(_ request: SubscriptionRequest) async throws -> AirListings {
-    let shows = try await find(request)
-    return AirListings(shows.filter { $0.kind == nil || $0.kind == request.kind })
+    // A server restart can reset an open connection, then refuse new ones.
+    // Only replay the public calendar, never a search term or a subscription change.
+    let calendar = request.kind == "anime" && (request.query ?? "").isEmpty
+    var delays = [1, 3, 5, 8].makeIterator()
+    while true {
+      do {
+        let shows = try await find(request)
+        return AirListings(shows.filter { $0.kind == nil || $0.kind == request.kind })
+      } catch let error as URLError
+        where calendar && [.networkConnectionLost, .cannotConnectToHost].contains(error.code)
+      {
+        guard let delay = delays.next() else { throw error }
+        try await Task.sleep(for: .seconds(delay))
+      }
+    }
   }
 
   func find(_ request: SubscriptionRequest) async throws -> [SubscriptionShow] {

@@ -1,3 +1,4 @@
+use super::apple::{Assets, Audio, download_audio};
 use super::downloads::Turn;
 use super::live::{Health, Reading, Transfer};
 use super::matroska::packet_end;
@@ -1192,4 +1193,89 @@ fn plans_by_actual_video_and_audio_ignoring_cover_art() {
     assert!(live.silent && !live.prepare);
     r.download = true;
     assert!(plan::select(&r, Container::Hls, &streams, &[], false).is_err());
+}
+
+#[tokio::test]
+async fn apple_download_keeps_aac_and_exports_subtitles_in_source_order() {
+    let dir = tempdir().unwrap();
+    let source = dir.path().join("episode.mkv");
+    let text = dir.path().join("line.srt");
+    std::fs::write(&text, "1\n00:00:00,010 --> 00:00:00,800\nhello\n").unwrap();
+    let status = Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=64x64:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=1",
+            "-i",
+        ])
+        .arg(text)
+        .args([
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:s",
+            "-map",
+            "2:s",
+            "-metadata:s:s:0",
+            "language=chi",
+            "-metadata:s:s:1",
+            "language=eng",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "srt",
+        ])
+        .arg(&source)
+        .status()
+        .await
+        .unwrap();
+    assert!(status.success());
+    let path = source.to_str().unwrap();
+    let info = inspect(path).await.unwrap();
+    let streams = info["streams"].as_array().unwrap();
+    let audio = download_audio(Container::Matroska, streams, &[]);
+    assert!(matches!(audio, Audio::CopyAac));
+    assert!(matches!(
+        download_audio(Container::Transport, streams, &[]),
+        Audio::All
+    ));
+    let mut mixed = streams.clone();
+    mixed.push(json!({"codec_type":"audio","codec_name":"flac"}));
+    assert!(matches!(
+        download_audio(Container::Matroska, &mixed, &[]),
+        Audio::All
+    ));
+    let mut assets = Assets::default();
+    assets.prepare(path, "h264", audio, &[], 1.0).await.unwrap();
+    let (output, _) = assets.video.as_ref().unwrap();
+    let result = inspect(output).await.unwrap();
+    assert_eq!(result["streams"][0]["codec_name"], "h264");
+    assert_eq!(result["streams"][1]["codec_name"], "aac");
+    let mut paths = vec![dir.path().join("existing.srt")];
+    assets.captions(&mut paths, Some((path, streams))).await;
+    assert_eq!(paths.len(), 3);
+    assert!(paths[1].ends_with("track-1.chi.srt"));
+    assert!(paths[2].ends_with("track-2.eng.srt"));
+    assert!(
+        paths[1..]
+            .iter()
+            .all(|p| std::fs::read_to_string(p).unwrap().contains("hello"))
+    );
+    // A stale probe listing a third subtitle must not hide the two working tracks.
+    mixed.push(json!({"codec_type":"subtitle","codec_name":"subrip"}));
+    let mut recovered = vec![];
+    assets.captions(&mut recovered, Some((path, &mixed))).await;
+    assert_eq!(recovered.len(), 2);
+    assert!(recovered[1].ends_with("track-1.eng.srt"));
 }

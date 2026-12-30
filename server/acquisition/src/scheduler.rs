@@ -768,7 +768,7 @@ impl Acquisition {
             if qb.available()
                 && let Some(map) = st["_upgrades"].as_object_mut()
             {
-                for j in map.values_mut() {
+                for j in map.values_mut().filter(|j| j["_xl"].is_null()) {
                     let _ = quality::update(j, &tasks);
                 }
             }

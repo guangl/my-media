@@ -196,14 +196,16 @@ public struct LivePoster: Equatable, Sendable {
     let speed =
       !active.isEmpty && rate.isFinite && rate >= 1 && rate < Double(Int64.max)
       ? bytes(Int64(rate)) + "/s" : ""
-    let received = bytes(row.received)
+    let phase = store.phase(row)
+    let received = store.displayedBytes(row)
+    let detail = row.size > 0 ? bytes(received) + " / " + bytes(row.size) : "正在准备离线副本"
     publish?(
       true,
       Status(
-        row.title, phase: active.isEmpty ? "等待下载" : "正在下载", metric: speed,
-        detail: row.size > 0 ? received + " / " + bytes(row.size) : "已下载 " + received,
+        row.title, phase: phase.rawValue, metric: phase == .downloading ? speed : "",
+        detail: row.problem.isEmpty ? detail : row.problem,
         summary: "待完成 \(pending.count) 项",
-        position: Double(row.received), total: Double(row.size),
+        position: Double(received), total: Double(row.size),
         poster: LivePoster(clip: row.clip, server: server, local: row.poster)))
   }
 }

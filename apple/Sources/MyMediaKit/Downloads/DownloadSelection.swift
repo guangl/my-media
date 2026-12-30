@@ -1,56 +1,5 @@
-import ImageIO
 import MyMediaUI
 import SwiftUI
-
-struct DownloadFlow {
-  var selecting = false
-  var managing = false
-  private var submitted = false
-
-  mutating func open() { selecting = true }
-
-  mutating func submit(_ clips: [Clip], enqueue: ([Clip]) -> Void) {
-    enqueue(clips)
-    submitted = true
-  }
-
-  mutating func closeSelection() {
-    managing = submitted
-    submitted = false
-  }
-}
-
-struct DownloadButton: View {
-  let client: PlaybackClient
-  let clip: Clip
-  let episodes: [Clip]
-  var compact = false
-  @State private var flow = DownloadFlow()
-  var body: some View {
-    if let store = DownloadStore.shared {
-      Button {
-        flow.open()
-      } label: {
-        if compact {
-          CinemaCircle(title: "下载到本机", icon: "arrow.down.to.line")
-        } else {
-          Label("下载到本机", systemImage: "arrow.down.circle")
-        }
-      }
-      .disabled(!clip.playable)
-      .mediaSheet(
-        isPresented: $flow.selecting,
-        onDismiss: { flow.closeSelection() },
-        content: {
-          DownloadSelection(clip: clip, episodes: episodes, client: client) { selected in
-            flow.submit(selected) { store.enqueue($0, server: client.address) }
-          }
-        }
-      )
-      .mediaSheet(isPresented: $flow.managing) { DownloadsView(client: client, store: store) }
-    }
-  }
-}
 
 struct DownloadSelection: View {
   let clip: Clip
@@ -82,17 +31,29 @@ struct DownloadSelection: View {
   var rows: [Clip] {
     var seen = Set<String>()
     return ([clip] + (complete ?? episodes) + alternatives).filter {
-      $0.playable && seen.insert($0.id).inserted
+      $0.playable && belongsToSelection($0) && seen.insert($0.id).inserted
     }
   }
 
+  private func belongsToSelection(_ item: Clip) -> Bool {
+    guard item.libraryID == clip.libraryID, item.series == clip.series else { return false }
+    return clip.workKey.isEmpty || item.workKey.isEmpty || item.workKey == clip.workKey
+  }
+
+  private func sameEpisode(_ item: Clip) -> Bool {
+    belongsToSelection(item) && item.season == clip.season && item.episode == clip.episode
+  }
+
   private var choices: [Clip] {
-    rows.filter { row in row.id == clip.id || files.contains { $0.id == row.id } }
+    rows.filter { row in
+      row.id == clip.id || (sameEpisode(row) && files.contains { $0.id == row.id })
+    }
   }
 
   func selection(for scope: Scope, preferred: Clip, custom: Set<String>) -> [Clip] {
+    let preferred = preferred.playable && sameEpisode(preferred) ? preferred : clip
     switch scope {
-    case .current: return [preferred]
+    case .current: return preferred.playable ? [preferred] : []
     case .custom: return rows.filter { custom.contains($0.id) }
     case .season, .series:
       let candidates = rows.filter { scope == .series || $0.season == clip.season }
@@ -112,6 +73,12 @@ struct DownloadSelection: View {
     guard !Task.isCancelled else { return }
     files = report.versions
     alternatives = clips.filter { missing.contains($0.id) && $0.libraryID == clip.libraryID }
+  }
+
+  private func action(_ chosen: [Clip]) -> DownloadAction {
+    guard chosen.count == 1, let item = chosen.first, let client, let store = DownloadStore.shared
+    else { return .start }
+    return .resolve(store, server: client.address, item: item.id)
   }
 
   static func versions(_ rows: [Clip], preferred: Clip) -> Set<String> {
@@ -232,7 +199,11 @@ extension DownloadSelection {
             dismiss()
             submit(chosen)
           } label: {
-            Label("开始下载", systemImage: "arrow.down.to.line").padding(.horizontal, 6)
+            let operation = action(chosen)
+            Label(
+              operation.rawValue,
+              systemImage: operation == .saved ? "checkmark.circle" : "arrow.down.to.line"
+            ).padding(.horizontal, 6)
           }.buttonStyle(MediaButtonStyle(.primary)).keyboardShortcut(.defaultAction)
             .disabled(chosen.isEmpty)
         }.controlSize(.large)
@@ -251,11 +222,12 @@ extension DownloadSelection {
   }
 
   func compactSelection(_ chosen: [Clip]) -> some View {
-    NavigationStack {
+    let operation = action(chosen)
+    return NavigationStack {
       List {
         Section {
           scopePicker
-          if scope != .custom { versionPicker }
+          if scope != .custom && choices.count > 1 { versionPicker }
         } header: {
           Text(clip.display)
         } footer: {
@@ -268,14 +240,21 @@ extension DownloadSelection {
           customRows
         }
         Section {
-          LabeledContent("已选择", value: "\(chosen.count) 个视频")
+          if operation == .saved {
+            Label("已下载到本机", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+          } else {
+            LabeledContent("已选择", value: "\(chosen.count) 个视频")
+          }
           if chosen.count == 1, let file = files.first(where: { $0.id == chosen.first?.id }) {
             Text(file.summary).font(.caption).foregroundStyle(.secondary)
           }
           storage
         }
       }
-      .navigationTitle("下载到" + Versions.device)
+      .navigationTitle("下载到 " + Versions.device)
+      #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+      #endif
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("关闭", systemImage: "xmark") { dismiss() }
@@ -286,8 +265,10 @@ extension DownloadSelection {
           dismiss()
           submit(chosen)
         } label: {
-          Text("开始下载").font(.headline).frame(maxWidth: .infinity, minHeight: 40)
-        }.buttonStyle(MediaButtonStyle(.primary)).disabled(chosen.isEmpty).padding()
+          Text(operation.rawValue).font(.headline)
+            .frame(maxWidth: .infinity, minHeight: 40)
+        }.buttonStyle(MediaButtonStyle(.primary)).disabled(chosen.isEmpty)
+          .padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
       }
     }
   }

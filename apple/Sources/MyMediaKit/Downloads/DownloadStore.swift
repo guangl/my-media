@@ -16,9 +16,41 @@ final class DownloadStore {
     [UUID: (info: SessionInfo, expiry: Task<Void, Never>)] = [:]
   private var transfers: [UUID: Task<Void, Never>] = [:]
   var completedRanges: [UUID: [Int64: Int64]] = [:]
+  private var phases: [UUID: DownloadPhase] = [:]
+  @ObservationIgnored private var progress: [UUID: DownloadProgress] = [:]
+  private var displayed: [UUID: DownloadProgress] = [:]
   private var speeds: [UUID: Double] = [:]
   func running(_ row: OfflineCopy) -> Bool { active == row.key || transfers[row.key] != nil }
-  func speed(_ row: OfflineCopy) -> Double { speeds[row.key] ?? bytesPerSecond }
+  func speed(_ row: OfflineCopy) -> Double {
+    displayed[row.key]?.currentRate() ?? speeds[row.key] ?? bytesPerSecond
+  }
+  func phase(_ row: OfflineCopy) -> DownloadPhase {
+    if !row.queued { return row.problem.isEmpty ? .paused : .failed }
+    if let phase = phases[row.key] { return phase }
+    if running(row) { return row.size > 0 ? .downloading : .preparing }
+    return row.problem.isEmpty ? .waiting : .retrying
+  }
+
+  func displayedBytes(_ row: OfflineCopy) -> Int64 {
+    max(row.received, displayed[row.key]?.received ?? 0)
+  }
+
+  func reportBytes(_ count: Int64, key: UUID) {
+    guard var sample = progress[key] else { return }
+    if phases[key] != .downloading { phases[key] = .downloading }
+    sample.add(count)
+    progress[key] = sample
+    if sample.shouldDisplay { displayed[key] = sample }
+    if sample.shouldPublish { PhoneActions.shared.downloads(self) }
+  }
+
+  func waitingForNetwork(_ key: UUID) {
+    guard progress[key] != nil else { return }
+    phases[key] = .network
+    speeds[key] = 0
+    PhoneActions.shared.downloads(self)
+  }
+
   func prioritize(_ row: OfflineCopy) {
     guard row.queued, !running(row) else { return }
     row.priority = Date().timeIntervalSince1970
@@ -47,31 +79,6 @@ final class DownloadStore {
     let container = try ModelContainer(for: OfflineCopy.self, configurations: config)
     context = ModelContext(container)
     context.autosaveEnabled = false
-  }
-
-  func rows(_ server: String, search: String = "", offset: Int = 0, lookAhead: Bool = false) throws
-    -> [OfflineCopy]
-  {
-    var request = FetchDescriptor<OfflineCopy>(
-      predicate: #Predicate {
-        $0.server == server && (search.isEmpty || $0.title.localizedStandardContains(search))
-      },
-      sortBy: [
-        SortDescriptor(\.priority, order: .reverse), SortDescriptor(\.title),
-        SortDescriptor(\.item),
-      ])
-    request.fetchLimit = lookAhead ? 51 : 50
-    request.fetchOffset = offset
-    return try context.fetch(request)
-  }
-
-  func lookup(_ server: String, item: String) throws -> OfflineCopy? {
-    var request = FetchDescriptor<OfflineCopy>(
-      predicate: #Predicate {
-        $0.server == server && $0.item == item
-      })
-    request.fetchLimit = 1
-    return try context.fetch(request).first
   }
 
   func entry(_ server: String, clip: Clip) throws -> OfflineCopy {
@@ -108,6 +115,14 @@ final class DownloadStore {
     revision += 1
   }
 
+  func cancelDownload(_ row: OfflineCopy) async {
+    let task = transfers[row.key]
+    pause(row)
+    await task?.value
+    guard row.modelContext != nil, !row.queued, !row.ready else { return }
+    do { try remove(row) } catch { message = "无法移除未完成的下载" }
+  }
+
   func pause(_ row: OfflineCopy) {
     row.queued = false
     row.problem = ""
@@ -129,16 +144,18 @@ final class DownloadStore {
 
   func enqueue(_ clips: [Clip], server: String) {
     var skipped = 0
+    var added = false
     for clip in clips where clip.playable {
       do {
         let row = try entry(server, clip: clip)
-        if !row.ready || localFile(row) == nil {
-          row.problem = ""
-          row.queued = true
-        }
+        guard !row.queued, !isDownloaded(row) else { continue }
+        row.problem = ""
+        row.queued = true
+        added = true
       } catch { skipped += 1 }
     }
     message = skipped == 0 ? "" : "已跳过 \(skipped) 个不兼容版本"
+    guard added else { return }
     persist()
     resumeQueue()
   }
@@ -198,7 +215,7 @@ final class DownloadStore {
       do {
         try Task.checkCancellation()
         // Previous versions could persist the last chunk before clearing queued.
-        if localFile(row) == nil {
+        if !isDownloaded(row) {
           try await MediaTransfer.renewingSession { try await self.transfer(row) }
         }
         await refreshCopy(row.server, item: row.item)
@@ -209,7 +226,7 @@ final class DownloadStore {
           ? "兼容转换繁忙，30 秒后自动重试。" : "连接中断，30 秒后自动重试。"
         retryLater(row.server)
       } catch {
-        row.problem = Task.isCancelled ? "" : "下载中断，请检查连接、可用空间和版本兼容性。"
+        row.problem = Task.isCancelled ? "" : Self.failureMessage(error)
       }
     }
   }
@@ -236,6 +253,12 @@ extension DownloadStore {
   }
 
   func transfer(_ row: OfflineCopy, limit: Int = .max) async throws {
+    phases[row.key] = .preparing
+    defer {
+      phases[row.key] = nil
+      progress[row.key] = nil
+      displayed[row.key] = nil
+    }
     let client = PlaybackClient(address: row.server)
     let info: SessionInfo
     if let paused = takePausedSession(row.key) {
@@ -254,9 +277,13 @@ extension DownloadStore {
     let url = try client.mediaURL(info)
     try await prepareTransfer(row, info: info, url: url)
     if row.info?.session != info.session {
+      phases[row.key] = .companions
+      PhoneActions.shared.downloads(self)
       try await companions(row, info: info, url: url)
     }
     prepared = true
+    phases[row.key] = .downloading
+    PhoneActions.shared.downloads(self)
     try await writeChunks(row, url: url, limit: limit)
     if localFile(row) != nil, let previous = row.previousContainer(in: directory) {
       try? FileManager.default.removeItem(at: previous)
@@ -299,37 +326,23 @@ extension DownloadStore {
     defer { completedRanges[row.key] = nil }
     let tag = row.tag
     #if os(iOS)
-      let background = self === Self.shared
-      let block = background ? max(Int64(32 << 20), size / 120) : chunk
-    #else
-      let block = chunk
+      if self === Self.shared {
+        progress[row.key] = DownloadProgress(received: row.received, size: size)
+        try await BackgroundTransfer.shared.transfer(row, url: url, limit: limit) {
+          self.completedRanges[row.key] = nil
+          self.progress[row.key] = DownloadProgress(received: row.received, size: size)
+          self.displayed[row.key] = nil
+        }
+        return
+      }
     #endif
     let began = Date()
     let initial = row.received
     var remaining = limit
     while row.received < size && remaining > 0 {
       try Task.checkCancellation()
-      #if os(iOS)
-        if background {
-          let parts = MediaTransfer.ranges(
-            url: url, tag: tag, remaining: (row.received, size), block: block,
-            limit: min(128, remaining))
-          let key = row.key
-          try await withThrowingTaskGroup(of: Void.self) { group in
-            for request in parts {
-              group.addTask { try await BackgroundTransfer.shared.fetch(request, key: key) }
-            }
-            for try await _ in group {
-              speeds[key] =
-                Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))
-            }
-          }
-          remaining -= parts.count
-          continue
-        }
-      #endif
       let parts = MediaTransfer.ranges(
-        url: url, tag: tag, remaining: (row.received, size), block: block, limit: 1)
+        url: url, tag: tag, remaining: (row.received, size), block: chunk, limit: 1)
       guard let part = parts.first else { throw URLError(.badURL) }
       try await foregroundPart(part, row: row)
       bytesPerSecond = Double(row.received - initial) / max(0.001, Date().timeIntervalSince(began))

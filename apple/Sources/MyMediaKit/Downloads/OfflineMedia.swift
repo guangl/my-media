@@ -33,9 +33,14 @@ extension OfflineCopy {
 
 extension DownloadStore {
   func isDownloaded(_ server: String, item: String) -> Bool {
-    guard let row = try? lookup(server, item: item), let info = row.info,
-      !info.session.isEmpty, info.duration > 0
-    else { return false }
+    guard let row = try? lookup(server, item: item) else { return false }
+    return isDownloaded(row)
+  }
+
+  func isDownloaded(_ row: OfflineCopy) -> Bool {
+    guard row.ready, let info = row.info, !info.session.isEmpty, info.duration > 0 else {
+      return false
+    }
     return localFile(row) != nil
   }
 
@@ -84,7 +89,10 @@ extension DownloadStore {
     directory.appending(path: row.key.uuidString + "-audio-\(index)")
   }
 
-  private func downloadCompanion(_ url: URL, to target: URL, maximum: Int64) async throws {
+  private nonisolated static func downloadCompanion(
+    _ url: URL, to target: URL, maximum: Int64
+  ) async throws {
+    try Task.checkCancellation()
     let (file, response) = try await URLSession.shared.download(from: url)
     _ = try MediaTransfer.checkedResponse(response, status: 200)
     let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
@@ -118,6 +126,48 @@ extension DownloadStore {
       clip, duration: duration, timeout: 2)
   }
 
+  private func downloadPoster(_ clip: Clip?, server: String) async -> Data? {
+    guard let clip, clip.thumbnail.hasPrefix("/images/"), let base = URL(string: server) else {
+      return nil
+    }
+    let request = URLRequest(
+      url: base.appending(path: clip.artwork(width: 480)), timeoutInterval: 3)
+    guard let (data, response) = try? await URLSession.shared.data(for: request),
+      (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8 << 20
+    else { return nil }
+    return data
+  }
+
+  private func downloadVersions(_ clip: Clip?, server: String) async -> Versions? {
+    guard let clip, !clip.revision.isEmpty else { return nil }
+    return try? await Versions.read(
+      server, library: clip.libraryID, item: clip.id, rate: 0, timeout: 3)
+  }
+
+  private func downloadCaptions(_ row: OfflineCopy, info: SessionInfo, url: URL) async throws {
+    let base = url.deletingLastPathComponent()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for index in info.sidecars.indices {
+        guard let format = info.captionFormat(index) else { throw URLError(.badServerResponse) }
+        if index >= 4 { try await group.next() }
+        try Task.checkCancellation()
+        let target = base.appending(path: "sidecar-\(index)")
+        let file = sidecar(row, index: index)
+        let maximum = Int64(format.fileLimit)
+        let paired = format == .vobSub
+        group.addTask {
+          try await Self.downloadCompanion(target, to: file, maximum: maximum)
+          if paired {
+            try await Self.downloadCompanion(
+              target.appendingPathExtension("sub"), to: file.appendingPathExtension("sub"),
+              maximum: 128 << 20)
+          }
+        }
+      }
+      for try await _ in group {}
+    }
+  }
+
   func companions(_ row: OfflineCopy, info: SessionInfo, url: URL) async throws {
     guard info.sidecars.count <= 32, info.externalAudio.count <= 8 else {
       throw URLError(.badServerResponse)
@@ -125,37 +175,18 @@ extension DownloadStore {
     let clip = row.clip
     let address = row.server
     async let skips = downloadSkips(clip, server: address, duration: info.duration)
-    for index in info.sidecars.indices {
-      let target = url.deletingLastPathComponent().appending(path: "sidecar-\(index)")
-      guard let format = info.captionFormat(index) else { throw URLError(.badServerResponse) }
-      let file = sidecar(row, index: index)
-      try await downloadCompanion(
-        target, to: file, maximum: Int64(format.fileLimit))
-      if format == .vobSub {
-        try await downloadCompanion(
-          target.appendingPathExtension("sub"), to: file.appendingPathExtension("sub"),
-          maximum: 128 << 20)
-      }
-    }
+    async let poster = downloadPoster(clip, server: address)
+    async let versions = downloadVersions(clip, server: address)
+    try await downloadCaptions(row, info: info, url: url)
     for (index, audio) in info.companionURLs(for: url).enumerated() {
-      try await downloadCompanion(audio, to: localAudio(row, index: index), maximum: 16 << 30)
+      try await Self.downloadCompanion(audio, to: localAudio(row, index: index), maximum: 16 << 30)
     }
-    if let clip, clip.thumbnail.hasPrefix("/images/"),
-      let server = URL(string: address),
-      let (data, response) = try? await URLSession.shared.data(
-        from: server.appending(path: clip.thumbnail)),
-      (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 8 << 20
-    {
-      row.poster = data
-    }
+    let (art, plan, report) = await (poster, skips, versions)
+    try Task.checkCancellation()
+    if let art { row.poster = art }
     // A transient failure on resume must not discard the same file's snapshot.
-    row.saveSkips(await skips)
-    if let clip, !clip.revision.isEmpty,
-      let versions = try? await Versions.read(
-        address, library: clip.libraryID, item: clip.id, rate: 0)
-    {
-      row.cacheVersions(versions, anchor: clip)
-    }
+    row.saveSkips(plan)
+    if let clip, let report { row.cacheVersions(report, anchor: clip) }
     var saved = info
     saved.url = ""
     row.playback = try saved.serializedData()

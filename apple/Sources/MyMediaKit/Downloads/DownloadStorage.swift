@@ -2,7 +2,89 @@ import MyMediaUI
 import SwiftData
 import SwiftUI
 
+struct DownloadedWork: Identifiable {
+  let clip: Clip
+  let episodes: [Clip]
+  var id: String { clip.id }
+
+  private struct Key: Hashable {
+    let library: String
+    let work: String
+    let series: String
+    let movie: String
+
+    init(_ clip: Clip) {
+      library = clip.libraryID
+      work = clip.workKey
+      series = clip.series
+      movie = series.isEmpty ? clip.id : ""
+    }
+  }
+
+  static func ordered(_ clips: [Clip]) -> [Clip] {
+    clips.sorted { lhs, rhs in
+      let left = (Int(lhs.season) ?? 0, Int(lhs.episode) ?? 0)
+      let right = (Int(rhs.season) ?? 0, Int(rhs.episode) ?? 0)
+      return left < right
+    }
+  }
+
+  static func grouped(_ clips: [Clip]) -> [Self] {
+    let groups = Dictionary(grouping: clips, by: Key.init)
+    var seen = Set<Key>()
+    return clips.compactMap { item in
+      let key = Key(item)
+      guard seen.insert(key).inserted, let group = groups[key] else { return nil }
+      let episodes = ordered(group)
+      let next =
+        group.first { !$0.shelfTime.isEmpty }
+        ?? episodes.first { !$0.progress.watched } ?? episodes.first ?? item
+      return Self(clip: next, episodes: episodes)
+    }
+  }
+}
+
 extension DownloadStore {
+  func rows(
+    _ server: String, search: String = "", offset: Int = 0, lookAhead: Bool = false,
+    selection: [String] = []
+  ) throws -> [OfflineCopy] {
+    let all = selection.isEmpty
+    var request = FetchDescriptor<OfflineCopy>(
+      predicate: #Predicate {
+        $0.server == server && (all || selection.contains($0.item))
+          && (search.isEmpty || $0.title.localizedStandardContains(search))
+      },
+      sortBy: [
+        SortDescriptor(\.priority, order: .reverse), SortDescriptor(\.title),
+        SortDescriptor(\.item),
+      ])
+    request.fetchLimit = lookAhead ? 51 : 50
+    request.fetchOffset = offset
+    return try context.fetch(request)
+  }
+
+  func lookup(_ server: String, item: String) throws -> OfflineCopy? {
+    var request = FetchDescriptor<OfflineCopy>(
+      predicate: #Predicate {
+        $0.server == server && $0.item == item
+      })
+    request.fetchLimit = 1
+    return try context.fetch(request).first
+  }
+
+  func offlineWorks(_ server: String) throws -> [DownloadedWork] {
+    let items = try allCopies(server).compactMap { copy -> Clip? in
+      guard isDownloaded(copy), var clip = copy.playbackClip, clip.id == copy.item else {
+        return nil
+      }
+      // The saved remote source can be offline even though this file is playable.
+      clip.playable = true
+      return clip
+    }
+    return DownloadedWork.grouped(items)
+  }
+
   func allCopies(_ server: String) throws -> [OfflineCopy] {
     try context.fetch(
       FetchDescriptor<OfflineCopy>(

@@ -140,10 +140,16 @@ final class ArtworkStore {
   }
 }
 
+extension EnvironmentValues {
+  @Entry package var artworkRefresh = 0
+}
+
 public struct MediaArtwork<Content: View>: View {
   private let request: ArtworkRequest?
   private let content: (AsyncImagePhase) -> Content
   @Environment(\.accessibilityReduceMotion) private var reduced
+  @Environment(\.artworkRefresh) private var refresh
+  @State private var retry = 0
   @State private var result: (ArtworkRequest, AsyncImagePhase)?
 
   public init(url: URL?, pixels: Int, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content)
@@ -176,7 +182,14 @@ public struct MediaArtwork<Content: View>: View {
       } catch {
         if !Task.isCancelled { result = (request, .failure(error)) }
       }
-    }
+    }.id(retry)
+      .onChange(of: refresh) {
+        // A successful page refresh can follow a brief loss of connectivity.
+        // Only restart requests that already failed, leaving images in flight alone.
+        guard current.error != nil else { return }
+        result = nil
+        retry += 1
+      }
   }
 }
 

@@ -6,6 +6,7 @@ use crate::{
     model::matches,
     network, s, var,
 };
+use mymedia_subscriptions::season_packs::manifest::{dict, integer};
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::{io::Read, os::unix::fs::MetadataExt, time::Duration};
@@ -14,16 +15,48 @@ use std::{io::Read, os::unix::fs::MetadataExt, time::Duration};
 #[path = "../../tests/unit/xunlei/tests.rs"]
 mod tests;
 
-const ERROR: &str = "迅雷任务未确认，请核对下载器";
+pub(crate) const ERROR: &str = "迅雷任务未确认，请核对下载器";
 pub(crate) const DOWNLOAD_FAILED: &str = "迅雷下载失败，请核对任务";
 const FAILED: &str = "迅雷拒绝任务";
 
+// The engine only sees a canonical public magnet, never a feed URL or credentials.
+pub(crate) fn upgrade_magnet(job: &Value, data: &[u8]) -> Option<String> {
+    let url = s(&job["url"]);
+    let hash = digest(s(&job["_expected"]))?;
+    if !matches(
+        r"^https://anibt\.net/api/(?:other-)?torrent/o?rel_[a-zA-Z0-9_-]{1,175}\.torrent$",
+        url,
+    ) && !(matches(
+        r"^https://mikanani\.me/Download/[0-9]+/[a-fA-F0-9]{40}\.torrent$",
+        url,
+    ) && url
+        .to_ascii_lowercase()
+        .ends_with(&format!("/{hash}.torrent")))
+    {
+        return None;
+    }
+    let info = dict(dict(data)?.get("info")?)?;
+    if let Some(private) = info.get("private")
+        && integer(private)? != 0
+    {
+        return None;
+    }
+    Some(format!("magnet:?xt=urn:btih:{hash}"))
+}
+
 fn public_hash(job: &Value) -> Option<String> {
-    if !matches!(s(&job["kind"]), "movie" | "series")
-        || !matches(r"^af-[a-f0-9]{32}$", s(&job["tag"]))
-        || ["_file", "_swap", "movieId"]
-            .iter()
-            .any(|k| !job[*k].is_null())
+    let tag = s(&job["tag"]);
+    let eligible = if job["movieId"].is_null() {
+        matches!(s(&job["kind"]), "movie" | "series") && matches(r"^af-[a-f0-9]{32}$", tag)
+    } else {
+        !s(&job["movieId"]).is_empty()
+            && matches!(s(&job["kind"]), "anime" | "movie" | "series")
+            && matches(r"^upgrade-[a-f0-9]{32}$", tag)
+            && job["_selectFeature"]["kind"] == job["kind"]
+            && job["_pack"].is_null()
+    };
+    if !eligible
+        || ["_file", "_swap"].iter().any(|k| !job[*k].is_null())
         || job["_disc"] == true
         || job["private"] == true
         || !matches!(s(&job["privacy"]), "" | "public")
@@ -103,7 +136,11 @@ pub(crate) fn prepare(job: &Value) -> Option<Value> {
             json!({"url":job["url"]}),
         )
         .ok()?;
-        xl["indices"] = selection::xunlei(job, &listing).ok()?;
+        let (indices, manifest) = selection::resolved(job, &listing).ok()?;
+        xl["indices"] = indices;
+        if job["movieId"].is_string() {
+            xl["files"] = manifest;
+        }
     }
     let roots = request(Method::GET, "directories", "", Value::Null).ok()?;
     // The engine also lists its system folders, including writable /data and /tmp.
@@ -208,8 +245,18 @@ pub(crate) fn receipt(job: &mut Value) -> Result<Value> {
 // A successful delete response only acknowledges the request. The cleanup
 // worker verifies disappearance on the read-only mount in the next cycle.
 pub(crate) fn remove_completed(job: &Value) -> Result<()> {
+    remove_transfer(job, false)
+}
+
+pub(crate) fn remove_transfer(job: &Value, partial: bool) -> Result<()> {
     let task_id = s(&job["_xl"]["id"]);
-    if task_id.is_empty() || receipt(&mut job.clone())?["state"] != "stoppedUP" {
+    if task_id.is_empty() {
+        return Err(ERROR);
+    }
+    let task = receipt(&mut job.clone())?;
+    if task["state"] != "stoppedUP"
+        && !(partial && matches!(s(&task["state"]), "pausedDL" | "error"))
+    {
         return Err(ERROR);
     }
     request(

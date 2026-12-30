@@ -79,6 +79,40 @@ import Testing
 }
 
 #if os(macOS)
+  @Test @MainActor func subscriptionCalendarRecoversTheSameSeasonAfterDisconnect() async throws {
+    let fixture = SubscriptionFixture()
+    fixture.disconnectNext = "discover"
+    let request = SubscriptionRequest(kind: "anime", query: "", season: 8108)
+    let result = try await fixture.service.discover(request)
+    #expect(result.shows.count == 2)
+    #expect(fixture.requests("discover").compactMap { $0["season"] as? Int } == [8108, 8108])
+  }
+
+  @Test @MainActor func subscriptionDisconnectDoesNotReplaySearchOrSave() async throws {
+    let fixture = SubscriptionFixture()
+    fixture.disconnectNext = "discover"
+    await #expect(throws: URLError.self) {
+      try await fixture.service.discover(.init(kind: "anime", query: "群岛"))
+    }
+    fixture.disconnectNext = "save"
+    await #expect(throws: URLError.self) { try await fixture.service.send("save") }
+    #expect(fixture.requests("discover").count == 1)
+    #expect(fixture.requests("save").count == 1)
+  }
+
+  @Test @MainActor func subscriptionCalendarCancellationStopsRetry() async throws {
+    let fixture = SubscriptionFixture()
+    fixture.disconnectNext = "discover"
+    let task = Task { try await fixture.service.discover(.init(kind: "anime", query: "")) }
+    for _ in 0..<100 {
+      if !fixture.requests("discover").isEmpty { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    task.cancel()
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(fixture.requests("discover").count == 1)
+  }
+
   @Test @MainActor func subscriptionScheduleFitsBothToolbarWidths() async throws {
     let schedule = AirSchedule(now: Date(timeIntervalSince1970: 1_798_214_400))
     let listings = AirListings(

@@ -4,7 +4,7 @@ use crate::{
     infrastructure::db::{Result, invalid},
     media,
 };
-use media_format_core::Subtitle;
+use media_format_core::{Container, Subtitle};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
@@ -17,8 +17,34 @@ static PREPARING: Semaphore = Semaphore::const_new(2);
 
 pub(super) enum Audio {
     All,
+    CopyAac,
     Embedded(usize),
     External,
+}
+
+// Keep the resampling path for transport streams, external tracks and unknown profiles.
+pub(super) fn download_audio(
+    container: Container,
+    streams: &[Value],
+    companions: &[Track],
+) -> Audio {
+    let mut tracks = streams
+        .iter()
+        .filter(|s| s["codec_type"] == "audio")
+        .peekable();
+    if container == Container::Matroska
+        && companions.is_empty()
+        && tracks.peek().is_some()
+        && tracks.all(|s| {
+            s["codec_name"] == "aac"
+                && s["profile"] == "LC"
+                && matches!(s["channels"].as_u64(), Some(1 | 2))
+        })
+    {
+        Audio::CopyAac
+    } else {
+        Audio::All
+    }
 }
 
 #[derive(Default)]
@@ -55,69 +81,78 @@ impl Assets {
             .try_acquire()
             .map_err(|_| invalid("兼容转换繁忙，请稍后重试"))?;
         let file = self.output("compatible.mp4")?;
-        let mut cmd = process("ffmpeg");
-        if source.starts_with("http://127.0.0.1:") {
-            network(&mut cmd);
-        }
-        cmd.args(["-i", source]);
-        for track in companions {
-            if !track.valid() {
-                return Err(invalid("外挂音轨已变化"));
+        let build = |copy: bool| -> Result<Command> {
+            let mut cmd = process("ffmpeg");
+            if source.starts_with("http://127.0.0.1:") {
+                network(&mut cmd);
             }
-            cmd.args(["-protocol_whitelist", "file", "-i", &track.path]);
-        }
-        cmd.args(["-map", "0:V:0", "-map_chapters", "-1"]);
-        match audio {
-            Audio::External => {
-                cmd.args(["-map", "1:a:0"]);
+            cmd.args(["-y", "-i", source]);
+            for track in companions {
+                if !track.valid() {
+                    return Err(invalid("外挂音轨已变化"));
+                }
+                cmd.args(["-protocol_whitelist", "file", "-i", &track.path]);
             }
-            Audio::Embedded(index) => {
-                cmd.args(["-map", &format!("0:a:{index}")]);
-            }
-            Audio::All => {
-                cmd.args(["-map", "0:a?"]);
-                for index in 1..=companions.len() {
-                    cmd.args(["-map", &format!("{index}:a:0")]);
+            cmd.args(["-map", "0:V:0", "-map_chapters", "-1"]);
+            match audio {
+                Audio::External => {
+                    cmd.args(["-map", "1:a:0"]);
+                }
+                Audio::Embedded(index) => {
+                    cmd.args(["-map", &format!("0:a:{index}")]);
+                }
+                Audio::All | Audio::CopyAac => {
+                    cmd.args(["-map", "0:a?"]);
+                    for index in 1..=companions.len() {
+                        cmd.args(["-map", &format!("{index}:a:0")]);
+                    }
                 }
             }
-        }
-        match codec {
-            "h264" => {
-                cmd.args(["-c:v", "copy"]);
+            match codec {
+                "h264" => {
+                    cmd.args(["-c:v", "copy"]);
+                }
+                "hevc" => {
+                    cmd.args(["-c:v", "copy", "-tag:v", "hvc1", "-strict", "unofficial"]);
+                }
+                _ => {
+                    cmd.args([
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "veryfast",
+                        "-threads",
+                        "2",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-vf",
+                        "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                    ]);
+                }
             }
-            "hevc" => {
-                cmd.args(["-c:v", "copy", "-tag:v", "hvc1", "-strict", "unofficial"]);
+            if copy {
+                cmd.args(["-c:a", "copy"]);
+            } else {
+                // Reconcile discontinuities without shifting intentional offsets.
+                cmd.args(["-c:a", "aac", "-b:a", "192k", "-af", "aresample=async=1000"]);
             }
-            _ => {
-                cmd.args([
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-threads",
-                    "2",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-vf",
-                    "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                ]);
+            cmd.args(["-t", &duration.to_string(), "-movflags", "+faststart"])
+                .arg(&file);
+            Ok(cmd)
+        };
+        // Retry malformed AAC through the encoder within the original preparation budget.
+        let attempt = async {
+            if matches!(audio, Audio::CopyAac)
+                && build(true)?.status().await.is_ok_and(|s| s.success())
+            {
+                return Result::Ok(true);
             }
-        }
-        cmd.args([
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            // Reconcile discontinuities against source timestamps without shifting intentional offsets.
-            "-af",
-            "aresample=async=1000",
-            "-t",
-            &duration.to_string(),
-            "-movflags",
-            "+faststart",
-        ])
-        .arg(&file);
-        if !success(cmd, 540).await {
+            Ok(build(false)?.status().await.is_ok_and(|s| s.success()))
+        };
+        if !timeout(Duration::from_secs(540), attempt)
+            .await
+            .unwrap_or(Ok(false))?
+        {
             return Err(invalid("无法生成 Apple 兼容副本，请检查编码和可用空间"));
         }
         // Resume can span multiple sessions. Validate the actual bytes, since
@@ -143,9 +178,9 @@ impl Assets {
         Ok(())
     }
 
-    async fn extract(
+    fn map_caption(
         &mut self,
-        source: &str,
+        cmd: &mut Command,
         stream: &Value,
         index: usize,
         slot: usize,
@@ -157,10 +192,7 @@ impl Assets {
             .filter(|s| s.len() <= 16 && s.bytes().all(|v| v.is_ascii_alphanumeric()))
             .unwrap_or("und");
         let path = self.output(&format!("track-{slot}.{lang}.{ext}")).ok()?;
-        let mut cmd = process("ffmpeg");
         cmd.args([
-            "-i",
-            source,
             "-map",
             &format!("0:s:{index}"),
             "-c:s",
@@ -173,7 +205,7 @@ impl Assets {
             },
         ])
         .arg(&path);
-        (success(cmd, 45).await && path.metadata().is_ok_and(|m| m.len() > 0)).then_some(path)
+        Some(path)
     }
 
     pub(super) async fn captions(
@@ -210,16 +242,49 @@ impl Assets {
     }
 
     async fn tracks(&mut self, paths: &mut Vec<PathBuf>, source: &str, streams: &[Value]) {
-        for (i, s) in streams
+        let subtitles = streams
             .iter()
             .filter(|s| s["codec_type"] == "subtitle")
-            .enumerate()
-        {
+            .enumerate();
+        let command = || {
+            let mut cmd = process("ffmpeg");
+            cmd.args(["-y", "-i", source]);
+            cmd
+        };
+        let written = |path: &PathBuf| path.metadata().is_ok_and(|m| m.len() > 0);
+        // Scan the source once for all languages, preserving subtitle ordinals and sidecar slots.
+        let mut cmd = command();
+        let mut files = Vec::new();
+        for (i, s) in subtitles.clone() {
+            let slot = paths.len() + files.len();
+            if slot >= 32 {
+                break;
+            }
+            if let Some(path) = self.map_caption(&mut cmd, s, i, slot) {
+                files.push(path);
+            }
+        }
+        if files.is_empty() {
+            return;
+        }
+        if success(cmd, 45).await && files.iter().all(written) {
+            paths.extend(files);
+            return;
+        }
+        // Isolate broken tracks. Never advertise a partial file from the failed batch.
+        if files.len() == 1 {
+            return;
+        }
+        for (i, s) in subtitles {
             if paths.len() >= 32 {
                 break;
             }
-            if let Some(track) = self.extract(source, s, i, paths.len()).await {
-                paths.push(track);
+            let mut cmd = command();
+            if let Some(path) = self.map_caption(&mut cmd, s, i, paths.len())
+                && success(cmd, 45).await
+                && written(&path)
+            {
+                paths.push(path);
             }
         }
     }

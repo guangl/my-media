@@ -3,6 +3,7 @@
 use super::condition::{Expr, expr};
 use media_organizer_core::duplicates::{self, Field};
 use metadata_core::catalog as rules;
+use metadata_providers::refresh::translation;
 
 pub(super) fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
@@ -54,6 +55,10 @@ fn token(key: &str) -> String {
         "intake_ready" => format!("({p}refreshed_at IS NOT NULL AND (starts_with({p}note,'已采集') OR {p}note={}))",literal(metadata_core::harvest::APPLIED)),
         "pending_intake" => literal(media_organizer_core::PENDING_INTAKE),
         "applied" => literal(metadata_core::harvest::APPLIED),
+        // A future refresh normally means success. A translation retry stays
+        // queued without incrementing provider failures or disabling subtitles.
+        "metadata_status" => format!("CASE WHEN status='done' AND note={} THEN 'queued' ELSE status END",literal(translation::PENDING)),
+        "pending_translation" => literal(translation::PENDING),
         "harvesting" => literal(metadata_core::harvest::ACTIVE),
         "inspection_detail" => media_probe_core::diagnostics::task_detail(
             expr("status='failed'"),expr("retry_at IS NOT NULL"),

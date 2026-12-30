@@ -3,6 +3,7 @@ import type { Item, Job } from "../../../../src/features/subscriptions/model";
 import {
   downloadFilters,
   downloadRows,
+  downloadTimes,
   scanProgress,
   transferProgress,
 } from "../../../../src/features/tasks/downloads/model";
@@ -212,4 +213,31 @@ it("全部分组可跨组查同名状态，刷新至零条时仍保留筛选", (
   const refreshed = downloadFilters(rows.slice(0, 1), "异常", "下载停滞");
   expect(refreshed.statusOptions.at(-1)?.label).toBe("下载停滞 0");
   expect(refreshed.selected).toEqual([]);
+});
+
+it("画质升级区分提交、停止和结束时间，旧记录只显示结束时间", () => {
+  const result = {
+    ...job,
+    tag: "result-a",
+    at: 30,
+    state: "下载停滞，已暂停该版本",
+    version: { title: "4K" },
+  };
+  expect(downloadTimes(result, String)).toEqual(["30000 结束"]);
+  expect(downloadTimes({ ...result, submittedAt: 10, stoppedAt: 20 }, String)).toEqual([
+    "10000 提交",
+    "20000 停止",
+    "30000 结束",
+  ]);
+  expect(downloadTimes({ ...result, tag: "upgrade-1" }, String)).toEqual(["30000 提交"]);
+  const rows = downloadRows({
+    items: [],
+    jobs: {},
+    upgrades: [
+      result,
+      { ...result, tag: "result-b", state: "文件已变动", failed: true, error: "请重新扫描" },
+    ],
+  });
+  expect(rows.map((row) => row.group)).toEqual(["异常", "异常"]);
+  expect(rows[1].detail).toContain("请重新扫描");
 });

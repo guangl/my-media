@@ -116,7 +116,16 @@ impl Transfer<'_> {
         if crate::xunlei::create(job)? {
             return Ok(None);
         }
-        if !self.qb.available() || delivery::guard("stage").is_err() {
+        if !self.qb.available()
+            || delivery::guard("stage").is_err()
+            || job["movieId"].is_string()
+                && job["version"]["size"].as_u64().is_some_and(|size| {
+                    size > 0
+                        && delivery::root("stage")
+                            .and_then(|p| crate::quality::check_space(&p, size))
+                            .is_err()
+                })
+        {
             remove(&mut self.state[self.section], self.index);
             self.service.commit(self.state)?;
             return Err("迅雷拒绝任务，等待可用下载器");
@@ -150,14 +159,15 @@ impl Qb {
         {
             return (qb, tasks);
         }
-        (
-            Self {
-                http: network::client().clone(),
-                base: String::new(),
-                cookie: String::new(),
-            },
-            vec![],
-        )
+        (Self::disconnected(), vec![])
+    }
+
+    pub(crate) fn disconnected() -> Self {
+        Self {
+            http: network::client().clone(),
+            base: String::new(),
+            cookie: String::new(),
+        }
     }
 
     pub fn connect(timeout: u64) -> Result<Self> {
@@ -307,6 +317,10 @@ impl Qb {
         if job.get("movieId").is_none() && rejected(st, key, num(&job["n"]), url, Some(&hash)) {
             return Err(DUPLICATE);
         }
+        let selected = &job["_selectFeature"]["episodeFile"];
+        if selected.is_object() && selected["digest"] != hash {
+            return Err(DUPLICATE);
+        }
         crate::season_packs::check_submission(&job, &hash)?;
         if job["_disc"] == true {
             crate::archive::space(&job)?
@@ -340,6 +354,13 @@ impl Qb {
             }
             ("jobs", tag.as_str())
         };
+        if upgrade
+            && let Some(data) = payload.as_deref()
+            && let Some(url) = crate::xunlei::upgrade_magnet(&job, data)
+        {
+            // Keep the original payload for a confirmed qB fallback.
+            job["url"] = json!(url);
+        }
         if let Some(xl) = crate::xunlei::prepare(&job) {
             job["_xl"] = xl;
         }
@@ -348,6 +369,14 @@ impl Qb {
                 return Err("等待可用下载器");
             }
             delivery::guard("stage")?;
+        }
+        if upgrade && let Some(size) = job["version"]["size"].as_u64().filter(|n| *n > 0) {
+            let kind = if job["_xl"].is_object() {
+                "xunlei"
+            } else {
+                "stage"
+            };
+            crate::quality::check_space(&delivery::root(kind)?, size)?;
         }
         if let Some(fields) = job.as_object_mut().and_then(|m| m.remove("_metadata")) {
             st["_metadata"][key] = fields;

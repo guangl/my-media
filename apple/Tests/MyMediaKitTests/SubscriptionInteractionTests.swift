@@ -269,6 +269,22 @@
 
 #if os(macOS)
   extension SubscriptionInteractionTests {
+    @Test func subscriptionCalendarReloadsInPlaceAfterServiceError() async throws {
+      let fixture = SubscriptionFixture()
+      fixture.failNext = "discover"
+      let screen = SubscriptionWindow(
+        SubscriptionContent(service: fixture.service, page: .search(.anime)))
+      defer { screen.close() }
+      try await screen.wait("calendar error") {
+        fixture.requests("discover").count == 1 && screen.rows == 4
+      }
+      try screen.press(row: 3, fromEnd: 62)
+      try await screen.wait("reloaded calendar") {
+        fixture.requests("discover").count == 2 && screen.rows == 5
+      }
+      #expect(fixture.requests("save").isEmpty)
+    }
+
     @Test func subscriptionCalendarSaveKeepsOtherPostersAndScrollPositionStable() async throws {
       let fixture = SubscriptionFixture()
       fixture.calendarCount = 10

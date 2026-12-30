@@ -7,7 +7,7 @@ use crate::{
 };
 use chrono::{Duration as Offset, Utc};
 use diesel::{
-    sql_query,
+    OptionalExtension, sql_query,
     sql_types::{Array, Text},
 };
 use diesel_async::RunQueryDsl;
@@ -28,14 +28,16 @@ fn request(input: &Value, mut movie: Value) -> (Value, PathBuf) {
 pub(crate) async fn bind(pool: &Db, input: &Value) -> Result<(Value, PathBuf), &'static str> {
     let missing = "请先匹配作品资料，并确认文件已入库、可播放";
     let id = input["itemId"].as_str().ok_or(missing)?;
-    let mut conn = db::connection(pool).await.map_err(|_| missing)?;
+    let mut conn = db::connection(pool).await.map_err(|_| UNAVAILABLE)?;
     let row = sql_query(crate::infrastructure::db::projection::render(include_str!(
         "movie.sql"
     )))
     .bind::<Text, _>(id)
     .get_result::<ValueRow>(&mut *conn)
     .await
-    .map_err(|_| missing)?;
+    .optional()
+    .map_err(|_| UNAVAILABLE)?
+    .ok_or(missing)?;
     drop(conn);
     let mut movie = row.data;
     subscription_core::prepare_movie(&mut movie).ok_or(missing)?;
@@ -50,14 +52,22 @@ pub(crate) async fn bind(pool: &Db, input: &Value) -> Result<(Value, PathBuf), &
     let file = path.clone();
     if !tokio::task::spawn_blocking(move || media::same(&file.to_string_lossy(), &fp))
         .await
-        .unwrap_or(false)
+        .map_err(|_| UNAVAILABLE)?
     {
         return Err("文件已变动，请等待媒体库重新扫描后再试");
     }
     Ok((payload, path))
 }
 
+const UNAVAILABLE: &str = "暂时无法核对媒体库，请稍后重试";
 const BUSY: &str = "影片正在播放，请停止播放后再替换";
+
+fn defer(id: &str, reason: &str) -> Value {
+    json!({
+        "op":"defer", "itemId":id, "busy":reason == BUSY,
+        "unavailable":reason == UNAVAILABLE, "reason":reason
+    })
+}
 
 struct Coordinator {
     owner: Arc<mymedia_acquisition::Acquisition>,
@@ -102,8 +112,7 @@ impl Coordinator {
         let (payload, path) = match bind(pool, &input).await {
             Ok(bound) => bound,
             Err(reason) => {
-                self.post(json!({"op":"defer","itemId":id,"busy":reason==BUSY}))
-                    .await?;
+                self.post(defer(id, reason)).await?;
                 return Some(4);
             }
         };

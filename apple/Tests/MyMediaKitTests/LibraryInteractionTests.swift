@@ -54,7 +54,7 @@
     remote.radius = 25
     await theme.sync { _ in ThemeRevision(revision: 2, settings: remote) }
     let home = ShelfHome(
-      store: store, rows: [HomeRow(.favorites), HomeRow(.pinned)], local: [clip])
+      store: store, rows: [HomeRow(.favorites), HomeRow(.pinned)], clips: [clip.id: clip])
     try await render(home.environment(\.themeStore, theme).environment(\.scenePhase, .inactive))
     try await render(FavoriteLibrary(store: store))
     try await render(PlaylistLibrary(store: store))

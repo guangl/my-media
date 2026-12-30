@@ -192,7 +192,12 @@ pub async fn start(
     let index_permit = (!prepare).then_some(permit);
     let mut assets = apple::Assets::default();
     if prepare {
-        let (selected, extra) = if silent || r.download {
+        let (selected, extra) = if r.download && native {
+            (
+                apple::download_audio(container, streams, &companions),
+                companions.as_slice(),
+            )
+        } else if silent || r.download {
             (apple::Audio::All, companions.as_slice())
         } else if let Some(index) = companion {
             (apple::Audio::External, &companions[index..=index])

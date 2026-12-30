@@ -195,6 +195,14 @@ def background(api, db):
     revisions = {row["kind"]: row["revision"] for row in change()["limits"]}
     metadata = dict(kind="metadata", slots=0, cooldown=0, revision=revisions["metadata"], idle=True, retries=2, delay=30)
     change(metadata)
+    db.execute("""UPDATE mymedia.catalog SET refreshed_at=now(),refresh_at=now()+interval '1 day',
+        claim=NULL,claimed_until=NULL,note='已采集，部分资料待翻译'""")
+    waiting = json.load(urlopen(endpoint + "?kind=metadata&bucket=queued"))
+    assert waiting["pending"] == 2 and len(waiting["recent"]) == 2
+    assert all(row["retry_at"] and not row["failures"] for row in waiting["recent"])
+    change(dict(kind="metadata", action="priority", tokens=[r["control"] for r in waiting["recent"]], priority=3))
+    db.execute("UPDATE mymedia.catalog SET note='已采集'")
+    assert len(json.load(urlopen(endpoint + "?kind=metadata&bucket=done"))["recent"]) == 2
     db.execute("UPDATE mymedia.catalog SET refresh_at=now(),claim=NULL,claimed_until=NULL")
     for action, expected in [("pause","paused"),("priority","paused"),("resume","queued"),("cancel","cancelled"),("retry","queued")]:
         rows = [r for r in change()["recent"] if r["kind"] == "metadata"]

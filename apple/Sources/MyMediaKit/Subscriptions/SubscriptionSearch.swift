@@ -23,7 +23,9 @@ struct SubscriptionSearch: View {
     calendar && (wall || season != 0) ? schedule.quarter + season : nil
   }
   @State private var results = AirListings()
-  @State private var message = ""
+  @State private var searchError = ""
+  @State private var saveError = ""
+  @State private var reload = 0
   @State private var searching = false
   @State private var saving: Int?
   private var calendar: Bool { kind == .anime && submitted.isEmpty }
@@ -36,17 +38,22 @@ struct SubscriptionSearch: View {
       }
       listings
       if !serviceMessage.isEmpty { MediaNotice(serviceMessage, .error).subscriptionRow() }
-    }.subscriptionList().refreshable { await refresh() }
-      .task(id: "\(submitted)|\(seasonKey ?? 0)|\(schedule.number(0))") { await search(submitted) }
-      .task {
-        while !Task.isCancelled {
-          let current = Date()
-          if !AirSchedule.clock.isDate(now, equalTo: current, toGranularity: .minute) {
-            now = current
-          }
-          try? await Task.sleep(for: .seconds(15))
+    }.subscriptionList().refreshable {
+      if calendar && !searching { reload += 1 }
+      await refresh()
+    }
+    .task(id: "\(submitted)|\(seasonKey ?? 0)|\(schedule.number(0))|\(reload)") {
+      await search(submitted)
+    }
+    .task {
+      while !Task.isCancelled {
+        let current = Date()
+        if !AirSchedule.clock.isDate(now, equalTo: current, toGranularity: .minute) {
+          now = current
         }
+        try? await Task.sleep(for: .seconds(15))
       }
+    }
   }
 
   @ViewBuilder private var listings: some View {
@@ -85,8 +92,12 @@ struct SubscriptionSearch: View {
         submitted = ""
       }.buttonStyle(MediaButtonStyle(.inline)).subscriptionRow()
     }
-    if !message.isEmpty {
-      MediaNotice(message, .error).subscriptionRow()
+    if !searchError.isEmpty {
+      MediaNotice(searchError, .error) {
+        MediaRetry("重新加载") { reload += 1 }
+      }.subscriptionRow()
+    } else if !saveError.isEmpty {
+      MediaNotice(saveError, .error).subscriptionRow()
     } else if !searching && (calendar ? entries.isEmpty : results.shows.isEmpty) {
       VStack(spacing: 10) {
         Image(systemName: calendar ? "calendar" : "magnifyingglass")
@@ -176,19 +187,34 @@ struct SubscriptionSearch: View {
       }
     }
   }
-  private func submit() { submitted = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private func submit() {
+    let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text == submitted { reload += 1 }
+    submitted = text
+  }
   private func search(_ text: String) async {
     guard kind == .anime || !text.isEmpty else { return }
     searching = true
     results = AirListings()
-    message = ""
+    searchError = ""
+    saveError = ""
     defer { if !Task.isCancelled { searching = false } }
     do {
       let listings = try await service.discover(
         .init(kind: kind.rawValue, query: text, season: seasonKey))
       try Task.checkCancellation()
       results = listings
-    } catch { if !Task.isCancelled { message = error.localizedDescription } }
+    } catch {
+      guard !Task.isCancelled else { return }
+      if let error = error as? URLError,
+        [.networkConnectionLost, .cannotConnectToHost, .notConnectedToInternet, .timedOut]
+          .contains(error.code)
+      {
+        searchError = "暂时无法连接片屿服务器，请稍后重试。"
+      } else {
+        searchError = error.localizedDescription
+      }
+    }
   }
   private func subscriptionKey(_ show: SubscriptionShow) -> String? {
     library.key(for: show, kind: kind)
@@ -199,13 +225,13 @@ struct SubscriptionSearch: View {
       return
     }
     saving = show.bgm
-    message = ""
+    saveError = ""
     Task {
       defer { saving = nil }
       do {
         _ = try await service.send("save", .init(show: show))
         await refresh()
-      } catch { message = error.localizedDescription }
+      } catch { saveError = error.localizedDescription }
     }
   }
 }

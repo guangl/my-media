@@ -185,19 +185,19 @@ private func offlineEpisode(_ number: Int) -> Clip {
   #expect(flow.selecting)
   flow.selecting = false
   flow.closeSelection()
-  #expect(!flow.managing)
+  #expect(flow.presented == nil)
   flow.open()
   var queued = [Clip]()
   flow.submit([offlineEpisode(1)]) { queued = $0 }
-  #expect(!flow.managing && queued.count == 1)
+  #expect(flow.presented == nil && queued.count == 1)
   flow.selecting = false
   flow.closeSelection()
-  #expect(flow.managing)
-  flow.managing = false
+  #expect(flow.presented?.items == queued.map(\.id))
+  flow.presented = nil
   flow.open()
   flow.selecting = false
   flow.closeSelection()
-  #expect(!flow.managing)
+  #expect(flow.presented == nil)
 }
 
 @Test @MainActor func offlinePlaybackRejectsOversizedCompanionManifest() async throws {

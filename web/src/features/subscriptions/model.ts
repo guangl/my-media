@@ -36,6 +36,11 @@ export type Show = {
   enabled: boolean;
 };
 export type Job = {
+  downloader?: string;
+  submittedAt?: number;
+  stoppedAt?: number;
+  failed?: boolean;
+  monthly?: boolean;
   movieId?: string;
   n?: number;
   readiness?: { ready: boolean; reason: string };

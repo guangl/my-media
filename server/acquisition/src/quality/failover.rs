@@ -1,10 +1,10 @@
 //! Keep failed releases separate from the short-lived retry queue. A fresh
 //! catalogue binding must never inherit another file's failed releases.
-use super::finish;
+use super::{cleanup, engine, finish};
 use crate::{
     Acquisition, Result,
     downloads::{self, Qb},
-    entries, now, num, project, recovery, remove, s,
+    entries, id, now, num, project, recovery, remove, rows, s, xunlei,
 };
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
@@ -31,24 +31,66 @@ pub(crate) fn excluded(
         return false;
     }
     let title = name(title);
-    history["versions"][hash].is_string()
-        || !title.is_empty() && entries(&history["versions"]).any(|(_, v)| v == &title)
+    entries(&history["versions"]).any(|(key, v)| {
+        let until = &history["cooldown"][key];
+        (key == hash || !title.is_empty() && v == &title) && (until.is_null() || num(until) > now())
+    })
+}
+
+// Import only known outcomes. Old monthly counters do not identify the missing rows.
+pub(super) fn retain_legacy(q: &mut Value) {
+    let mut recent = rows(&q["recent"]).to_vec();
+    let mut failures = Vec::new();
+    for row in &mut recent {
+        let reason = s(&row["state"]);
+        if !reason.starts_with("下载停滞")
+            && !reason.starts_with("核验未通过")
+            && !reason.contains("失败")
+            && !reason.contains("不可用")
+            && !reason.contains("超时")
+        {
+            continue;
+        }
+        let key = s(&row["movieId"]).to_owned();
+        if reason.starts_with("下载停滞") && num(&row["at"]) > 0 {
+            let release = name(s(&row["version"]["title"]));
+            let history = &mut q["rejected"][&key];
+            let versions = history["versions"].clone();
+            for (hash, title) in entries(&versions) {
+                if !release.is_empty() && title == &release && history["attempts"][hash].is_null() {
+                    history["cooldown"][hash] = json!(num(&row["at"]).saturating_add(86400));
+                }
+            }
+        }
+        row["failed"] = json!(true);
+        row["tag"] = json!(format!("result-{key}-{}", id()));
+        failures.push(row.clone());
+    }
+    q["recent"] = json!(recent);
+    q["failures"] = json!(failures);
 }
 
 pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
-    let job = &st["_upgrades"][k];
+    cleanup::abandon(st, k);
+    let job = st["_upgrades"][k].clone();
     let Some(hash) = downloads::digest(s(&job["_expected"])) else {
         return finish(st, k, reason, false);
     };
     let title = job["title"].clone();
     let release = job["version"]["title"].clone();
-    let binding = project(job, &["original", "ref"]);
+    let binding = project(&job, &["original", "ref"]);
     let q = &mut st["_quality"];
     let history = &mut q["rejected"][k];
     if project(history, &["original", "ref"]) != binding {
         *history = binding;
     }
-    history["versions"][hash] = json!(name(s(&release)));
+    history["versions"][&hash] = json!(name(s(&release)));
+    remove(&mut history["cooldown"], &hash);
+    if reason.starts_with("下载") {
+        history["cooldown"][&hash] = json!(now() + 86400);
+    }
+    history["attempts"][hash] =
+        json!({"at":now(),"reason":reason,"submittedAt":job["at"],"downloader":engine(&job)});
     let count = num(&q["switch"][k]["count"]);
     if !release.is_string() {
         return finish(st, k, reason, false);
@@ -56,7 +98,10 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
     if count >= 2 {
         return finish(st, k, &format!("{reason}，已换源两次"), false);
     }
-    q["switch"][k] = json!({"count":count+1,"reason":reason,"release":release});
+    q["switch"][k] = json!({"count":count+1,"reason":reason,"release":release,"submittedAt":job["at"],"downloader":engine(&job)});
+    if job["_stopping"] == true {
+        q["switch"][k]["stoppedAt"] = json!(now());
+    }
     q["manual"][k] = title;
     for field in ["later", "retry"] {
         remove(&mut q[field], k);
@@ -65,7 +110,7 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
     json!({"retrying":true,"reason":reason})
 }
 
-// Only qB's active download states count. A stop request is durable before
+// A stop request is durable before
 // sending it, and no replacement may start until the original has stopped.
 pub(super) fn stalled(
     service: &Acquisition,
@@ -75,6 +120,14 @@ pub(super) fn stalled(
     t: &Value,
 ) -> Result<bool> {
     let j = &mut st["_upgrades"][k];
+    let xl = j["_xl"].is_object();
+    let measured;
+    let t = if xl && recovery::stalled(t) {
+        measured = xunlei::observed(j)?;
+        &measured
+    } else {
+        t
+    };
     if j["_stopping"] == true {
         if recovery::stopped(t) {
             return Ok(true);
@@ -86,16 +139,24 @@ pub(super) fn stalled(
         }
     }
     let window = recovery::seconds("QB_STALL_SECONDS");
-    if window == 0 || !recovery::stalled(t) || !qb.online() {
+    if window == 0 || !recovery::stalled(t) || !xl && !qb.online() {
         remove(j, "_watch");
         return Ok(false);
     }
     if !recovery::observe(j, t, window, now()) {
         return Ok(false);
     }
-    let tasks = qb.tasks()?;
-    let Some(fresh) = downloads::task(&tasks, j)? else {
-        return Ok(false);
+    let tasks;
+    let observed;
+    let fresh = if xl {
+        observed = xunlei::observed(j)?;
+        &observed
+    } else {
+        tasks = qb.tasks()?;
+        let Some(fresh) = downloads::task(&tasks, j)? else {
+            return Ok(false);
+        };
+        fresh
     };
     if recovery::point(fresh) != recovery::point(t) || !recovery::stalled(fresh) {
         remove(j, "_watch");
@@ -103,6 +164,11 @@ pub(super) fn stalled(
     }
     j["_stopping"] = json!(true);
     service.commit(st)?;
+    if xl {
+        let job = &mut st["_upgrades"][k];
+        xunlei::control(job, "stop")?;
+        return Ok(recovery::stopped(&xunlei::receipt(job)?));
+    }
     qb.action("stop", fresh)?;
     Ok(downloads::task(&qb.tasks()?, &st["_upgrades"][k])?.is_some_and(recovery::stopped))
 }

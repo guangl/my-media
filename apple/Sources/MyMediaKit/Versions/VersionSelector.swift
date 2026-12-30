@@ -59,10 +59,12 @@ struct Versions: Decodable {
     return base.appending(path: "manage/versions/" + library).appending(queryItems: query)
   }
 
-  static func read(_ address: String, library: String, item: String, rate: Int) async throws -> Self
-  {
+  static func read(
+    _ address: String, library: String, item: String, rate: Int, timeout: TimeInterval = 60
+  ) async throws -> Self {
     let endpoint = try url(address, library: library, item: item, rate: rate)
-    let (data, response) = try await URLSession.shared.data(from: endpoint)
+    let request = URLRequest(url: endpoint, timeoutInterval: timeout)
+    let (data, response) = try await URLSession.shared.data(for: request)
     guard (response as? HTTPURLResponse)?.statusCode == 200 else {
       throw URLError(.badServerResponse)
     }

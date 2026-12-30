@@ -102,7 +102,21 @@ fn choose(job: &Value, files: &Files) -> Result<BTreeSet<u64>> {
         return Ok(wanted);
     }
     let pack = videos.len() > 1;
-    if matches!(s(&show["kind"]), "anime" | "series") {
+    let selected = &show["episodeFile"];
+    if selected.is_object() {
+        if show["kind"] != "anime"
+            || selected["digest"] != job["_expected"]
+            || selected["season"] != show["season"]
+            || selected["fileCount"] != files.len()
+            || selected["episode"] != job["n"]
+        {
+            return Err(INVALID);
+        }
+        videos.retain(|(id, _)| {
+            let (name, size) = &files[id];
+            selected["path"] == *name && selected["size"] == *size
+        });
+    } else if matches!(s(&show["kind"]), "anime" | "series") {
         let target = (num(&show["season"]), num(&job["n"]));
         videos.retain(|(_, name)| match releases::episode(name) {
             Some((season, n)) => {
@@ -163,13 +177,24 @@ fn flatten(nodes: &[Value], prefix: &str, files: &mut Files) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn xunlei(job: &Value, response: &Value) -> Result<Value> {
+    resolved(job, response).map(|(indices, _)| indices)
+}
+
+pub(crate) fn resolved(job: &Value, response: &Value) -> Result<(Value, Value)> {
     if response["complete"] != true || response["url"] != job["url"] {
         return Err(INVALID);
     }
     let mut files = Files::new();
     flatten(rows(&response["resources"]), "", &mut files)?;
-    Ok(json!(choose(job, &files)?))
+    let indices = choose(job, &files)?;
+    let mut manifest = json!({});
+    for id in &indices {
+        let (path, size) = &files[id];
+        manifest[path] = json!(size);
+    }
+    Ok((json!(indices), manifest))
 }
 
 pub(crate) fn ready(job: &Value, task: &Value) -> bool {
