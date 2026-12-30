@@ -62,6 +62,32 @@ pub(crate) fn contains_hash(tasks: &[Value], hash: &str) -> bool {
         .any(|t| digest(s(&t["hash"])).as_deref() == Some(hash))
 }
 
+// Task responses can also contain paths, URLs and credentials. Only show
+// short diagnostics from error fields, never the response or a raw log line.
+pub(crate) fn error_message<'a>(fields: &[&'a Value]) -> Option<&'a str> {
+    fields.iter().map(|v|s(v).trim()).find(|msg|
+        model::matches(r"^(?:[\p{Han}，。！？、（）： ]{2,100}(?:[0-9]{1,8}）?)?|No space left on device|Permission denied|Read-only file system|Input/output error|No such file or directory|Connection timed out)$",msg))
+}
+
+pub(crate) fn observe_error(job: &mut Value, t: &Value) {
+    let detail = match s(&t["state"]) {
+        "missingFiles" => "qBittorrent · 下载文件缺失（missingFiles）",
+        "error" if job["_xl"].is_object() => s(&t["detail"]),
+        "error" => {
+            let message = error_message(&[&t["error_string"], &t["error_message"], &t["error"]])
+                .unwrap_or("任务报错（error），未收到可显示的具体原因");
+            job["transferDetail"] = json!(format!("qBittorrent · {message}"));
+            return;
+        }
+        _ if job["_stopping"] == true => return,
+        _ => {
+            remove(job, "transferDetail");
+            return;
+        }
+    };
+    job["transferDetail"] = json!(detail);
+}
+
 pub fn completed(t: &Value) -> bool {
     t["progress"].as_f64() == Some(1.0)
         && matches!(
@@ -127,6 +153,7 @@ impl Transfer<'_> {
             self.service.commit(self.state)?;
             return Err("迅雷拒绝任务，等待可用下载器");
         }
+        job["previousTransfer"] = json!(crate::xunlei::FAILED);
         remove(job, "_xl");
         self.service.commit(self.state)?;
         Ok(Some(self))
@@ -420,6 +447,9 @@ impl Qb {
         });
         if result == Err("下载器拒绝任务") && !upgrade && num(&job["n"]) > 0 {
             reject(st, index, "下载器拒绝任务");
+        } else if result == Err("下载器拒绝任务") {
+            st[section][index]["transferDetail"] = json!("qBittorrent 拒绝任务");
+            st[section][index]["error"] = json!("qBittorrent 拒绝任务");
         } else if result.is_err() {
             st[section][index]["error"] = json!("任务提交结果未知，请核实下载器")
         }

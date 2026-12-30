@@ -205,6 +205,8 @@ fn close(st: &mut Value, tag: &str, changed: bool) {
         next["state"] = json!("等待下载器");
         next["hash"] = next["_expected"].clone();
         let message = if next["_expected"] == j["_expected"] {
+            next["previousTransfer"] =
+                json!(j["transferDetail"].as_str().unwrap_or("迅雷未能下载"));
             "迅雷未能下载，已由 qBittorrent 接手同一版本"
         } else {
             "已切换同集来源，原件保留"

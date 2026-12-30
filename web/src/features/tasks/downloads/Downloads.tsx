@@ -51,7 +51,12 @@ function DownloadRow({
         <Group gap="xs">
           <span className="downloadState">{status}</span>
           <small>
-            {[row.type, job?.downloader, ...(job ? downloadTimes(job, date.format) : [])]
+            {[
+              row.type,
+              job?.monthly === true ? "月检" : job?.monthly === false ? "手动检查" : undefined,
+              job?.downloader,
+              ...(job ? downloadTimes(job, date.format) : []),
+            ]
               .filter(Boolean)
               .join(" · ")}
           </small>
@@ -135,7 +140,7 @@ function QualityScan({
           <Popover.Target>
             <button type="button" aria-label={`月检失败 ${scan.failed} 项，查看说明`}>
               <span>
-                失败 <Info size={14} aria-hidden />
+                累计失败 <Info size={14} aria-hidden />
               </span>
               <strong className={scan.failed ? "scanWarning" : undefined}>{scan.failed}</strong>
             </button>
@@ -143,7 +148,7 @@ function QualityScan({
           <Popover.Dropdown>
             <strong>本月累计失败 {scan.failed} 项</strong>
             <p className="scanExplanation">
-              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未找到更优版本单独统计。本月失败明细会保留到下次月检，旧版未记录的明细无法补回。
+              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未找到更优版本单独统计。在「历史失败」查看已结束的失败记录。后续升级成功也会保留原记录，累计数不回减。单独发起的手动检查不计入月检。
             </p>
           </Popover.Dropdown>
         </Popover>

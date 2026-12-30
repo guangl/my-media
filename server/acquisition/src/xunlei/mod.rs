@@ -1,7 +1,7 @@
 //! Private bridge to the NAS service. Only a public info hash leaves this process.
 use crate::{
     Result, delivery,
-    downloads::{digest, magnet, selection},
+    downloads::{digest, error_message, magnet, selection},
     id,
     model::matches,
     network, s, var,
@@ -244,9 +244,14 @@ pub(crate) fn receipt(job: &mut Value) -> Result<Value> {
         ("error", Value::Null) => json!(0),
         (_, speed) => speed.clone(),
     };
-    Ok(
-        json!({"state":state,"progress":progress,"hash":hash,"dlspeed":speed,"downloaded":task["downloaded_bytes"]}),
-    )
+    let mut transfer = json!({"state":state,"progress":progress,"hash":hash,"dlspeed":speed,"downloaded":task["downloaded_bytes"]});
+    if state == "error" {
+        // params also contains local paths, device identifiers and the magnet.
+        let detail =
+            error_message(&[&task["params"]["error"], &task["message"]]).unwrap_or("下载失败");
+        transfer["detail"] = json!(format!("迅雷 · {detail}"));
+    }
+    Ok(transfer)
 }
 
 // A successful delete response only acknowledges the request. The cleanup

@@ -89,8 +89,11 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
     if reason.starts_with("下载") {
         history["cooldown"][&hash] = json!(now() + 86400);
     }
-    history["attempts"][hash] =
+    let detail = project(&job, &["transferDetail", "previousTransfer"]);
+    let mut attempt =
         json!({"at":now(),"reason":reason,"submittedAt":job["at"],"downloader":engine(&job)});
+    merge(&mut attempt, detail.clone());
+    history["attempts"][hash] = attempt;
     let count = num(&q["switch"][k]["count"]);
     if !release.is_string() {
         return finish(st, k, reason, false);
@@ -99,6 +102,7 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
         return finish(st, k, &format!("{reason}，已换源两次"), false);
     }
     q["switch"][k] = json!({"count":count+1,"reason":reason,"release":release,"submittedAt":job["at"],"downloader":engine(&job)});
+    merge(&mut q["switch"][k], detail);
     if job["_stopping"] == true {
         q["switch"][k]["stoppedAt"] = json!(now());
     }
@@ -151,6 +155,7 @@ pub(super) fn download_failed(
             "_selectFeature",
         ],
     );
+    next["previousTransfer"] = json!(job["transferDetail"].as_str().unwrap_or(reason));
     if job["_xl"]["id"].is_string() {
         let fresh = xunlei::receipt(&mut job.clone())?;
         if num(&fresh["dlspeed"]) > 0
@@ -198,6 +203,7 @@ pub(super) fn stalled(
             return Ok(true);
         }
         if !recovery::stalled(t) || j["_watch"]["point"] != recovery::point(t) {
+            remove(j, "transferDetail");
             remove(j, "_stopping");
             remove(j, "_watch");
             return Ok(false);
@@ -227,6 +233,17 @@ pub(super) fn stalled(
         remove(j, "_watch");
         return Ok(false);
     }
+    let percent = fresh["progress"].as_f64().unwrap_or_default() * 100.;
+    let mut detail = format!(
+        "{} · 连续 {window} 秒无进展，进度 {percent:.2}%，速度 0 B/s",
+        engine(j)
+    );
+    for (field, label) in [("num_seeds", "已连接种子"), ("num_leechs", "已连接下载者")] {
+        if let Some(n) = fresh[field].as_u64() {
+            detail.push_str(&format!("，{label} {n}"));
+        }
+    }
+    j["transferDetail"] = json!(detail);
     j["_stopping"] = json!(true);
     service.commit(st)?;
     if xl {

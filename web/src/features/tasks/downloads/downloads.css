@@ -251,6 +251,7 @@
 .downloadRow[data-group="异常"] .downloadInfo > small {
   color: var(--danger);
 }
+.downloadRow[data-group="历史失败"] .downloadState,
 .downloadRow[data-group="已结束"] .downloadState {
   color: var(--muted);
 }

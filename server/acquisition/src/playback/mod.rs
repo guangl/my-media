@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     sync::LazyLock,
     thread,
     time::{Duration, Instant},
@@ -34,20 +34,40 @@ pub(crate) fn run_checked(
     seconds: u64,
     rejected: &'static str,
 ) -> Result<Vec<u8>> {
+    let (status, out) = execute(cmd, seconds, false)?;
+    match status.code() {
+        Some(0) => read_output(out),
+        Some(1) => Err(rejected),
+        _ => Err(BAD),
+    }
+}
+
+pub(crate) fn diagnostics(cmd: &mut Command, seconds: u64) -> Result<(bool, String)> {
+    let (status, out) = execute(cmd, seconds, true)?;
+    Ok((
+        status.success(),
+        String::from_utf8_lossy(&read_output(out)?).into_owned(),
+    ))
+}
+
+fn execute(cmd: &mut Command, seconds: u64, stderr: bool) -> Result<(ExitStatus, File)> {
     #[cfg(test)]
     tests::configure(cmd);
     let out = tempfile().map_err(media_io)?;
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(out.try_clone().map_err(media_io)?)
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(media_io)?;
+    let capture = out.try_clone().map_err(media_io)?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if stderr {
+        cmd.stderr(capture);
+    } else {
+        cmd.stdout(capture);
+    }
+    let mut child = cmd.spawn().map_err(media_io)?;
     let deadline = Instant::now() + Duration::from_secs(seconds);
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(status)) if status.code() == Some(1) => return Err(rejected),
+            Ok(Some(status)) => return Ok((status, out)),
             Ok(None)
                 if Instant::now() < deadline
                     && out.metadata().is_ok_and(|m| m.len() < 8_388_608) =>
@@ -61,7 +81,6 @@ pub(crate) fn run_checked(
             }
         }
     }
-    read_output(out)
 }
 fn read_output(mut out: File) -> Result<Vec<u8>> {
     let mut data = vec![];

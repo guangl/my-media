@@ -41,6 +41,10 @@ export type Job = {
   stoppedAt?: number;
   failed?: boolean;
   monthly?: boolean;
+  laterState?: string;
+  hasRevision?: boolean;
+  transferDetail?: string;
+  previousTransfer?: string;
   movieId?: string;
   n?: number;
   readiness?: { ready: boolean; reason: string };

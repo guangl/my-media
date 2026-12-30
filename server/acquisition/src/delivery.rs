@@ -365,6 +365,20 @@ pub fn inventory(show: &Value) -> Result<BTreeSet<i64>> {
 pub fn probe(p: &Path) -> Result<Value> {
     inspect(p, true)
 }
+pub(crate) fn audio_language(raw: &str) -> String {
+    let tag = raw.trim().to_ascii_lowercase();
+    match tag.split(['-', '_']).next().unwrap() {
+        "" | "und" => "und",
+        "ja" | "jpn" => "jpn",
+        "zh" | "chi" | "zho" | "chs" | "cht" => "zho",
+        "en" | "eng" => "eng",
+        "ko" | "kor" => "kor",
+        "fr" | "fre" | "fra" => "fra",
+        "de" | "ger" | "deu" => "deu",
+        _ => return tag,
+    }
+    .to_owned()
+}
 fn inspect(p: &Path, require_audio: bool) -> Result<Value> {
     let before = identity(p)?;
     let err = "视频检测失败";
@@ -406,7 +420,7 @@ fn inspect(p: &Path, require_audio: bool) -> Result<Value> {
     }
     let languages: Vec<_> = audio
         .iter()
-        .map(|v| v["tags"]["language"].as_str().unwrap_or("und"))
+        .map(|v| audio_language(s(&v["tags"]["language"])))
         .collect();
     let color = match s(&v["color_transfer"]) {
         "smpte2084" => "HDR PQ",

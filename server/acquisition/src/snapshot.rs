@@ -338,7 +338,17 @@ impl Acquisition {
             let kind = j["kind"].as_str().unwrap_or(s(owner));
             let mut job = project(
                 j,
-                &["key", "tag", "at", "progress", "state", "error", "speed"],
+                &[
+                    "key",
+                    "tag",
+                    "at",
+                    "progress",
+                    "state",
+                    "error",
+                    "speed",
+                    "transferDetail",
+                    "previousTransfer",
+                ],
             );
             if kind == "av" || owner == "av" {
                 continue;

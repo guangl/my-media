@@ -722,6 +722,29 @@ fn disables_unwanted_files_and_rechecks_priorities_before_starting() {
 
 #[test]
 fn offline_and_rejected_requests_are_distinct_from_unknown_submissions() {
+    let mut job = json!({});
+    super::observe_error(
+        &mut job,
+        &json!({"state":"error","error_string":"No space left on device"}),
+    );
+    assert_eq!(
+        job["transferDetail"],
+        "qBittorrent · No space left on device"
+    );
+    for private in [
+        "/stage/private/path",
+        "magnet:?xt=urn:btih:private",
+        "token=private",
+        "https://private/",
+    ] {
+        super::observe_error(&mut job, &json!({"state":"error","error_message":private}));
+        assert!(!job.to_string().contains("private"));
+    }
+    super::observe_error(&mut job, &json!({"state":"missingFiles"}));
+    assert_eq!(
+        job["transferDetail"],
+        "qBittorrent · 下载文件缺失（missingFiles）"
+    );
     mounted(|service, _| {
         let mut st = service.read();
         st["shows"]["s"] = json!({"kind":"movie","enabled":true});

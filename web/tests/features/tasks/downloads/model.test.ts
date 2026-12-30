@@ -147,14 +147,13 @@ it("同类核验失败共用筛选项，保留各自的处理结果、原因和�
     version: { title: "BDRemux" },
   }));
   const rows = downloadRows({ items: [], jobs: {}, upgrades });
-  expect(downloadFilters(rows, "异常", "").statusOptions.map((option) => option.label)).toEqual([
-    "全部状态",
-    "核验未通过 2",
-  ]);
+  expect(downloadFilters(rows, "历史失败", "").statusOptions.map((option) => option.label)).toEqual(
+    ["全部状态", "历史 · 核验未通过 2"],
+  );
   expect(rows.map((row) => row.detail)).toEqual(
     reasons.map((reason) => "保留原版（" + reason + "） · BDRemux"),
   );
-  expect(rows.every((row) => row.group === "异常")).toBe(true);
+  expect(rows.every((row) => row.group === "历史失败")).toBe(true);
 });
 
 it("月检已检查数包含待升级，未找到更好版本的作品单独计数", () => {
@@ -190,13 +189,14 @@ it("任务分组固定，组内按徽标筛选，取消和交付分别计数", (
     "异常 0",
     "未提交 1",
     "已结束 2",
+    "历史失败 0",
   ]);
   expect(statusOptions.map((option) => option.label)).toEqual(["全部状态", "已取消 1", "已交付 1"]);
   expect(selected.map((row) => row.id)).toEqual(["c"]);
   expect(downloadFilters(rows, "已结束", "").selected).toHaveLength(2);
 });
 
-it("全部分组可跨组查同名状态，刷新至零条时仍保留筛选", () => {
+it("当前停滞与历史停滞独立计数，刷新至零条时仍保留筛选", () => {
   const rows = downloadRows({
     items: [],
     jobs: { stalled: { ...job, state: "stalledDL" } },
@@ -205,13 +205,13 @@ it("全部分组可跨组查同名状态，刷新至零条时仍保留筛选", (
     ],
   });
   const all = downloadFilters(rows, "全部", "下载停滞");
-  expect(all.statusOptions.at(-1)?.label).toBe("下载停滞 2");
-  expect(all.selected).toHaveLength(2);
-  expect(downloadFilters(rows, "异常", "下载停滞").selected.map((row) => row.id)).toEqual([
-    "result-a",
-  ]);
-  const refreshed = downloadFilters(rows.slice(0, 1), "异常", "下载停滞");
-  expect(refreshed.statusOptions.at(-1)?.label).toBe("下载停滞 0");
+  expect(all.statusOptions.at(-1)?.label).toBe("历史 · 下载停滞 1");
+  expect(all.selected).toHaveLength(1);
+  expect(
+    downloadFilters(rows, "历史失败", "历史 · 下载停滞").selected.map((row) => row.id),
+  ).toEqual(["result-a"]);
+  const refreshed = downloadFilters(rows.slice(0, 1), "历史失败", "历史 · 下载停滞");
+  expect(refreshed.statusOptions.at(-1)?.label).toBe("历史 · 下载停滞 0");
   expect(refreshed.selected).toEqual([]);
 });
 
@@ -238,6 +238,77 @@ it("画质升级区分提交、停止和结束时间，旧记录只显示结束�
       { ...result, tag: "result-b", state: "文件已变动", failed: true, error: "请重新扫描" },
     ],
   });
-  expect(rows.map((row) => row.group)).toEqual(["异常", "异常"]);
+  expect(rows.map((row) => row.group)).toEqual(["历史失败", "历史失败"]);
   expect(rows[1].detail).toContain("请重新扫描");
+});
+
+it("手动重试和成功不会让月检历史混入当前异常，旧记录可显示后续结果", () => {
+  const failure = {
+    ...job,
+    movieId: "m",
+    tag: "result-old",
+    state: "下载失败，保留原版",
+    failed: true,
+    monthly: true,
+    transferDetail: "迅雷 · 根据版权方要求，无法帮您下载",
+    version: { title: "1080p" },
+  };
+  for (const [tag, state, expected] of [
+    ["queued-m", "排队检查", "当前排队检查"],
+    ["result-m", "已升级", "后续已升级"],
+  ]) {
+    const rows = downloadRows({
+      items: [],
+      jobs: {},
+      upgrades: [
+        { ...failure, tag, at: tag.startsWith("queued") ? 0 : 20, state, failed: false },
+        failure,
+      ],
+    });
+    expect(rows[1].group).toBe("历史失败");
+    expect(rows[1].detail).toContain(expected);
+    expect(rows[1].detail).toContain("根据版权方要求，无法帮您下载");
+    expect(downloadFilters(rows, "异常", "").selected).toHaveLength(0);
+  }
+  const rows = downloadRows({
+    items: [],
+    jobs: { a: { ...job, state: "异常", transferDetail: "下载文件缺失" } },
+    upgrades: [
+      { ...failure, laterState: "已升级" },
+      {
+        ...failure,
+        movieId: "b",
+        state: "下载中",
+        tag: "upgrade-2",
+        failed: false,
+        transferDetail: undefined,
+        previousTransfer: "迅雷拒绝任务",
+      },
+    ],
+  });
+  expect(rows[0].detail).toContain("上次下载 · 迅雷拒绝任务");
+  expect(rows[1].detail).toBe("下载文件缺失");
+  expect(rows[2].detail).toContain("后续已升级");
+  expect(
+    downloadRows({ items: [], jobs: {}, upgrades: [{ ...failure, hasRevision: true }] })[0].detail,
+  ).toContain("另有升级记录");
+});
+
+it("同一下载器拒绝原因只展示一次", () => {
+  const refusal = "qBittorrent 拒绝任务";
+  const [row] = downloadRows({
+    items: [],
+    jobs: {},
+    upgrades: [
+      {
+        ...job,
+        tag: "result-refused",
+        state: "下载失败，" + refusal,
+        transferDetail: refusal,
+        error: refusal,
+        version: { title: "BDRemux" },
+      },
+    ],
+  });
+  expect(row.detail).toBe(refusal + " · BDRemux");
 });

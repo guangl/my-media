@@ -17,6 +17,21 @@ fn checks_rpc_status_limits_and_label_response_shape() {
         let (rows, errors) = feeds(None, &json!({}));
         assert!(rows.is_empty());
         assert_eq!(errors, ["订阅查询服务不可用"]);
+        with_http(
+            |_| {
+                Ok(Response::builder()
+                    .status(400)
+                    .body(r#"{"message":"Torrents.csv HTTP 500"}"#)
+                    .unwrap()
+                    .into())
+            },
+            || {
+                assert_eq!(
+                    super::search("", &mut json!({})),
+                    Err("Torrents.csv HTTP 500")
+                )
+            },
+        );
         for (status, body) in [
             (302, r#"{"resultJson":"[\"a\",\"b\"]"}"#),
             (200, "bad"),

@@ -147,6 +147,17 @@ def check_subscriptions(page, address):
         )
         assert len(bars) == 2 and bars[0] == bars[1] and bars[0][1] > 0, bars
     page.set_viewport_size(dict(width=1440, height=850))
+    history = dict(upgrade, tag="result-old", state="下载失败，保留原版", at=1, failed=True,
+                   monthly=True, transferDetail="迅雷 · 根据版权方要求，无法帮您下载")
+    state.update(upgrades=[history, upgrade])
+    button("刷新状态").click()
+    button("历史失败 1").click()
+    expect(button("异常 0")).to_be_visible()
+    expect(page.get_by_text("历史 · 下载失败", exact=True)).to_be_visible()
+    expect(page.get_by_text("当前待核验 · 保留原版 · 迅雷 · 根据版权方要求，无法帮您下载 · BDRemux")).to_be_visible()
+    state.update(upgrades=[upgrade])
+    button("刷新状态").click()
+    expect(button("历史失败 0")).to_be_visible()
     button("进行中 2").click()
     status = page.get_by_role("combobox", name="具体状态")
     choose(status, "待核验")

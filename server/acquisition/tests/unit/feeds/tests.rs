@@ -234,6 +234,7 @@ fn mikan_verifies_subject_and_restricts_torrent_links() {
     let show = json!({"title":"测试","bgm":42});
     with_http(
         |r| match r.url().path() {
+            "/Home/Search" if r.url().query() == Some("searchstr=Offline") => Err("offline"),
             "/Home/Search" => Ok(Response::new("/Home/Bangumi/1 /Home/Bangumi/2").into()),
             "/Home/Bangumi/1" => Ok(Response::new("https://bgm.tv/subject/421/").into()),
             "/Home/Bangumi/2" => Ok(Response::new("https://bgm.tv/subject/42/").into()),
@@ -255,11 +256,26 @@ fn mikan_verifies_subject_and_restricts_torrent_links() {
             let items = mikan(&show).unwrap();
             assert_eq!(items.len(), 1);
             assert_eq!(items[0]["animeTitle"], "good");
+            for title in ["Offline", "测试"] {
+                assert_eq!(
+                    mikan(&json!({"title":title,"bgm":42,"originalTitle":"Demo"})).unwrap(),
+                    items
+                );
+            }
         },
     );
     with_http(
         |_| Ok(Response::new("empty").into()),
-        || assert!(mikan(&show).unwrap().is_empty()),
+        || {
+            assert!(mikan(&show).unwrap().is_empty());
+            for name in ["测试", "Other"] {
+                assert!(
+                    mikan(&json!({"title":"测试","originalTitle":name}))
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+        },
     );
 }
 #[test]

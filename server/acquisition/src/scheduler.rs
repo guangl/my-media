@@ -470,7 +470,7 @@ fn advance(
                 crate::season_packs::check_submission(&next, hash)?;
                 merge(
                     &mut next,
-                    json!({"tag":tag,"key":key,"kind":job["kind"],"_expected":hash,"at":now(),"state":"等待下载器确认","progress":0,"speed":0}),
+                    json!({"tag":tag,"key":key,"kind":job["kind"],"_expected":hash,"at":now(),"state":"等待下载器确认","progress":0,"speed":0,"previousTransfer":crate::xunlei::FAILED}),
                 );
                 st["jobs"][tag] = next;
                 service.commit(st)?;
@@ -517,6 +517,7 @@ fn advance(
         &mut job,
         json!({"hash":t["hash"],"progress":t["progress"],"state":t["state"],"speed":num(&t["dlspeed"]),"error":""}),
     );
+    downloads::observe_error(&mut job, t);
     let complete = downloads::completed(t);
     let mut n = num(&job["n"]);
     if job["_pack"].is_object()
@@ -698,6 +699,7 @@ fn advance(
         st["jobs"][tag] = job;
         return Err(crate::xunlei::DOWNLOAD_FAILED);
     } else if matches!(s(&t["state"]), "error" | "missingFiles") {
+        st["jobs"][tag] = job;
         return Err("下载器报告任务异常");
     }
     st["jobs"][tag] = job;

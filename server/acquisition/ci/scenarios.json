@@ -1,5 +1,6 @@
 {
   "service": [
+    "quality::tests::permits_only_bounded_mp4_timestamp_repairs_and_classifies_mux_errors",
     "quality::tests::xunlei_errors_retry_the_same_upgrade_once_before_changing_releases",
     "scheduler::tests::deferred_xunlei_refusal_uses_qb_only_for_an_unclaimed_release",
     "quality::cleanup::tests::rejects_unverified_or_misdirected_xunlei_cleanup",

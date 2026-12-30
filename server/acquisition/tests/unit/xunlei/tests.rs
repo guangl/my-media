@@ -356,6 +356,18 @@ fn reports_bounded_progress_and_maps_only_supported_control_actions() {
                 },
             );
         }
+        let mut unsafe_error = matching_task();
+        unsafe_error["status"] = json!("error");
+        unsafe_error["params"] = json!({"error":"https://example.com?token=secret"});
+        unsafe_error["message"] = json!("private path /data/");
+        with_http(
+            move |_| reply(unsafe_error.clone()),
+            || {
+                let receipt = receipt(&mut j).unwrap();
+                assert_eq!(receipt["detail"], "迅雷 · 下载失败");
+                assert!(!receipt.to_string().contains("secret"));
+            },
+        );
         for (action, method, suffix) in [
             ("retry", "", ""),
             ("startTask", "POST", "/resume"),

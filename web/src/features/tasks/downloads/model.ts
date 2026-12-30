@@ -1,7 +1,7 @@
 import { downloadStatus } from "../../subscriptions/model";
 import type { Item, Job, Snapshot } from "../../subscriptions/model";
 
-export const groups = ["进行中", "异常", "未提交", "已结束"] as const;
+export const groups = ["进行中", "异常", "未提交", "已结束", "历史失败"] as const;
 type Group = (typeof groups)[number];
 export type DownloadGroup = "全部" | Group;
 export const actions = {
@@ -102,23 +102,50 @@ export function downloadRows({
 }: Pick<Snapshot, "items" | "jobs" | "upgrades">) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const active = new Set<string>();
+  const latest = new Map<string, Job>();
+  for (const job of upgrades) {
+    if (!job.movieId) continue;
+    const prior = latest.get(job.movieId);
+    if (
+      !prior ||
+      !job.tag.startsWith("result-") ||
+      (prior.tag.startsWith("result-") && job.at > prior.at)
+    )
+      latest.set(job.movieId, job);
+  }
   const rows: Download[] = upgrades.map((job) => {
     const [status, ...reason] = job.state.split("，");
+    const settled = job.tag.startsWith("result-");
+    const failed =
+      job.failed ??
+      (job.state === "异常" || /失败|未通过|不可用|超时|停滞|停止换源/.test(job.state));
+    const history = settled && failed;
+    const current = job.movieId && latest.get(job.movieId);
+    const later = current && current !== job ? current.state : job.laterState;
+    const followUp =
+      history && later
+        ? (current && !current.tag.startsWith("result-") ? "当前" : "后续") + later.split("，")[0]
+        : history && job.hasRevision
+          ? "该条目另有升级记录"
+          : "";
+    const previous = job.previousTransfer && "上次下载 · " + job.previousTransfer;
     return {
       id: job.tag,
       job,
       title: job.title,
       type: "画质升级",
-      detail: [reason.join("，"), job.error, job.version.title].filter(Boolean).join(" · "),
-      group:
-        job.failed ||
-        job.state === "异常" ||
-        /失败|未通过|不可用|超时|停滞|停止换源/.test(job.state)
-          ? "异常"
-          : job.tag.startsWith("result-")
-            ? "已结束"
-            : "进行中",
-      status,
+      detail: [
+        followUp,
+        reason.join("，"),
+        job.transferDetail && !job.state.includes(job.transferDetail) && job.transferDetail,
+        job.error !== job.transferDetail && job.error,
+        previous,
+        job.version.title,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      group: history ? "历史失败" : settled ? "已结束" : failed ? "异常" : "进行中",
+      status: history ? "历史 · " + status : status,
     };
   });
   for (const [id, job] of Object.entries(jobs)) {
@@ -131,7 +158,13 @@ export function downloadRows({
       job,
       title,
       type: item?.typeName || "订阅",
-      detail: job.error || job.readiness?.reason || release,
+      detail:
+        [
+          job.transferDetail || job.error || job.readiness?.reason || release,
+          job.previousTransfer && "上次下载 · " + job.previousTransfer,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined,
       ...phase,
     });
   }

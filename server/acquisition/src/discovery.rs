@@ -40,7 +40,12 @@ fn send(query: Query) -> Result<Value> {
     #[cfg(not(test))]
     let mut response = request.send().map_err(|_| unavailable)?;
     if response.status() != reqwest::StatusCode::OK {
-        return Err(unavailable);
+        let body: Value = serde_json::from_reader(response.take(4096)).unwrap_or_default();
+        return Err(mymedia_subscriptions::releases::INDEX_ERRORS
+            .iter()
+            .copied()
+            .find(|&message| body["message"] == message)
+            .unwrap_or(unavailable));
     }
     decode_reply(&mut response)
 }

@@ -191,10 +191,37 @@ fn describes_release_attributes_and_prefers_seeded_compatible_upgrades() {
         best_version(&candidates, &current).unwrap()["subtitles"],
         "简中"
     );
-    candidates.push(json!({"height":720,"size":135,"medium":"蓝光"}));
+    for (codec, expected) in [("HEVC", false), ("AV1", false), ("", false), ("AVC", true)] {
+        let release = json!({"height":720,"size":135,"medium":"蓝光","codec":codec});
+        assert_eq!(best_version(&[release], &current).is_some(), expected);
+    }
+    let high = json!({"height":1080,"color":"SDR","size":200});
+    assert!(
+        best_version(
+            std::slice::from_ref(&high),
+            &json!({"height":720,"color":"HLG"})
+        )
+        .is_none()
+    );
+    assert!(best_version(&[high], &json!({"height":720,"color":"HDR PQ"})).is_none());
+    assert!(
+        best_version(
+            &[json!({"height":720,"size":135,"codec":"HEVC"})],
+            &json!({"height":720,"size":100,"codec":"H265"})
+        )
+        .is_some()
+    );
+    candidates.push(json!({"height":720,"size":135,"medium":"蓝光","codec":"AVC"}));
     assert_eq!(
         best_version(&candidates, &current).unwrap()["medium"],
         "蓝光"
+    );
+    assert!(
+        best_version(
+            std::slice::from_ref(&version),
+            &json!({"height":720,"color":"HLG"})
+        )
+        .is_some()
     );
     candidates.push(version);
     candidates.push(json!({"height":1080,"medium":"BDRemux"}));
@@ -649,6 +676,22 @@ fn automatic_search_distinguishes_source_failures_missing_upgrades_and_contentio
         with_provider(json!([release(0)]), json!([]), || {
             assert_eq!(advance(&mut st)["reason"], "资源检查失败")
         });
+        let mut refused = st.clone();
+        with_http(
+            |req| match req.url().path() {
+                "/service/search" => reply(json!({"torrents":[release(4000)]})),
+                "/api/v2/torrents/info" => reply(json!([])),
+                "/api/v2/torrents/add" => raw("Fails."),
+                _ => panic!(),
+            },
+            || {
+                assert_eq!(advance(&mut refused)["retrying"], true);
+                assert_eq!(
+                    refused["_quality"]["switch"]["k"]["transferDetail"],
+                    "qBittorrent 拒绝任务"
+                );
+            },
+        );
         st["_upgrades"]["other"] = json!({});
         with_provider(json!([release(4000)]), json!([]), || {
             assert_eq!(advance(&mut st), json!({}))
@@ -818,6 +861,8 @@ fn preserves_selectable_subtitles_and_fonts_only_on_matching_timelines() {
                         "2:s",
                         "-c:s",
                         "ass",
+                        "-metadata:s:a",
+                        "language=jpn",
                         "-metadata:s:s",
                         "language=chi",
                         "-metadata:s:s:0",
@@ -837,8 +882,32 @@ fn preserves_selectable_subtitles_and_fonts_only_on_matching_timelines() {
         }
         assert!(subtitles::synchronize(&old, &src, 10., 11.).is_err());
         let silent = root.join("silent.mkv");
-        video(&silent, "256x144");
+        video_duration(&silent, "256x144", "10");
         assert!(subtitles::synchronize(&old, &silent, 10., 10.).is_err());
+        let mut actual = probe(&silent).unwrap();
+        for langs in [
+            json!(["jpn", "eng"]),
+            json!(["und"]),
+            json!(["bogus"]),
+            json!(["jpn"]),
+        ] {
+            subtitles::recover_language(
+                &old,
+                &silent,
+                &json!({"languages":langs,"duration":10}),
+                &mut actual,
+            );
+            assert!(actual["_language"].is_null());
+        }
+        let old_info = probe(&old).unwrap();
+        assert!(
+            safe(&old_info, &actual, &Value::Null, true)
+                .unwrap_err()
+                .contains("缺少语言标签")
+        );
+        actual["languages"] = json!(["eng"]);
+        subtitles::recover_language(&old, &silent, &old_info, &mut actual);
+        assert_eq!(actual["languages"], json!(["eng"]));
         item["fingerprint"] = json!(fingerprint(&old));
         let mut st = app.read();
         st["live"] = json!(true);
@@ -849,6 +918,7 @@ fn preserves_selectable_subtitles_and_fonts_only_on_matching_timelines() {
             assert_eq!(result["changed"], true, "{result}");
         });
         let result = probe(&old).unwrap();
+        assert_eq!(result["languages"], json!(["jpn"]));
         assert_eq!(result["subtitleCount"], 2);
         assert_eq!(result["attachmentCount"], 1);
         assert_eq!(result["chinese"], true);
@@ -1587,6 +1657,53 @@ fn container_checks_leave_the_download_until_the_output_matches() {
         let mut actual = current.clone();
         actual["subtitleCodecs"] = json!(["ass"]);
         let old = root.join("movie/Demo.mp4");
+        let mut recovered = current.clone();
+        merge(
+            &mut recovered,
+            json!({"languages":["jpn"],"_language":"jpn"}),
+        );
+        let stage = subtitles::stage(
+            &old.with_extension("mkv"),
+            &src,
+            &current,
+            &recovered,
+            &Value::Null,
+            false,
+        )
+        .unwrap();
+        assert_eq!(probe(stage.path()).unwrap()["languages"], json!(["jpn"]));
+        let tools = TempDir::new().unwrap();
+        tool(
+            tools.path(),
+            "ffmpeg",
+            &format!(
+                r#"for arg do last="$arg"; done
+/bin/cp '{}' "$last""#,
+                src.display()
+            ),
+        );
+        with_env(
+            &[(
+                "TEST_MEDIA_PATH",
+                &format!(
+                    "{}:{}",
+                    tools.path().display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )],
+            || {
+                assert_eq!(
+                    subtitles::stage(&old, &src, &current, &actual, &Value::Null, false).err(),
+                    Some("封装后字幕轨道数不一致")
+                );
+                let mut shifted = current.clone();
+                shifted["duration"] = json!(12.0);
+                assert_eq!(
+                    subtitles::stage(&old, &src, &current, &shifted, &Value::Null, false).err(),
+                    Some("封装后音视频轨道或时长不一致")
+                );
+            },
+        );
         for extension in ["mov", "ts", "avi", "webm", "unknown"] {
             let target = old.with_extension(extension);
             let _ = subtitles::stage(&target, &src, &current, &actual, &Value::Null, true);
@@ -1636,6 +1753,7 @@ fn upgrades_poll_the_oldest_due_task_and_pause_only_confirmed_stalls() {
             let mut st = app.read();
             st["live"] = json!(true);
             let mut t = task("upgrade-1", "stalledDL");
+            t["num_seeds"] = json!(0);
             t["dlspeed"] = json!(0);
             let mut j = job(&item);
             merge(
@@ -2208,10 +2326,11 @@ fn higher_resolution_does_not_excuse_size_bitrate_or_lossless_audio_regression()
 fn monthly_failures_survive_eviction_and_successful_rechecks() {
     let mut st = json!({"live":true,"_quality":{"month":"2026-12","remaining":["a"],"titles":{"a":"Demo"},"errors":{"a":"索引不可用"}}});
     finish(&mut st, "a", "资源检查失败", false);
+    finish(&mut st, "a", "已升级", true);
     for n in 0..52 {
         finish(&mut st, &n.to_string(), "已升级", true);
     }
-    finish(&mut st, "a", "已升级", true);
+    st["_revisions"]["a"] = json!([{"tag":"revision"}]);
     let mut out = json!({});
     snapshot(&st, &mut out);
     let failures = rows(&out["upgrades"])
@@ -2221,6 +2340,8 @@ fn monthly_failures_survive_eviction_and_successful_rechecks() {
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0]["error"], "索引不可用");
     assert_eq!(failures[0]["title"], "Demo");
+    assert_eq!(failures[0]["laterState"], "已升级");
+    assert_eq!(failures[0]["hasRevision"], true);
     assert_eq!(out["qualityScan"]["failed"], 1);
     plan(&mut st, &json!({"month":"2027-01","ids":[]})).unwrap();
     assert_eq!(st["_quality"]["failures"], json!([]));
@@ -2748,7 +2869,7 @@ fn xunlei_errors_retry_the_same_upgrade_once_before_changing_releases() {
                                 "error"
                             };
                             reply(
-                                json!({"id":"t","destination_id":"dir","url":url,"status":status,"progress":15,"speed_bytes_per_second":if case=="writing"{128}else{0}}),
+                                json!({"id":"t","destination_id":"dir","url":url,"status":status,"params":{"error":"根据版权方要求，无法帮您下载"},"progress":15,"speed_bytes_per_second":if case=="writing"{128}else{0}}),
                             )
                         }
                         "/v1/tasks/t/pause" => {
@@ -2793,6 +2914,18 @@ fn xunlei_errors_retry_the_same_upgrade_once_before_changing_releases() {
                             run(app, &mut st, &item, "advance", "").unwrap();
                         }
                         let next = &st["_upgrades"]["k"];
+                        if case == "failed" {
+                            assert_eq!(
+                                public(next)["previousTransfer"],
+                                "迅雷 · 根据版权方要求，无法帮您下载"
+                            );
+                        }
+                        if case == "disabled" {
+                            assert_eq!(
+                                st["_quality"]["switch"]["k"]["transferDetail"],
+                                "迅雷 · 根据版权方要求，无法帮您下载"
+                            );
+                        }
                         match case {
                             "duplicate" | "refused" | "disabled" | "expired" => {
                                 assert!(next.is_null());
@@ -2826,4 +2959,76 @@ fn xunlei_errors_retry_the_same_upgrade_once_before_changing_releases() {
             }
         });
     });
+}
+
+#[test]
+fn permits_only_bounded_mp4_timestamp_repairs_and_classifies_mux_errors() {
+    for (raw, lang) in [
+        ("", "und"),
+        ("und", "und"),
+        ("ja", "jpn"),
+        ("JA-jp", "jpn"),
+        ("zh_Hans", "zho"),
+        ("CHI", "zho"),
+        ("zho", "zho"),
+        ("chs", "zho"),
+        ("cht", "zho"),
+        ("en", "eng"),
+        ("eng", "eng"),
+        ("ko", "kor"),
+        ("kor", "kor"),
+        ("de", "deu"),
+        ("ger", "deu"),
+        ("deu", "deu"),
+        ("fr", "fra"),
+        ("fre", "fra"),
+        ("fra", "fra"),
+        ("yue", "yue"),
+    ] {
+        assert_eq!(crate::delivery::audio_language(raw), lang);
+    }
+    let d = TempDir::new().unwrap();
+    let file = d.path().join("ffmpeg");
+    let cmd = Command::new(&file);
+    let equal = "[vost#0:0/copy @ x] Non-monotonic DTS; previous: 0, current: 0;";
+    let overlap = "[sost#0:1/mov_text @ x] Non-monotonic DTS; previous: 123, current: 100;";
+    for (msg, kind) in [
+        ("No space left on device", "磁盘空间不足"),
+        ("Permission denied", "暂时无法读写"),
+        ("[sost#0:0] Non-monotonic DTS", "字幕时间戳"),
+        (
+            "Non-monotonic DTS; previous: 10, current: 1;",
+            "音视频时间戳",
+        ),
+        (
+            "Non-monotonic DTS; previous: 9999999999999999999999, current: 1;",
+            "音视频时间戳",
+        ),
+        ("Subtitle conversion failed", "字幕转换"),
+        ("[sost#0:0] failed", "字幕转换"),
+        ("Could not find tag", "不支持源编码"),
+        ("not supported in container", "不支持源编码"),
+        ("other", "目标容器"),
+    ] {
+        tool(d.path(), "ffmpeg", &format!("echo '{msg}' >&2; exit 234"));
+        assert!(subtitles::remux(&cmd, "mp4").unwrap_err().contains(kind));
+    }
+    for (retry, exit, ok) in [
+        (equal, 0, true),
+        (overlap, 0, true),
+        ("bad", 0, false),
+        ("[error]", 0, false),
+        ("failed", 1, false),
+    ] {
+        tool(
+            d.path(),
+            "ffmpeg",
+            &format!(
+                r#"case "$*" in *-xerror*) echo '{equal}' >&2; exit 234;; esac
+echo '{retry}' >&2; exit {exit}"#
+            ),
+        );
+        assert_eq!(subtitles::remux(&cmd, "mov").is_ok(), ok);
+        assert!(subtitles::remux(&cmd, "matroska").is_err());
+    }
 }

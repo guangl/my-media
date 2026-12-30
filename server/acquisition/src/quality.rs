@@ -27,7 +27,17 @@ pub fn public(job: &Value) -> Value {
     let mut v = project(
         job,
         &[
-            "tag", "movieId", "at", "title", "state", "progress", "speed", "version",
+            "tag",
+            "movieId",
+            "at",
+            "title",
+            "state",
+            "progress",
+            "speed",
+            "version",
+            "error",
+            "transferDetail",
+            "previousTransfer",
         ],
     );
     if job["_expected"].is_string() && job["kind"].is_string() {
@@ -74,6 +84,13 @@ pub fn snapshot(st: &Value, out: &mut Value) {
             .filter(|j| !visible.contains(s(&j["tag"])))
             .cloned(),
     );
+    // Legacy history may have lost the success row. Revisions prove a
+    // replacement exists, but cannot establish the ordering of those events.
+    for row in &mut upgrades {
+        if row["failed"] == true && !rows(&st["_revisions"][s(&row["movieId"])]).is_empty() {
+            row["hasRevision"] = json!(true);
+        }
+    }
     if !upgrades.is_empty() {
         out["upgrades"] = json!(upgrades)
     }
@@ -97,6 +114,8 @@ pub fn update(j: &mut Value, tasks: &[Value]) -> Result<Option<Value>> {
         downloads::task(tasks, j)?.cloned()
     };
     if let Some(t) = &t {
+        downloads::observe_error(j, t);
+        remove(j, "error");
         let (status, speed) = if downloads::completed(t) {
             ("待核验", 0)
         } else if matches!(s(&t["state"]), "error" | "missingFiles") {
@@ -208,8 +227,23 @@ fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
             row["downloader"] = last["downloader"].clone();
             row["stoppedAt"] = last["stoppedAt"].clone();
         }
+        let transfer = if job.is_object() { &job } else { last };
+        merge(
+            &mut row,
+            project(transfer, &["transferDetail", "previousTransfer"]),
+        );
         if q["errors"][k].is_string() {
             row["error"] = q["errors"][k].clone();
+        }
+        // A fresh check can outlive the 50 recent rows. Keep its outcome
+        // alongside older failures without changing their state or timestamp.
+        for earlier in q["failures"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .filter(|v| v["movieId"] == k)
+        {
+            earlier["laterState"] = json!(reason);
         }
         if failed && q["month"].is_string() {
             row["tag"] = json!(format!("result-{k}-{}", id()));
@@ -347,6 +381,26 @@ fn describe(r: &Value, current: &Value, source: &str) -> Value {
         "depth":pick(&[("10 bit","(?i)10.?bit|hi10p"),("8 bit","(?i)8.?bit")]),
         "audio":words("(?i)truehd|atmos|flac|e-?ac-?3|ac-?3|aac|opus|dts(?:-hd)?"),"subtitles":words("(?i)简中?|繁中?|簡中?|chs|cht|内封|内嵌|中字")})
 }
+fn codec(v: &Value) -> &str {
+    match s(&v["codec"]) {
+        "H264" => "AVC",
+        "H265" => "HEVC",
+        other => other,
+    }
+}
+
+// Use the same thresholds for the advertised size and the measured total bitrate.
+fn improves(old: &Value, new: &Value, medium: &Value, metric: &str) -> bool {
+    let before = num(&old[metric]) as i128;
+    let after = num(&new[metric]) as i128;
+    if num(&new["height"]) > num(&old["height"]) {
+        return after >= before || metric == "size" && after == 0;
+    }
+    new["height"] == old["height"]
+        && after * 100 >= before * 135
+        && (medium == "BDRemux" || !codec(old).is_empty() && codec(old) == codec(new))
+}
+
 fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
     let duration = old["duration"].as_f64().unwrap_or_default();
     if num(&new["width"]) < num(&old["width"]) || num(&new["height"]) < num(&old["height"]) {
@@ -368,20 +422,21 @@ fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
             .iter()
             .any(|x| x != "und" && !rows(&new["languages"]).contains(x))
         {
-            return Err("新版未标明原有音轨语言，保留原版");
+            return Err(if rows(&new["languages"]).contains(&json!("und")) {
+                "新版音轨缺少语言标签，无法确认原配音，保留原版"
+            } else {
+                "新版缺少原有语言的音轨，保留原版"
+            });
         }
         if num(&new["audioCount"]) < num(&old["audioCount"]) || lossless(old) && !lossless(new) {
             return Err("音轨减少或无损音频降级，保留原版");
         }
-        if num(&new["height"]) > num(&old["height"]) && num(&new["bitrate"]) < num(&old["bitrate"])
-        {
-            return Err("高分辨率版本实测总码率降低，保留原版");
-        }
-        if new["height"] == old["height"]
-            && ((num(&new["bitrate"]) as f64) < num(&old["bitrate"]) as f64 * 1.35
-                || new["codec"] != old["codec"] && j["version"]["medium"] != "BDRemux")
-        {
-            return Err("实测未确认画质提升，保留原版");
+        if !improves(old, new, &j["version"]["medium"], "bitrate") {
+            return Err(if num(&new["height"]) > num(&old["height"]) {
+                "高分辨率版本实测总码率降低，保留原版"
+            } else {
+                "实测未确认画质提升，保留原版"
+            });
         }
     }
     Ok(())
@@ -413,23 +468,13 @@ fn lossless(v: &Value) -> bool {
 }
 
 fn best_version<'a>(options: &'a [Value], current: &Value) -> Option<&'a Value> {
-    let codec = match s(&current["codec"]) {
-        "H264" => "AVC",
-        other => other,
-    };
     options
         .iter()
         .filter(|v| {
             v["seeders"] != 0
                 && !(lossless(current) && !s(&v["audio"]).is_empty() && !lossless(v))
-                && (num(&v["height"]) > num(&current["height"])
-                    && (v["size"].is_null()
-                        || num(&v["size"]) == 0
-                        || num(&v["size"]) >= num(&current["size"]))
-                    || v["height"] == current["height"]
-                        && num(&v["size"]) as f64 >= num(&current["size"]) as f64 * 1.35
-                        && (matches!(s(&v["medium"]), "BDRemux" | "蓝光")
-                            || !codec.is_empty() && v["codec"] == codec))
+                && !(matches!(s(&current["color"]), "HLG" | "HDR PQ") && v["color"] == "SDR")
+                && improves(current, v, &v["medium"], "size")
         })
         .max_by_key(|v| {
             (
@@ -595,6 +640,9 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
                 st,
                 &json!({"op":"download","choice":choice,"_movie":item}),
             ) {
+                Err("下载器拒绝任务") => {
+                    return Ok(failover::reject(st, k, "下载失败，qBittorrent 拒绝任务"));
+                }
                 Err(downloads::DUPLICATE) => options.retain(|v| v["choice"] != choice),
                 Err(e) => return Err(e),
                 Ok(_) => return Ok(json!({"waiting":true})),
@@ -659,6 +707,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     };
     let t = match update(&mut j, &tasks) {
         Err(xunlei::FAILED) if automatic && j["original"] == prior && j["ref"] == item["ref"] => {
+            st["_upgrades"][k]["transferDetail"] = json!(xunlei::FAILED);
             return failover::download_failed(service, st, k, "下载失败，迅雷拒绝任务");
         }
         result => result?,
@@ -765,7 +814,10 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     let verify = || {
         let (src, _) = delivery::candidate(&show, &j)?;
         let checked = identity(&src)?;
-        let actual = probe(&src)?;
+        let mut actual = probe(&src)?;
+        if automatic {
+            subtitles::recover_language(&path, &src, &current, &mut actual);
+        }
         // Check the downloaded file before adding any previous tracks or fonts.
         safe(&current, &actual, &j, automatic)?;
         Ok((src, checked, actual))
