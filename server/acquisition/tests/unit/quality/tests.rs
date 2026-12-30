@@ -19,7 +19,9 @@ use crate::{
 use mymedia_subscriptions::feeds::quality_episode;
 use rustix::fs::StatVfs;
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::MetadataExt, path::Path, process::Command, sync::Arc};
+use std::{
+    collections::HashSet, fs, os::unix::fs::MetadataExt, path::Path, process::Command, sync::Arc,
+};
 use tempfile::TempDir;
 
 // Keep the real statvfs error path while giving simulated downloads a
@@ -330,7 +332,7 @@ fn video_duration(path: &Path, size: &str, duration: &str) {
     assert!(status.success());
 }
 
-fn with_media(test: impl FnOnce(&Acquisition, &Path, Value)) {
+fn with_media(test: impl FnOnce(&Arc<Acquisition>, &Path, Value)) {
     let dir = TempDir::new().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let app = service(&dir);
@@ -654,6 +656,97 @@ fn manual_replacement_requires_inspection_and_restore_verifies_the_backup() {
         );
         assert_eq!(fs::read(path).unwrap(), original);
         assert_eq!(st["_revisions"]["k"], json!([]));
+    });
+}
+
+#[test]
+fn parallel_reviews_fill_slots_once_across_queues_even_when_downloads_are_full() {
+    let dir = TempDir::new().unwrap();
+    let app = service(&dir);
+    let mut st = json!({"live":true,"_upgrades":{"active":{},"second":{}},
+        "_quality":{"manual":{"manual":"M"},"retry":{"retry":now()+600},"later":{"waiting":true},
+            "recheck":["busy","active","manual","retry","waiting","a","a","b"],
+            "remaining":["active","month","b"]}});
+    app.commit(&st).unwrap();
+    let busy = HashSet::from(["busy".to_owned()]);
+    assert_eq!(
+        app.quality_checks(&busy, 4, 0),
+        ["manual", "month", "a", "b"]
+    );
+    assert!(app.quality_checks(&busy, 0, 0).is_empty());
+    st["_upgrades"] = json!({});
+    app.commit(&st).unwrap();
+    assert_eq!(app.quality_checks(&busy, 1, 0), ["waiting"]);
+    st["live"] = json!(false);
+    app.commit(&st).unwrap();
+    assert!(app.quality_checks(&busy, 4, 0).is_empty());
+}
+
+#[test]
+fn review_queues_a_candidate_without_a_download_slot_and_submits_it_only_once() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["recheck"] = json!(["k"]);
+        st["_upgrades"] = json!({"other":{"at":now()}});
+        st["_quality"]["retry"]["other"] = json!(now() + 600);
+        app.commit(&st).unwrap();
+        let owner = app.clone();
+        with_http(
+            move |req| {
+                assert_eq!(req.url().path(), "/service/search");
+                let _guard = owner.writer.try_lock().unwrap();
+                let mut updated = owner.read();
+                updated["_quality"]["manual"]["another"] = json!("keep");
+                owner.commit(&updated).unwrap();
+                reply(json!({"torrents":[release(4000)]}))
+            },
+            || app.check_quality(&item).unwrap(),
+        );
+        let mut st = app.read();
+        assert_eq!(st["_quality"]["later"]["k"], true);
+        assert_eq!(st["_quality"]["manual"]["another"], "keep");
+        assert!(st["_upgrades"]["k"].is_null());
+        let next = json!({"op":"plan","transfers":true});
+        assert_eq!(command(app, &mut st, &next).unwrap(), json!({}));
+        let advance = json!({"op":"advance","transfers":true,"_movie":item});
+        assert_eq!(command(app, &mut st, &advance).unwrap(), json!({}));
+        st["_upgrades"] = json!({});
+        assert_eq!(command(app, &mut st, &next).unwrap()["itemId"], "k");
+        with_http(
+            |req| match req.url().path() {
+                "/api/v2/torrents/info" => reply(json!([])),
+                "/api/v2/torrents/add" => raw("Ok."),
+                other => panic!("unexpected request {other}"),
+            },
+            || assert_eq!(command(app, &mut st, &advance).unwrap()["waiting"], true),
+        );
+        assert!(st["_upgrades"]["k"].is_object());
+        assert!(app.quality_ready.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn cancelling_during_lookup_discards_the_in_flight_result() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["recheck"] = json!(["k"]);
+        app.commit(&st).unwrap();
+        let owner = app.clone();
+        with_http(
+            move |_| {
+                let _guard = owner.writer.try_lock().unwrap();
+                let mut updated = owner.read();
+                updated["_quality"]["recheck"] = json!([]);
+                owner.commit(&updated).unwrap();
+                reply(json!({"torrents":[release(4000)]}))
+            },
+            || app.check_quality(&item).unwrap(),
+        );
+        assert_eq!(app.read()["_quality"]["recheck"], json!([]));
+        assert!(app.read()["_quality"]["later"]["k"].is_null());
+        assert!(app.quality_ready.lock().unwrap().is_empty());
     });
 }
 

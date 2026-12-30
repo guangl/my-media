@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     path::{Component, Path, PathBuf},
+    sync::Mutex,
 };
 #[cfg(test)]
 use tests::statvfs;
@@ -196,6 +197,9 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
         .min_by_key(|(k, _)| num(&q["retry"][*k]))
     {
         return Ok(json!({"itemId":k}));
+    }
+    if b["transfers"] == true {
+        return Ok(json!({}));
     }
     // Prioritise explicit requests and ready transfers. A small set of
     // previously observed misses may be placed at the head of a bulk replay.
@@ -625,19 +629,33 @@ fn linked_anime(item: &Value) -> Option<Value> {
     Some(show)
 }
 
+pub(crate) type FeedCache = Mutex<Option<(i64, Vec<Value>)>>;
+
 // Adjacent episodes share a public feed. Never reuse personal, failed or
 // incomplete lookups. The selected episode and its file are resolved afresh.
 fn public_feed(service: &Acquisition, show: &Value) -> (Vec<Value>, Vec<String>) {
     let id = num(&show["bgm"]);
-    if let Some((subject, until, list)) = &*service.quality_feed.lock().unwrap()
-        && *subject == id
+    if id <= 0 {
+        return feeds::releases(service, show);
+    }
+    // Share an in-flight fetch only within a subject. No global lock is
+    // held during network calls, including when a feed is unavailable.
+    let slot = {
+        let mut feeds = service.quality_feeds.lock().unwrap();
+        if feeds.len() >= 8 && !feeds.contains_key(&id) {
+            feeds.pop_first();
+        }
+        feeds.entry(id).or_default().clone()
+    };
+    let mut cache = slot.lock().unwrap();
+    if let Some((until, list)) = &*cache
         && *until > now()
     {
         return (list.clone(), vec![]);
     }
     let result = feeds::releases(service, show);
-    if id > 0 && result.1.is_empty() && !result.0.is_empty() && result.0.len() <= 1500 {
-        *service.quality_feed.lock().unwrap() = Some((id, now() + 900, result.0.clone()));
+    if result.1.is_empty() && !result.0.is_empty() && result.0.len() <= 1500 {
+        *cache = Some((now() + 900, result.0.clone()));
     }
     result
 }
@@ -721,6 +739,376 @@ fn explain(
     format!("匹配 {} 个版本，{}", options.len(), reasons.join("、"))
 }
 
+struct Versions {
+    options: Vec<Value>,
+    records: Vec<(String, Value)>,
+    errors: Vec<String>,
+    found: usize,
+    excluded: usize,
+    unresolved: usize,
+}
+
+fn versions(
+    service: &Acquisition,
+    st: &Value,
+    item: &Value,
+    mut show: Value,
+    current: &Value,
+    prior: &Value,
+    automatic: bool,
+) -> Versions {
+    let k = s(&item["itemId"]);
+    let history = &st["_quality"]["rejected"][k];
+    let n = s(&item["episode"]).parse::<i64>().unwrap_or(1);
+    let (list, mut errors) = candidates(service, st, item, &mut show, n);
+    let mut urls = HashSet::new();
+    let found = list.len();
+    let (mut excluded, mut unresolved) = (0, 0);
+    let mut options = vec![];
+    let mut records = vec![];
+    let until = now() + 900;
+    for r in list {
+        let linked = r["_linked"] == true;
+        let anime = linked || show["kind"] == "anime";
+        let episode = if linked {
+            num(&item["qualityNumber"])
+        } else {
+            n
+        };
+        let mut matcher = show.clone();
+        if anime
+            && !s(&r["episodeRange"]).is_empty()
+            && let Some((start, end)) = s(&r["episodeRange"]).split_once('-')
+            && let (Ok(start), Ok(end)) = (start.parse::<i64>(), end.parse::<i64>())
+            && !(start..=end).contains(&episode)
+        {
+            continue;
+        }
+        if r["matchName"].is_string() {
+            matcher["_english"] = r["matchName"].clone();
+        }
+        if (if anime {
+            (num(&r["ep"]) != episode && s(&r["episodeRange"]).is_empty())
+                || releases::episode(s(&r["title"]))
+                    .is_some_and(|(season, _)| season != num(&show["season"]))
+        } else if r["episodeFile"].is_object() {
+            r["episodeFile"]["episode"] != n || r["episodeFile"]["season"] != show["season"]
+        } else {
+            releases::number(&matcher, s(&r["title"])) != Some(n)
+        }) || model::matches(
+            "(?i)upscale|esrgan|extended|director.s.cut|补帧|插帧|画质增强|删减|加长|剪辑",
+            s(&r["title"]),
+        ) {
+            continue;
+        }
+        let r = if anime {
+            match quality_episode(r, num(&show["season"]), episode) {
+                Ok(Some(release)) => release,
+                Ok(None) => {
+                    unresolved += 1;
+                    continue;
+                }
+                Err(error) => {
+                    errors.push(error.into());
+                    continue;
+                }
+            }
+        } else {
+            r
+        };
+        if !s(&r["url"]).is_empty() && !urls.insert(s(&r["url"]).to_owned()) {
+            continue;
+        }
+        let mut version = describe(
+            &r,
+            current,
+            if s(&r["url"]).starts_with("https://mikanani.me/") {
+                "蜜柑"
+            } else if anime {
+                "AniBT"
+            } else {
+                releases::INDEX
+            },
+        );
+        if show["kind"] == "av" {
+            version["title"] = json!(format!("私密视频 {}p", version["height"]));
+        }
+        if failover::excluded(
+            history,
+            prior,
+            &item["ref"],
+            s(&version["title"]),
+            downloads::magnet(s(&r["url"])).as_deref().unwrap_or(""),
+        ) {
+            excluded += 1;
+            continue;
+        }
+        let choice = id();
+        records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"episodeFile":r["episodeFile"]})));
+        version["choice"] = json!(choice);
+        options.push(version);
+        if !automatic && options.len() >= 150 {
+            break;
+        }
+    }
+
+    Versions {
+        options,
+        records,
+        errors,
+        found,
+        excluded,
+        unresolved,
+    }
+}
+
+fn unmatched(st: &mut Value, k: &str, mut errors: Vec<String>, explanation: String) -> Value {
+    let previous = s(&st["_quality"]["switch"][k]["reason"]).to_owned();
+    let reason = match (errors.is_empty(), previous.is_empty()) {
+        (true, true) => "未找到更优版本".to_owned(),
+        (false, true) => "资源检查失败".to_owned(),
+        (true, false) => format!("{previous}，没有其他合格版本"),
+        (false, false) => format!("{previous}，换源检索失败"),
+    };
+    if !errors.is_empty() {
+        errors.sort();
+        errors.dedup();
+        st["_quality"]["errors"][k] = json!(errors.join(" · "));
+    }
+    if reason == "未找到更优版本" {
+        st["_quality"]["explanation"][k] = json!(explanation);
+    }
+    finish(st, k, &reason, false)
+}
+
+fn scheduled(st: &Value, k: &str) -> bool {
+    let q = &st["_quality"];
+    st["live"] == true
+        && !k.is_empty()
+        && st["_upgrades"][k].is_null()
+        && num(&q["retry"][k]) <= now()
+        && (q["manual"][k].is_string()
+            || rows(&q["recheck"])
+                .iter()
+                .chain(rows(&q["remaining"]))
+                .any(|id| id == k))
+}
+
+fn fresh(choices: &[Value]) -> bool {
+    choices
+        .first()
+        .is_some_and(|choice| num(&choice["until"]) > now())
+}
+
+enum Check {
+    Ready(Vec<Value>),
+    Unmatched(Vec<String>, String),
+    Replaced,
+}
+
+fn inspect(service: &Acquisition, st: &Value, item: &Value) -> Result<Check> {
+    let (path, prior, show) = target(item)?;
+    let k = s(&item["itemId"]);
+    let q = &st["_quality"];
+    let history = &q["rejected"][k];
+    if q["switch"][k].is_object() && (history["original"] != prior || history["ref"] != item["ref"])
+    {
+        return Ok(Check::Replaced);
+    }
+    delivery::guard(library_kind(item))?;
+    let current = probe(&path)?;
+    let Versions {
+        mut options,
+        records,
+        errors,
+        found,
+        excluded,
+        unresolved,
+    } = versions(service, st, item, show, &current, &prior, true);
+    let mut choices = Vec::new();
+    while let Some(best) = best_version(&options, &current) {
+        let key = s(&best["choice"]).to_owned();
+        if let Some((_, record)) = records.iter().find(|(id, _)| id == &key) {
+            choices.push(record.clone());
+        }
+        if choices.len() == 4 {
+            break;
+        }
+        options.retain(|v| v["choice"] != key);
+    }
+    if choices.is_empty() {
+        Ok(Check::Unmatched(
+            errors,
+            explain(&options, &current, found, excluded, unresolved),
+        ))
+    } else {
+        Ok(Check::Ready(choices))
+    }
+}
+
+impl Acquisition {
+    /// Only the host's single review coordinator allocates these slots. IDs in
+    /// flight remain in the durable queue until the latest revision is updated.
+    pub fn quality_checks(&self, busy: &HashSet<String>, limit: usize, turn: usize) -> Vec<String> {
+        let rev = self.revision();
+        let st = &rev.data;
+        if self.stopping() || self.preview || st["live"] != true || limit == 0 {
+            return vec![];
+        }
+        let q = &st["_quality"];
+        let mut result = Vec::new();
+        let mut selected = HashSet::new();
+        let time = now();
+        let eligible = |k: &str| {
+            !busy.contains(k) && st["_upgrades"][k].is_null() && num(&q["retry"][k]) <= time
+        };
+        // After a restart or an expired offer, refresh just one waiting
+        // candidate when a transfer can start. Never re-scan a full waiting list.
+        if capacity(&st["_upgrades"])
+            && !busy.iter().any(|k| q["later"][k] == true)
+            && self.ready_transfer(st).is_none()
+            && let Some((k, _)) =
+                entries(&q["later"]).find(|(k, _)| eligible(k) && scheduled(st, k))
+        {
+            result.push(k.clone());
+            selected.insert(k.as_str());
+        }
+        let mut manual = entries(&q["manual"]).map(|(k, _)| k.as_str());
+        let mut batch = rows(&q["recheck"]).iter().map(s);
+        let mut month = rows(&q["remaining"]).iter().map(s);
+        while result.len() < limit {
+            let k = match (turn + result.len()) % 4 {
+                0 => manual
+                    .next()
+                    .or_else(|| batch.next())
+                    .or_else(|| month.next()),
+                1 => month
+                    .next()
+                    .or_else(|| batch.next())
+                    .or_else(|| manual.next()),
+                _ => batch
+                    .next()
+                    .or_else(|| manual.next())
+                    .or_else(|| month.next()),
+            };
+            let Some(k) = k else { break };
+            if !k.is_empty() && q["later"][k].is_null() && eligible(k) && selected.insert(k) {
+                result.push(k.to_owned());
+            }
+        }
+        result
+    }
+
+    fn ready_transfer(&self, st: &Value) -> Option<String> {
+        let offers = self.quality_ready.lock().unwrap();
+        offers
+            .iter()
+            .find(|(k, choices)| {
+                st["_quality"]["later"][*k] == true && fresh(choices) && scheduled(st, k)
+            })
+            .map(|(k, _)| k.clone())
+    }
+
+    /// Probing, index requests and manifest verification run without the state
+    /// writer. No downloader calls or file changes are permitted in this stage.
+    pub fn check_quality(&self, item: &Value) -> Result<()> {
+        let k = s(&item["itemId"]);
+        let before = self.revision();
+        if self.preview
+            || self.stopping()
+            || !scheduled(&before.data, k)
+            || crate::migration::legacy(item)
+        {
+            return Ok(());
+        }
+        let result = inspect(self, &before.data, item);
+        let _guard = self.writer.lock().map_err(|_| "订阅写入不可用")?;
+        let latest = self.revision();
+        let q = &latest.data["_quality"];
+        if self.stopping()
+            || !scheduled(&latest.data, k)
+            || before.data["_quality"]["month"] != q["month"]
+            || ["switch", "rejected", "manual", "retry", "later"]
+                .iter()
+                .any(|field| before.data["_quality"][*field][k] != q[*field][k])
+            || before.data["_revisions"][k] != latest.data["_revisions"][k]
+        {
+            return Ok(());
+        }
+        let mut st = latest.data.clone();
+        remove(&mut st["_quality"]["bindRetries"], k);
+        st["_quality"]["titles"][k] = json!(label(item));
+        // A rename or replacement during the lookup invalidates this result.
+        if result.is_ok() && target(item).is_err() {
+            st["_quality"]["retry"][k] = json!(now() + 60);
+        } else {
+            match result {
+                Ok(Check::Ready(choices)) => {
+                    st["_quality"]["later"][k] = json!(true);
+                    let mut offers = self.quality_ready.lock().unwrap();
+                    offers.retain(|id, v| fresh(v) && st["_quality"]["later"][id] == true);
+                    if offers.len() < 256 {
+                        offers.insert(k.to_owned(), choices);
+                    }
+                }
+                Ok(Check::Unmatched(errors, detail)) => {
+                    unmatched(&mut st, k, errors, detail);
+                }
+                Ok(Check::Replaced) => {
+                    finish(&mut st, k, "原文件已变动，停止换源", false);
+                }
+                Err(reason) => {
+                    unmatched(&mut st, k, vec![reason.to_owned()], String::new());
+                }
+            }
+        }
+        self.commit(&st)?;
+        Ok(())
+    }
+}
+
+// Submission is serialized. Rebind to the catalogue and recheck the file,
+// slot, and release identity before consuming a short-lived offer.
+fn transfer(service: &Acquisition, st: &mut Value, item: &Value) -> Result<Value> {
+    let k = s(&item["itemId"]);
+    if !capacity(&st["_upgrades"]) || !scheduled(st, k) || st["_quality"]["later"][k] != true {
+        return Ok(json!({}));
+    }
+    let Some(choices) = service.quality_ready.lock().unwrap().remove(k) else {
+        return Ok(json!({}));
+    };
+    if !fresh(&choices) || choices[0]["movie"] != *item {
+        return Ok(json!({}));
+    }
+    let (path, _, _) = target(item)?;
+    for choice in choices {
+        check_space(
+            path.parent().unwrap(),
+            choice["version"]["size"].as_u64().unwrap_or(0),
+        )?;
+        let key = id();
+        cache_choices(service, vec![(key.clone(), choice)]);
+        match operate(
+            service,
+            st,
+            &json!({"op":"download","choice":key,"_movie":item}),
+        ) {
+            Err(downloads::DUPLICATE) => continue,
+            Err("下载器拒绝任务") => {
+                return Ok(failover::reject(st, k, "下载失败，qBittorrent 拒绝任务"));
+            }
+            Err(e) => return Err(e),
+            Ok(_) => return Ok(json!({"waiting":true})),
+        }
+    }
+    Ok(unmatched(
+        st,
+        k,
+        vec![],
+        "下载器已有相同版本或清单已失效".to_owned(),
+    ))
+}
+
 fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     let item = &b["_movie"];
     let k = s(&item["itemId"]);
@@ -749,102 +1137,19 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         {
             return Ok(finish(st, k, "原文件已变动，停止换源", false));
         }
-        let (list, mut errors) = candidates(service, st, item, &mut show, n);
-        let mut urls = HashSet::new();
-        let found = list.len();
-        let (mut excluded, mut unresolved) = (0, 0);
-        let mut options = vec![];
-        let mut records = vec![];
-        let until = now() + 900;
-        for r in list {
-            let linked = r["_linked"] == true;
-            let anime = linked || show["kind"] == "anime";
-            let episode = if linked {
-                num(&item["qualityNumber"])
-            } else {
-                n
-            };
-            let mut matcher = show.clone();
-            if anime
-                && !s(&r["episodeRange"]).is_empty()
-                && let Some((start, end)) = s(&r["episodeRange"]).split_once('-')
-                && let (Ok(start), Ok(end)) = (start.parse::<i64>(), end.parse::<i64>())
-                && !(start..=end).contains(&episode)
-            {
-                continue;
-            }
-            if r["matchName"].is_string() {
-                matcher["_english"] = r["matchName"].clone();
-            }
-            if (if anime {
-                (num(&r["ep"]) != episode && s(&r["episodeRange"]).is_empty())
-                    || releases::episode(s(&r["title"]))
-                        .is_some_and(|(season, _)| season != num(&show["season"]))
-            } else if r["episodeFile"].is_object() {
-                r["episodeFile"]["episode"] != n || r["episodeFile"]["season"] != show["season"]
-            } else {
-                releases::number(&matcher, s(&r["title"])) != Some(n)
-            }) || model::matches(
-                "(?i)upscale|esrgan|extended|director.s.cut|补帧|插帧|画质增强|删减|加长|剪辑",
-                s(&r["title"]),
-            ) {
-                continue;
-            }
-            let r = if anime {
-                match quality_episode(r, num(&show["season"]), episode) {
-                    Ok(Some(release)) => release,
-                    Ok(None) => {
-                        unresolved += 1;
-                        continue;
-                    }
-                    Err(error) => {
-                        errors.push(error.into());
-                        continue;
-                    }
-                }
-            } else {
-                r
-            };
-            if !s(&r["url"]).is_empty() && !urls.insert(s(&r["url"]).to_owned()) {
-                continue;
-            }
-            let mut version = describe(
-                &r,
-                &current,
-                if s(&r["url"]).starts_with("https://mikanani.me/") {
-                    "蜜柑"
-                } else if anime {
-                    "AniBT"
-                } else {
-                    releases::INDEX
-                },
-            );
-            if show["kind"] == "av" {
-                version["title"] = json!(format!("私密视频 {}p", version["height"]));
-            }
-            if failover::excluded(
-                history,
-                &prior,
-                &item["ref"],
-                s(&version["title"]),
-                downloads::magnet(s(&r["url"])).as_deref().unwrap_or(""),
-            ) {
-                excluded += 1;
-                continue;
-            }
-            let choice = id();
-            records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"episodeFile":r["episodeFile"]})));
-            version["choice"] = json!(choice);
-            options.push(version);
-            if !automatic && options.len() >= 150 {
-                break;
-            }
-        }
+        let Versions {
+            mut options,
+            records,
+            errors,
+            found,
+            excluded,
+            unresolved,
+        } = versions(service, st, item, show, &current, &prior, automatic);
         cache_choices(service, records);
         if !automatic {
             return Ok(json!({"current":current,"versions":options,"errors":errors}));
         }
-        let previous = s(&switching["reason"]).to_owned();
+
         let mut duplicate = false;
         while let Some(best) = best_version(&options, &current) {
             if !capacity(&st["_upgrades"]) {
@@ -869,25 +1174,12 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
                 Ok(_) => return Ok(json!({"waiting":true})),
             }
         }
-        let reason = match (errors.is_empty(), previous.is_empty()) {
-            (true, true) => "未找到更优版本".to_owned(),
-            (false, true) => "资源检查失败".to_owned(),
-            (true, false) => format!("{previous}，没有其他合格版本"),
-            (false, false) => format!("{previous}，换源检索失败"),
+        let explanation = if duplicate {
+            "下载器已有相同版本或清单已失效".to_owned()
+        } else {
+            explain(&options, &current, found, excluded, unresolved)
         };
-        if !errors.is_empty() {
-            errors.sort();
-            errors.dedup();
-            st["_quality"]["errors"][k] = json!(errors.join(" · "));
-        }
-        if reason == "未找到更优版本" {
-            st["_quality"]["explanation"][k] = json!(if duplicate {
-                "下载器已有相同版本或清单已失效".to_owned()
-            } else {
-                explain(&options, &current, found, excluded, unresolved)
-            });
-        }
-        return Ok(finish(st, k, &reason, false));
+        return Ok(unmatched(st, k, errors, explanation));
     }
     if op == "restore" && j.is_null() && !revision.is_null() && revision == b["tag"] {
         let tag = s(&revision);
@@ -1144,7 +1436,17 @@ fn label(item: &Value) -> String {
 pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     let op = s(&b["op"]);
     if op == "plan" {
-        return plan(st, b);
+        let plan = plan(st, b)?;
+        if b["transfers"] == true
+            && plan["itemId"].is_null()
+            && plan["due"] != true
+            && st["live"] == true
+            && capacity(&st["_upgrades"])
+            && let Some(k) = service.ready_transfer(st)
+        {
+            return Ok(json!({"itemId":k}));
+        }
+        return Ok(plan);
     }
     if matches!(op, "advance" | "upgrade" | "defer") && st["live"] != true {
         return Err("调度已暂停");
@@ -1156,6 +1458,9 @@ pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value
     };
     if k.is_empty() {
         return Err("缺少影片编号");
+    }
+    if op == "defer" && b["review"] == true && !scheduled(st, k) {
+        return Ok(json!({}));
     }
     match op {
         "defer" if b["busy"] == true || b["unavailable"] == true => {
@@ -1191,7 +1496,12 @@ pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value
                 return Ok(json!({}));
             }
             st["_quality"]["titles"][k] = json!(label(&b["_movie"]));
-            match operate(service, st, b) {
+            let outcome = if b["transfers"] == true && st["_upgrades"][k].is_null() {
+                transfer(service, st, &b["_movie"])
+            } else {
+                operate(service, st, b)
+            };
+            match outcome {
                 Ok(v) => Ok(v),
                 Err(reason) if st["_upgrades"][k].is_object() => {
                     let job = &mut st["_upgrades"][k];

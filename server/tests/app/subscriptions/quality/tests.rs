@@ -1,4 +1,4 @@
-use super::{BUSY, Coordinator, UNAVAILABLE, defer, request};
+use super::{BUSY, Coordinator, UNAVAILABLE, defer, parallelism, request};
 use crate::infrastructure::db::Database;
 use mymedia_acquisition::Acquisition;
 use serde_json::json;
@@ -57,8 +57,18 @@ async fn monthly_plan_records_a_missing_catalog_item_and_defers_it() {
         monthly: false,
         ..runner
     };
-    assert_eq!(runner.step(&database, pool).await, Some(4));
+    assert_eq!(runner.step(&database, pool).await, None);
+    assert_eq!(runner.review_one(pool, item.to_owned()).await, item);
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(saved["_quality"]["bindRetries"][item], 1);
     assert!(saved["_quality"]["retry"][item].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn bounds_concurrent_quality_reads_independently_of_transfer_slots() {
+    assert_eq!(parallelism(None), 4);
+    assert_eq!(parallelism(Some("invalid")), 4);
+    assert_eq!(parallelism(Some("0")), 1);
+    assert_eq!(parallelism(Some("6")), 6);
+    assert_eq!(parallelism(Some("100")), 8);
 }

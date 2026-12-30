@@ -2,7 +2,7 @@
 use crate::{Result, delivery, entries, merge, migration, model};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::Write,
     path::{Path as FilePath, PathBuf},
@@ -87,7 +87,8 @@ pub struct Acquisition {
     pub(crate) personal: Mutex<Value>,
     pub(crate) calendar: Mutex<(i64, Vec<Value>)>,
     pub(crate) choices: Mutex<Value>,
-    pub(crate) quality_feed: Mutex<Option<(i64, i64, Vec<Value>)>>,
+    pub(crate) quality_ready: Mutex<BTreeMap<String, Vec<Value>>>,
+    pub(crate) quality_feeds: Mutex<BTreeMap<i64, Arc<crate::quality::FeedCache>>>,
     pub(crate) downloader: Mutex<(i64, Value)>,
 }
 
@@ -208,7 +209,8 @@ impl Acquisition {
                 personal: Mutex::new(json!({"connected":connected})),
                 calendar: Mutex::new((0, Vec::new())),
                 choices: Mutex::new(json!({})),
-                quality_feed: Mutex::new(None),
+                quality_ready: Mutex::default(),
+                quality_feeds: Mutex::default(),
                 downloader: Mutex::new((0, Value::Null)),
             }),
             rx,
