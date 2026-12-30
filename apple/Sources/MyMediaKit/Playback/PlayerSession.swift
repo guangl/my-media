@@ -2,8 +2,11 @@ import SwiftUI
 
 extension PlayerScreen {
   func transportLabel(_ info: SessionInfo) -> String {
-    [playbackMode(info), info.reason, player.pending ? "进度待同步" : ""]
-      .filter { !$0.isEmpty }.joined(separator: " · ")
+    [
+      playbackMode(info), player.matroska == nil ? info.reason : "Apple 硬件解码",
+      player.pending ? "进度待同步" : "",
+    ]
+    .filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
   func playbackMode(_ info: SessionInfo) -> String {

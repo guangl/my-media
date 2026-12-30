@@ -83,6 +83,7 @@ extension PlayerModel {
     if let info = warm.info, warm.offline == nil {
       warm.applyCachePolicy(info, preload: false)
       warm.directBuffer?.promote(capacity: warm.bufferCapacity)
+      warm.matroska?.promote(capacity: warm.bufferCapacity)
       warm.hlsBuffer?.promote(capacity: warm.bufferCapacity)
     }
     warm.pause(false)

@@ -9,19 +9,24 @@ import Testing
   import UIKit
 #endif
 
-@Test @MainActor func holdingAtDoubleSpeedRestoresTheOriginalRateOnRelease() async {
+@Test(arguments: ["/play/test/original", "/play/test/index.m3u8", "/play/test/compatible.mp4"])
+@MainActor func holdingAtDoubleSpeedRestoresTheOriginalRateOnRelease(_ url: String) async throws {
   let model = PlayerModel(client: PlaybackClient(address: "file:///invalid"), downloads: nil)
-  model.info = SessionInfo()
+  model.info = try SessionInfo(jsonUTF8Bytes: Data(#"{"url":"\#(url)"}"#.utf8))
+  let expected: Float = url.hasSuffix(".m3u8") ? 2 : 3
   model.paused = false
   model.setRate(2)
   let gesture = PlaybackGestures(
     model: model, locked: false, seconds: 15, volume: .constant(1),
     dimming: .constant(0), visible: .constant(false), interaction: .constant(.distantPast))
   await gesture.updateHold(true)
-  #expect(model.temporary && model.effectiveRate == 3 && model.speed == 2)
-  #expect(model.native.rate == 3)
+  #expect(model.temporary && model.effectiveRate == expected && model.speed == 2)
+  #expect(model.native.rate == expected)
+  #expect(model.holdLimitedByAudio == (expected == 2))
+  #expect(!model.native.isMuted)
   await gesture.updateHold(false)
   #expect(!model.temporary && model.effectiveRate == 2 && model.boostRate == nil)
+  #expect(!model.holdLimitedByAudio)
   #expect(model.native.rate == 2)
 }
 

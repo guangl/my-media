@@ -50,7 +50,7 @@ extension PlayerScreen {
           // The video extends under the horizontal safe areas. Its gesture
           // surface must cover the same pixels, including pillarbox bars.
           .ignoresSafeArea(.container, edges: .horizontal)
-          .onChange(of: player.temporary) { wasHolding, active in
+          .onChange(of: player.accelerating) { wasHolding, active in
             restoredRate = wasHolding && !active && !player.paused ? player.speed : nil
           }
           .task(id: restoredRate) {
@@ -195,6 +195,14 @@ extension PlayerScreen {
         systemImage: player.scanDirection < 0 ? "backward.fill" : "forward.fill"
       )
       .playbackNotice()
+    } else if player.holdLimitedByAudio {
+      if player.boostCopy?.task != nil {
+        Text("正在准备有声 3× · 当前 2×").playbackNotice()
+      } else if player.canPrepareBoost && player.boostCopy == nil {
+        Text("当前 2× · 可在倍速菜单准备有声 3×").playbackNotice()
+      } else {
+        Text("当前片源有声播放最高 2×").playbackNotice()
+      }
     } else if player.temporary {
       PlaybackSpeedIndicator(rate: player.actualSpeed, restore: player.speed)
     } else if let restoredRate, !visible && !player.paused {

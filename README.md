@@ -64,7 +64,7 @@
 | [server](server) | Rust、Tokio、Diesel 和 diesel-async。使用 PostgreSQL，持久化任务与变更事件。使用 FFprobe 检查媒体，FFmpeg 和 libvips 生成缩略图。内嵌 Tantivy 支持库内和跨库中文与拼音搜索 |
 | [contracts](contracts) | ConnectRPC 与 Protobuf 统一三端接口，任务进度使用服务端流 |
 | [web](web) | Bun、TypeScript、React、Mantine、TanStack Router 和 Query。只提供管理后台 |
-| [apple](apple) | SwiftUI 原生客户端，支持[媒体库索引](apple/Sources/MyMediaKit/Library/MirrorSearchIndex.swift)、[播放画面](apple/Sources/MyMediaKit/Playback/PlayerSurface.swift)和[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 与 Mac 统一使用 AVPlayer |
+| [apple](apple) | SwiftUI 原生客户端，支持[媒体库索引](apple/Sources/MyMediaKit/Library/MirrorSearchIndex.swift)、[播放画面](apple/Sources/MyMediaKit/Playback/PlayerSurface.swift)和[下载与本地播放](apple/Sources/MyMediaKit/Downloads)。iPhone 与 Mac 共用 [MKV 硬解](apple/Sources/MediaPlayerCore/Matroska)、[播放会话和画中画](apple/Sources/MyMediaKit/Playback/Matroska)及 AVPlayer |
 | [deploy](deploy) | Docker 部署，Prometheus 与 Grafana 监控。[Valkey 外部候选缓存](server/app/src/infrastructure/cache/candidates)默认关闭，见[本机对照测试](docs/开发里程碑.md#本机-redis-对照) |
 
 ### 客户端设计预览
@@ -289,7 +289,7 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - macOS 用 ⌘K 搜索，⌘1、⌘2、⌘3 分别打开首页、收藏和下载。可在 MyMedia 菜单检查更新，版本信息来自已连接的服务器。
 - 本地 HLS 支持媒体库中的 UTF-8 `.m3u8` 和 `.m3u` 点播清单。保留相对目录结构，将清单和 TS 或 fMP4 分片一起放入媒体库。扫描时主清单和它引用的分片合为一个条目。多码率主清单选择带宽最高的音视频合一版本。支持单个初始化文件，要求有 `#EXT-X-ENDLIST`。不接受远程链接、跨父目录路径、符号链接、加密、独立音轨组或字节范围清单。此类条目仅支持在线播放，迁移时请整体移动目录后重新扫描。
 - 裸流支持 `.m2v`、`.h264`、`.264`、`.h265`、`.265` 和 `.hevc`。没有容器时间轴时按画面包数和帧率估算时长，变帧率素材可能存在偏差。Apple 自动播放时生成兼容副本。
-- MKV 在线播放优先换封装，音轨不兼容时转 AAC。下载、转流校时或遇到系统不支持的视频时，服务端用现有 FFmpeg [生成临时 MP4](server/app/src/playback/apple.rs)。H.264 和 HEVC 的常见配置保留视频轨，其余格式可能转为 H.264。生成整片需要额外空间，单次转换最多 540 秒，关闭会话后清理。旧的 MKV 下载需联网，在下载页选择「更新为兼容副本」。原片不变。
+- MKV 在线自动播放时，客户端优先直读有索引的 1080p 及以下 H.264、双声道 AAC 或 HE-AAC 原片，由 VideoToolbox 硬解视频，AVAudioEngine 独立处理倍速声音。支持在 2× 时长按切到 3×，松手恢复。索引、编码或设备不支持时自动回到 AVPlayer，服务端按需换封装或转 AAC。下载、转流校时或遇到系统不支持的视频时，服务端用现有 FFmpeg [生成临时 MP4](server/app/src/playback/apple.rs)。H.264 和 HEVC 的常见配置保留视频轨，其余格式可能转为 H.264。生成整片需要额外空间，单次转换最多 540 秒，关闭会话后清理。旧的 MKV 下载需联网，在下载页选择「更新为兼容副本」。原片不变。
 - Mac 支持画中画、离线拖动预览与单轨校时。全屏刷新率匹配默认关闭，开启后仅在显示器有同分辨率兼容模式时切换。
 - MKV 缺失或无法使用 Cues 时，扫描器读取簇头和视频关键帧信息，将索引按文件版本写入派生缓存。首次入库可能较慢。清除缓存后需重建，原文件保持不变。
 - 集中外挂字幕放在 `MYMEDIA_DATA_DIR/shared/subtitles/active/<媒体文件 ID>/`，例如 `zh-Hans.ass`、`en.srt`。默认监听集中字幕目录，变化后自动扫描所属媒体库。在线播放和离线下载也会保留视频旁及其字幕子目录中的同名外挂。参见[集中存放外挂字幕](docs/服务端管理.md#集中存放外挂字幕)。

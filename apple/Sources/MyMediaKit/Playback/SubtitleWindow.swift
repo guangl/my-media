@@ -65,7 +65,9 @@ struct SubtitleOverlay: View {
       Color.clear
       if let window, !window.frames.isEmpty {
         TimelineView(.animation(minimumInterval: 1 / Double(window.fps))) { _ in
-          let seconds = (native.currentTime().seconds - Double(delay) / 1000) * rate
+          let seconds =
+            native.currentItem == nil
+            ? time : (native.currentTime().seconds - Double(delay) / 1000) * rate
           if let image = window.image(at: seconds.isFinite ? seconds : time) {
             CaptionFrame(image: image)
           }

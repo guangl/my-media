@@ -271,3 +271,26 @@ import UniformTypeIdentifiers
     blocks.removeAll()
   }
 }
+
+extension DirectBuffer {
+  // Matroska cues address the same validated byte ranges as the asset loader.
+  func read(at offset: Int, count: Int) async throws -> Data {
+    guard offset >= 0, count > 0, count <= 16 << 20, offset < Int.max - (17 << 20)
+    else { throw URLError(.badServerResponse) }
+    var result = Data()
+    var position = offset
+    while result.count < count && (length == 0 || position < length) {
+      try Task.checkCancellation()
+      let start = position / block * block
+      let bytes = try await fetch(start)
+      try Task.checkCancellation()
+      let part = bytes.dropFirst(position - start).prefix(count - result.count)
+      guard !part.isEmpty else { throw URLError(.badServerResponse) }
+      result.append(part)
+      position += part.count
+      anchor = position
+    }
+    return result
+  }
+
+}

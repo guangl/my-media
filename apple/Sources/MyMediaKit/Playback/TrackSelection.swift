@@ -34,6 +34,7 @@ extension PlayerModel {
     if value == "no" || !hasClip {
       audio = value
       native.isMuted = value == "no"
+      updateMatroska()
       return
     }
     if offline != nil {

@@ -215,6 +215,17 @@ extension PlayerScreen {
       PlayerOptionsList(title: panel.rawValue, initialAnchor: panel == .timer ? .bottom : .top) {
         switch panel {
         case .speed:
+          if player.canPrepareBoost {
+            if let copy = player.boostCopy {
+              PlayerChoice(title: copy.source == nil ? "正在准备有声 3×" : "有声 3× 已就绪") {}
+                .disabled(true)
+            } else {
+              PlayerChoice(title: "准备有声 3×") {
+                close()
+                player.prepareBoost()
+              }
+            }
+          }
           rateChoices
         case .timer:
           PlayerTimerChoices(

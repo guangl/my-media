@@ -38,6 +38,9 @@ extension PlayerModel {
   }
 
   func handlePlaybackFailure(_ item: AVPlayerItem) -> Bool {
+    if (item.status == .failed || native.isExternalPlaybackActive) && recoverBoostCopy() {
+      return true
+    }
     if directBuffer != nil && (item.status == .failed || native.isExternalPlaybackActive) {
       bypassDirectBuffer = true
       if item.status == .failed { reportFault(.buffer) }
@@ -76,10 +79,27 @@ extension PlayerModel {
     return video + (audio.isFinite && audio > 0 ? audio : 0)
   }
 
+  // Our HLS playlists switch to silent trick play above 2×. Inspect the
+  // current item too, since a reload can replace the stream during a hold.
+  var holdLimitedByAudio: Bool {
+    guard temporary, let boostRate, boostRate > 2 else { return false }
+    if let item = native.currentItem {
+      if let asset = item.asset as? AVURLAsset, MediaSource(url: asset.url).delivery == .hls {
+        return true
+      }
+      return item.status == .readyToPlay && !item.canPlayFastForward
+    }
+    return offline == nil && info?.url.hasSuffix("/index.m3u8") == true
+  }
+
+  var cap: Int { max(16, limit) }
+  var primingSeek: Bool { pendingSeek.priming }
+  var accelerating: Bool { temporary && actualSpeed > speed }
+
   var actualSpeed: Double {
     if scanDirection > 0 { return 2 }
     guard temporary else { return speed }
-    if let boostRate { return boostRate }
+    if let boostRate { return holdLimitedByAudio ? 2 : boostRate }
     let rate = UserDefaults.standard.double(forKey: "holdRate")
     return (0.5...2).contains(rate) ? rate : 2
   }
@@ -97,26 +117,62 @@ extension PlayerModel {
 
   var effectiveRate: Float { paused || primingSeek ? 0 : Float(actualSpeed) }
 
+  func clearBoost() {
+    temporary = false
+    boostRate = nil
+  }
+
   func setRate(_ value: Double, boost: Bool = false) {
-    temporary = boost
-    if !boost {
-      boostRate = nil
+    if boost {
+      temporary = true
+      boostRate = value > 1 ? min(value, 3) : nil
+      if holdLimitedByAudio { activateBoostCopy() }
+    } else {
+      clearBoost()
       speed = min(2, max(0.5, value))
     }
-    native.rate = effectiveRate
+    if matroska != nil {
+      updateMatroska()
+      return
+    }
+    let rate = effectiveRate
+    if native.rate != rate { native.rate = rate }
   }
 
   func updatePauseOutput() {
+    if matroska != nil {
+      updateMatroska()
+      return
+    }
     native.rate = effectiveRate
   }
 
   func setVolume(_ value: Double) {
     native.volume = Float(value)
+    updateMatroska()
   }
 
 }
 
 extension PlayerModel {
+  func updateOutput(time: Double, now: ContinuousClock.Instant) -> Bool? {
+    var done = false
+    if let matroska {
+      if needsSystemPlayer {
+        returnToSystemPlayer()
+        return nil
+      }
+      ready = matroska.ready
+      buffer = matroska.ahead
+      done = matroska.ended
+    } else if let item = native.currentItem {
+      if handlePlaybackFailure(item) { return nil }
+      updateNative(item, time: time, now: now)
+      done = reachedEnd(of: item, at: time)
+    }
+    return done
+  }
+
   func updateNative(_ item: AVPlayerItem, time: Double, now: ContinuousClock.Instant) {
     if let range = item.loadedTimeRanges.first(where: {
       $0.timeRangeValue.containsTime(item.currentTime())

@@ -9,7 +9,9 @@ struct VideoSurface: View {
   var body: some View {
     ZStack {
       Color.clear
-      if player.engine == "apple" {
+      if let direct = player.matroska {
+        MatroskaSurface(player: direct).id(ObjectIdentifier(direct)).allowsHitTesting(false)
+      } else if player.engine == "apple" {
         InlinePlayer(model: player, standardRange: standardRange).id(revision).allowsHitTesting(
           false)
       }
@@ -52,7 +54,7 @@ struct PictureEffect: ViewModifier {
   }
 
   private var videoSize: CGSize {
-    return player.native.currentItem?.presentationSize ?? .zero
+    return player.videoSize
   }
 
   func body(content: Content) -> some View {

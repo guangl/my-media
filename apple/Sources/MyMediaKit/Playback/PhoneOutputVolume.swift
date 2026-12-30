@@ -39,6 +39,7 @@ struct PhoneHeaderLayout {
           systemImage: muted || level == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"
         ) {
           model.native.isMuted.toggle()
+          model.updateMatroska()
           interaction = Date()
         }.frame(width: 44, height: 44).disabled(model.audio == "no")
       }

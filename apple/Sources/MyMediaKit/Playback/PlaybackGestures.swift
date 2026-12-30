@@ -242,7 +242,6 @@ struct PlaybackGestures: ViewModifier {
     visible = false
     let rate = PlaybackDrag.holdSpeed(
       current: model.speed, preferred: UserDefaults.standard.double(forKey: "holdRate"))
-    model.boostRate = rate
     model.setRate(rate, boost: true)
   }
 

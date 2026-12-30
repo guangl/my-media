@@ -135,6 +135,17 @@ extension PlayerScreen {
       scrub.preview = nil
       return
     }
+    if let direct = player.matroska {
+      do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
+      if let frame = try? await direct.preview(at: target), !Task.isCancelled,
+        player.matroska === direct
+      {
+        scrub.localFrame = frame
+        return
+      }
+      guard !Task.isCancelled else { return }
+      scrub.localFrame = nil
+    }
     if let file = player.offline?.file {
       do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
       let frame = await LocalPreview.shared.frame(file, at: target)

@@ -330,10 +330,20 @@ extension PlayerScreen {
       ) { _ in
         player.endPreload()
       }
+      .onReceive(
+        NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification)
+      ) { _ in
+        if player.matroska != nil && !player.paused { player.pause(true) }
+      }
       .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification))
       { event in
         guard let reason = event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt else {
           return
+        }
+        if AVAudioSession.sharedInstance().currentRoute.outputs.contains(where: {
+          $0.portType == .airPlay
+        }) {
+          player.returnToSystemPlayer()
         }
         if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
           headphonesChanged(false)

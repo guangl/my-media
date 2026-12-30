@@ -16,6 +16,8 @@ final class PlayerModel {
   var undoExpiry: Task<Void, Never>?
   var skipTask: Task<Void, Never>?
   let native = AVPlayer()
+  var matroska: MatroskaPlayer?
+  let matroskaWindow = MatroskaPictureInPicture()
   var nativeDrops: Int?
   var floating: AVPictureInPictureController?
   var scanDirection = 0
@@ -26,6 +28,7 @@ final class PlayerModel {
   var speed = 1.0
   var temporary = false
   var boostRate: Double?
+  var boostCopy: BoostCopy?
   var feedback = PlaybackFeedback()
   var restoreCaptionAt: Double?
   var previousCaption: String?
@@ -57,7 +60,6 @@ final class PlayerModel {
   @ObservationIgnored private var checkpoint = ResumeCheckpoint()
   private var libraryID = ""
   var pendingSeek = PendingSeek()
-  var primingSeek: Bool { pendingSeek.priming }
   var audioTask: Task<Void, Never>?
   var switchingAudio = false
   var trackError = ""
@@ -67,7 +69,7 @@ final class PlayerModel {
   // detection on one monotonic timeline, independent of server timestamps.
   private var lastSample = ContinuousClock.now
   private var lastUpdate = ContinuousClock.now
-  private var recovery = StallRecovery()
+  var recovery = StallRecovery()
   var measured: ContinuousClock.Instant?
   private var lastTime = 0.0
   private(set) var finished = false
@@ -75,7 +77,6 @@ final class PlayerModel {
   var warmTask: Task<Void, Never>?
   var nextID = ""
   var warm: PlayerModel?
-  var cap: Int { max(16, limit) }
 
   init(client: PlaybackClient, downloads: DownloadStore? = DownloadStore.shared) {
     self.client = client
@@ -120,11 +121,13 @@ final class PlayerModel {
         defer { opening.finish() }
       #endif
       await ProgressJournal.shared.flush(client)
-      let result = try await negotiate(clip, mode: mode, preferences: preferences)
+      let result = try await onlineSession(
+        clip, mode: mode, preferences: preferences, preload: preload)
       applyCachePolicy(result, preload: preload)
       hlsBuffer = await makeHLSBuffer(result, preload: preload)
       if Task.isCancelled || finished {
         stopHLSBuffer()
+        stopMatroska()
         await client.close(result.session)
         return
       }
@@ -151,26 +154,6 @@ extension PlayerModel {
     }
   }
 
-  private func load(_ result: SessionInfo) throws {
-    if native.isExternalPlaybackActive { stopHLSBuffer() }
-    let url = try offline?.file ?? hlsBuffer?.url ?? client.mediaURL(result)
-    recovery.motion()
-    ready = false
-    #if os(iOS)
-      try preparePhonePlayback()
-    #endif
-    let item = makePlayerItem(url: url, result: result)
-    native.replaceCurrentItem(with: item)
-    watchEnd(of: item)
-    if let target = pendingSeek.destination {
-      move(to: target)
-    } else if current > 0 {
-      move(to: current)
-    }
-    native.isMuted = audio == "no" || native.isMuted
-    native.rate = effectiveRate
-  }
-
   func pause(_ value: Bool, remote: Bool = false) {
     #if os(iOS)
       if !value && !canResumePhonePlayback(remote: remote) { return }
@@ -183,8 +166,7 @@ extension PlayerModel {
     paused = value
     recovery.motion()
     if value {
-      temporary = false
-      boostRate = nil
+      clearBoost()
       sample()
     }
     updatePauseOutput()
@@ -200,7 +182,7 @@ extension PlayerModel {
     move(to: value, interactive: !fromMarker, skipOrigin: fromMarker ? current : nil)
   }
 
-  private func move(to value: Double, interactive: Bool = false, skipOrigin: Double? = nil) {
+  func move(to value: Double, interactive: Bool = false, skipOrigin: Double? = nil) {
     guard let info else { return }
     endPreload()
     ended = false
@@ -209,7 +191,15 @@ extension PlayerModel {
     directBuffer?.suspend()
     current = max(0, min(info.duration, value))
     recovery.motion()
-    seekNative(info, interactive: interactive, skipOrigin: skipOrigin)
+    if let matroska {
+      let generation = pendingSeek.begin(current, skipOrigin: skipOrigin)
+      matroska.seek(to: current)
+      pendingSeek.complete(generation, succeeded: true)
+      ready = false
+      updateMatroska()
+    } else {
+      seekNative(info, interactive: interactive, skipOrigin: skipOrigin)
+    }
   }
 
   private func sample() {
@@ -246,6 +236,7 @@ extension PlayerModel {
   func close() {
     guard !finished else { return }
     finished = true
+    discardBoostCopy()
     feedback.task?.cancel()
     endTask?.cancel()
     directBuffer?.stop()
@@ -255,6 +246,7 @@ extension PlayerModel {
     skipTask?.cancel()
     endPreload()
     pause(true)
+    stopMatroska()
     stopPictureInPicture()
     native.replaceCurrentItem(with: nil)
     if let offline {
@@ -269,13 +261,8 @@ extension PlayerModel {
     let delta = lastUpdate.duration(to: now) / .seconds(1)
     guard delta >= 0.2 else { return }
     lastUpdate = now
-    let time = native.currentTime().seconds
-    var done = false
-    if let item = native.currentItem {
-      if handlePlaybackFailure(item) { return }
-      updateNative(item, time: time, now: now)
-      done = reachedEnd(of: item, at: time)
-    }
+    let time = matroska?.current ?? native.currentTime().seconds
+    guard let done = updateOutput(time: time, now: now) else { return }
     if pendingSeek.destination != nil {
       guard ready, acceptSeek(at: time) else {
         checkStall(now)
@@ -310,7 +297,7 @@ extension PlayerModel {
   private func checkStall(_ now: ContinuousClock.Instant) {
     guard let info else { return }
     let source: StallRecovery.Source =
-      directBuffer != nil
+      matroska != nil || directBuffer != nil || boostCopy?.active == true
       ? .buffered : (offline == nil && info.discTitle.isEmpty ? .online : .localOrDisc)
     let action = recovery.evaluate(
       at: now, paused: paused, switchingAudio: switchingAudio, source: source)
@@ -323,6 +310,11 @@ extension PlayerModel {
       error = "播放中断，请检查网络连接后重试。"
       pause(true)
     case .bypassBuffer:
+      if matroska != nil {
+        returnToSystemPlayer()
+        return
+      }
+      if recoverBoostCopy() { return }
       bypassDirectBuffer = true
       reportFault(.buffer)
       reload()
@@ -335,7 +327,7 @@ extension PlayerModel {
   }
 
   func switchOnlineAudio(
-    _ value: String, angle: UInt32? = nil, title: String? = nil
+    _ value: String, angle: UInt32? = nil, title: String? = nil, recovering: Bool = false
   ) {
     let selected = UInt32(value) ?? 1
     guard selected > 0, let old = info else { return }
@@ -367,6 +359,7 @@ extension PlayerModel {
           throw error
         }
         previousBuffer?.stop()
+        discardBoostCopy()
         if let angle { discAngle = angle }
         if title != nil {
           checkpoint.seek(to: current)
@@ -376,22 +369,14 @@ extension PlayerModel {
         elapsed = 0
         info = next
         audio = value
-        native.isMuted = value == "no"
+        if !recovering { native.isMuted = value == "no" }
         await client.close(old.session)
       } catch {
         guard !Task.isCancelled, !finished else { return }
         trackError = "播放切换失败：" + MediaIdentity.errorMessage(error)
+        if recovering { failRecovery() }
       }
     }
   }
 
-  func reload() {
-    guard let info else { return }
-    buffer = 0
-    throughput = 0
-    mediaBitrate = 0
-    recovery.resetBudget()
-    error = ""
-    do { try load(info) } catch { self.error = MediaIdentity.errorMessage(error) }
-  }
 }

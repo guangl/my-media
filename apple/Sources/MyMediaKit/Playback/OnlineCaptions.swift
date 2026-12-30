@@ -83,7 +83,7 @@ struct OnlineCaptions: View {
         }.allowsHitTesting(false)
       } else if let window, window.cues.first?.style != nil {
         ScriptCaptions(
-          window: window, time: time, video: player?.native.currentItem?.presentationSize ?? .zero)
+          window: window, time: time, video: player?.videoSize ?? .zero)
       } else if let text = window?.text(at: time), !text.isEmpty {
         CaptionLabel(text: text)
       }
