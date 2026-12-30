@@ -70,13 +70,27 @@ pub fn snapshot(st: &Value, out: &mut Value) {
         };
         upgrades.push(json!({"movieId":k,"title":title,"at":0,"tag":format!("queued-{k}"),"state":state,"progress":0,"speed":0,"version":{"title":""}}))
     }
+    // Keep the bulk backlog compact. Only surface its previously visible
+    // results and releases which already qualify for a download slot.
+    let rechecking: HashSet<&str> = rows(&queue["recheck"]).iter().map(s).collect();
+    for (k, _) in entries(&queue["later"]) {
+        if rechecking.contains(k.as_str()) && jobs[k].is_null() && queue["manual"][k].is_null() {
+            upgrades.push(json!({"movieId":k,"title":queue["titles"][k],"at":0,"tag":format!("queued-{k}"),"state":"等待下载位","progress":0,"speed":0,"version":{"title":""}}));
+        }
+    }
     upgrades.extend(
         rows(&queue["recent"])
             .iter()
             .filter(|x| {
-                jobs[s(&x["movieId"])].is_null() && queue["manual"][s(&x["movieId"])].is_null()
+                let k=s(&x["movieId"]);
+                jobs[k].is_null() && queue["manual"][k].is_null() && !(rechecking.contains(k) && queue["later"][k]==true)
             })
-            .cloned(),
+            .map(|x|{
+                let k=s(&x["movieId"]);
+                if rechecking.contains(k) {
+                    json!({"movieId":k,"title":x["title"],"at":0,"tag":format!("queued-{k}"),"state":"等待复查","progress":0,"speed":0,"version":{"title":""}})
+                }else{x.clone()}
+            }),
     );
     // Keep monthly failures visible even after a successful manual retry.
     let visible: HashSet<_> = upgrades.iter().map(|j| s(&j["tag"]).to_owned()).collect();

@@ -3124,3 +3124,28 @@ fn mikan_ranges_require_matching_digest_and_a_complete_episode_map() {
     assert_eq!(test(&hash).unwrap()["size"], 1048576);
     assert!(test(&"a".repeat(40)).is_none());
 }
+
+#[test]
+fn replay_exposes_qualified_files_and_suppresses_stale_no_match_rows() {
+    let st = json!({"_quality":{"recheck":["x","y","z","a"],"later":{"y":true,"z":true,"a":true},"titles":{"y":"Y","z":"Z","a":"A"},"manual":{"a":"A"},"recent":[{"movieId":"x","title":"X","state":"未找到更优版本"},{"movieId":"y","title":"Y","state":"未找到更优版本"}]}});
+    let mut out = json!({});
+    snapshot(&st, &mut out);
+    let jobs = rows(&out["upgrades"]);
+    assert_eq!(jobs.len(), 4);
+    for id in ["x", "y", "z", "a"] {
+        let matches = jobs
+            .iter()
+            .filter(|v| v["movieId"] == id)
+            .collect::<Vec<_>>();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(
+            matches[0]["state"],
+            if id == "x" {
+                "等待复查"
+            } else {
+                "等待下载位"
+            }
+        );
+        assert_eq!(matches[0]["title"], id.to_uppercase());
+    }
+}
