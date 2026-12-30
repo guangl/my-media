@@ -12,7 +12,7 @@ import { Notice } from "../../ui/Notice";
 import { Pager } from "../../ui/Pager";
 import { SearchField } from "../../ui/SearchField";
 import { actions, downloadFilters, downloadRows, scanProgress, transferProgress } from "./model";
-import type { Download } from "./model";
+import type { Download, DownloadGroup } from "./model";
 import "./downloads.css";
 
 const pageSize = 20;
@@ -146,7 +146,8 @@ function QualityScan({
 
 export function Downloads() {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("全部");
+  const [group, setGroup] = useState<DownloadGroup>("全部");
+  const [status, setStatus] = useState("");
   const [start, setStart] = useState(0);
   const query = useQuery({ ...subscriptionOptions, refetchInterval: 10000 });
   const data = query.data;
@@ -165,11 +166,11 @@ export function Downloads() {
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
   const text = searchText(search);
   const matches = rows.filter((row) => searchText(row.title).includes(text));
-  const selected = filter === "全部" ? matches : matches.filter((row) => row.status === filter);
+  const { groupOptions, statusOptions, selected } = downloadFilters(matches, group, status);
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
-  const filters = downloadFilters(matches, filter);
-  function selectFilter(next: string) {
-    setFilter(next);
+  function selectGroup(next: DownloadGroup) {
+    setGroup(next);
+    setStatus("");
     setStart(0);
   }
   const online = data?.downloader?.connected;
@@ -220,25 +221,35 @@ export function Downloads() {
         {data && (
           <>
             <div className="downloadFilters">
-              <div className="downloadStates" role="group" aria-label="下载状态">
-                {filters.map(({ value, count, label }) => (
+              <div className="downloadStates" role="group" aria-label="任务分组">
+                {groupOptions.map(({ value, count, label }) => (
                   <button
                     type="button"
                     key={value}
                     aria-label={label}
-                    aria-pressed={filter === value}
-                    onClick={() => selectFilter(value)}
+                    aria-pressed={group === value}
+                    onClick={() => selectGroup(value)}
                   >
                     {value} <span>{count}</span>
                   </button>
                 ))}
               </div>
+              <Select<DownloadGroup>
+                className="downloadGroupPicker"
+                aria-label="任务分组"
+                value={group}
+                data={groupOptions}
+                onChange={(next) => next && selectGroup(next)}
+              />
               <Select
                 className="downloadStatePicker"
-                aria-label="下载状态"
-                value={filter}
-                data={filters}
-                onChange={(next) => next && selectFilter(next)}
+                aria-label="具体状态"
+                value={status}
+                data={statusOptions}
+                onChange={(next) => {
+                  setStatus(next ?? "");
+                  setStart(0);
+                }}
               />
               <SearchField
                 aria-label="搜索下载任务"

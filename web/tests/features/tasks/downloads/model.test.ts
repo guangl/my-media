@@ -146,8 +146,8 @@ it("同类核验失败共用筛选项，保留各自的处理结果、原因和�
     version: { title: "BDRemux" },
   }));
   const rows = downloadRows({ items: [], jobs: {}, upgrades });
-  expect(downloadFilters(rows, "全部").map((option) => option.label)).toEqual([
-    "全部 2",
+  expect(downloadFilters(rows, "异常", "").statusOptions.map((option) => option.label)).toEqual([
+    "全部状态",
     "核验未通过 2",
   ]);
   expect(rows.map((row) => row.detail)).toEqual(
@@ -177,17 +177,39 @@ it("月检的最后一项完成前不显示百分之百", () => {
   expect(scanProgress({ ...scan, checked: 5207 }).value).toBe(100);
 });
 
-it("筛选直接使用徽标，取消和交付分别计数，刷新保留当前筛选", () => {
+it("任务分组固定，组内按徽标筛选，取消和交付分别计数", () => {
   const rows = downloadRows({
     items: [{ ...film, kind: "series", status: "待补齐" }],
     jobs: { a: { ...job, key: "a" }, b: { ...job, state: "取消" }, c: { ...job, state: "完成" } },
   });
-  expect(downloadFilters(rows, "排队中").map((option) => option.label)).toEqual([
+  const { groupOptions, statusOptions, selected } = downloadFilters(rows, "已结束", "已交付");
+  expect(groupOptions.map((option) => option.label)).toEqual([
     "全部 4",
-    "下载中 1",
-    "待补齐 1",
-    "已取消 1",
-    "已交付 1",
-    "排队中 0",
+    "进行中 1",
+    "异常 0",
+    "未提交 1",
+    "已结束 2",
   ]);
+  expect(statusOptions.map((option) => option.label)).toEqual(["全部状态", "已取消 1", "已交付 1"]);
+  expect(selected.map((row) => row.id)).toEqual(["c"]);
+  expect(downloadFilters(rows, "已结束", "").selected).toHaveLength(2);
+});
+
+it("全部分组可跨组查同名状态，刷新至零条时仍保留筛选", () => {
+  const rows = downloadRows({
+    items: [],
+    jobs: { stalled: { ...job, state: "stalledDL" } },
+    upgrades: [
+      { ...job, tag: "result-a", state: "下载停滞，已暂停该版本", version: { title: "4K" } },
+    ],
+  });
+  const all = downloadFilters(rows, "全部", "下载停滞");
+  expect(all.statusOptions.at(-1)?.label).toBe("下载停滞 2");
+  expect(all.selected).toHaveLength(2);
+  expect(downloadFilters(rows, "异常", "下载停滞").selected.map((row) => row.id)).toEqual([
+    "result-a",
+  ]);
+  const refreshed = downloadFilters(rows.slice(0, 1), "异常", "下载停滞");
+  expect(refreshed.statusOptions.at(-1)?.label).toBe("下载停滞 0");
+  expect(refreshed.selected).toEqual([]);
 });

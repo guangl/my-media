@@ -3,6 +3,7 @@ import type { Item, Job, Snapshot } from "../../subscriptions/model";
 
 export const groups = ["进行中", "异常", "未提交", "已结束"] as const;
 type Group = (typeof groups)[number];
+export type DownloadGroup = "全部" | Group;
 export const actions = {
   refresh: "检查资源",
   stop: "暂停",
@@ -100,7 +101,7 @@ export function downloadRows({
       type: "画质升级",
       detail: [reason.join("，"), job.version.title].filter(Boolean).join(" · "),
       group:
-        job.state === "异常" || /失败|未通过|不可用|超时/.test(job.state)
+        job.state === "异常" || /失败|未通过|不可用|超时|停滞/.test(job.state)
           ? "异常"
           : job.tag.startsWith("result-")
             ? "已结束"
@@ -146,13 +147,24 @@ export function scanProgress(scan: NonNullable<Snapshot["qualityScan"]>) {
   };
 }
 
-// Always use the badge text as the filter key. Lifecycle groups only set
-// ordering and color, so a cancellation never counts as a delivery.
-export function downloadFilters(rows: Download[], current: string) {
-  const counts = new Map<string, number>([["全部", rows.length]]);
-  for (const { status } of rows) counts.set(status, (counts.get(status) ?? 0) + 1);
-  if (!counts.has(current)) counts.set(current, 0);
-  return Array.from(counts, ([value, count]) => ({ value, count, label: value + " " + count }));
+export function downloadFilters(rows: Download[], group: DownloadGroup, status: string) {
+  const groupOptions = (["全部", ...groups] as const).map((value) => {
+    const count = value === "全部" ? rows.length : rows.filter((row) => row.group === value).length;
+    return { value, count, label: value + " " + count };
+  });
+  const scoped = group === "全部" ? rows : rows.filter((row) => row.group === group);
+  const counts = new Map<string, number>();
+  for (const row of scoped) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
+  // Keep the chosen badge visible when a refresh or search removes its last match.
+  if (status && !counts.has(status)) counts.set(status, 0);
+  return {
+    groupOptions,
+    statusOptions: [
+      { value: "", label: "全部状态" },
+      ...Array.from(counts, ([value, count]) => ({ value, label: value + " " + count })),
+    ],
+    selected: status ? scoped.filter((row) => row.status === status) : scoped,
+  };
 }
 
 export function transferProgress(job: Job) {

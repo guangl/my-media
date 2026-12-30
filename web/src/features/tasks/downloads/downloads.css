@@ -85,10 +85,10 @@
   color: var(--muted);
 }
 .downloadFilters {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 190px clamp(200px, 22cqi, 270px);
   align-items: center;
   gap: 12px;
-  justify-content: space-between;
 }
 .downloadStates {
   display: flex;
@@ -102,6 +102,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 10px;
+  white-space: nowrap;
   max-width: 100%;
 }
 .downloadStates button span {
@@ -118,11 +119,11 @@
   color: var(--accent);
   font-weight: 600;
 }
-.downloadFilters .searchField {
-  flex: 0 0 clamp(200px, 22cqi, 270px);
-}
-.downloadFilters .downloadStatePicker {
+.downloadFilters .downloadGroupPicker {
   display: none;
+}
+.downloadFilters .downloadStatePicker input {
+  text-overflow: ellipsis;
 }
 @media (pointer: fine) {
   .downloadPanel {
@@ -137,16 +138,14 @@
     grid-template-columns: 1fr;
     gap: 16px;
   }
+  .downloadFilters {
+    grid-template-columns: minmax(130px, 160px) minmax(170px, 210px) minmax(180px, 1fr);
+  }
   .downloadFilters .downloadStates {
     display: none;
   }
-  .downloadFilters .downloadStatePicker {
+  .downloadFilters .downloadGroupPicker {
     display: block;
-    width: min(44%, 210px);
-  }
-  .downloadFilters .searchField {
-    flex: 1 1 0;
-    max-width: 320px;
   }
 }
 @container (max-width: 540px) {
@@ -189,16 +188,16 @@
     grid-template-columns: 1fr 1fr 1.4fr 1fr;
   }
   .downloadFilters {
+    grid-template-columns: 2fr 3fr;
     gap: 8px;
+  }
+  .downloadFilters .searchField {
+    grid-column: 1 / -1;
   }
 }
 @container (max-width: 292px) {
   .downloadFilters {
-    display: grid;
     grid-template-columns: minmax(0, 1fr);
-  }
-  .downloadFilters .downloadStatePicker {
-    width: 100%;
   }
 }
 .downloadList {
