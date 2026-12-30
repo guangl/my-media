@@ -104,7 +104,7 @@ fn choose(job: &Value, files: &Files) -> Result<BTreeSet<u64>> {
     let pack = videos.len() > 1;
     let selected = &show["episodeFile"];
     if selected.is_object() {
-        if show["kind"] != "anime"
+        if !matches!(s(&show["kind"]), "anime" | "series")
             || selected["digest"] != job["_expected"]
             || selected["season"] != show["season"]
             || selected["fileCount"] != files.len()

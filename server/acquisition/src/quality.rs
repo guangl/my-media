@@ -61,7 +61,9 @@ pub fn snapshot(st: &Value, out: &mut Value) {
     let queue = &st["_quality"];
     let mut upgrades: Vec<_> = entries(jobs).map(|(_, j)| public(j)).collect();
     for (k, title) in entries(&queue["manual"]).filter(|(k, _)| jobs[*k].is_null()) {
-        let state = if queue["switch"][k].is_object() {
+        let state = if queue["later"][k] == true {
+            "等待下载位"
+        } else if queue["switch"][k].is_object() {
             "换源重试"
         } else {
             "排队检查"
@@ -104,7 +106,16 @@ pub fn snapshot(st: &Value, out: &mut Value) {
                     || queue["switch"][s(k)].is_object()
             })
             .count() as i64;
-        out["qualityScan"] = json!({"month":queue["month"],"total":num(&queue["checked"])+remaining.len()as i64,"checked":num(&queue["checked"])+pending,"pending":pending,"upgraded":num(&queue["upgraded"]),"failed":num(&queue["failed"])})
+        out["qualityScan"] = json!({"month":queue["month"],"total":num(&queue["checked"])+remaining.len()as i64,"checked":num(&queue["checked"])+pending,"pending":pending,"upgraded":num(&queue["upgraded"]),"failed":num(&queue["failed"])});
+        if let Some(batch) = queue["recheck"].as_array() {
+            let pending = batch
+                .iter()
+                .filter(|id| queue["later"][s(id)] == true || jobs[s(id)].is_object())
+                .count();
+            out["qualityScan"]["recheckTotal"] = queue["recheckTotal"].clone();
+            out["qualityScan"]["recheckRemaining"] = json!(batch.len());
+            out["qualityScan"]["recheckPending"] = json!(pending);
+        }
     }
 }
 pub fn update(j: &mut Value, tasks: &[Value]) -> Result<Option<Value>> {
@@ -172,9 +183,21 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
     {
         return Ok(json!({"itemId":k}));
     }
-    for k in entries(&q["manual"])
-        .chain(entries(&q["later"]))
-        .map(|(k, _)| k.as_str())
+    // Prioritise explicit requests and ready transfers. A small set of
+    // previously observed misses may be placed at the head of a bulk replay.
+    let batch = rows(&q["recheck"]);
+    let first =
+        3usize.saturating_sub((num(&q["recheckTotal"]) as usize).saturating_sub(batch.len()));
+    for k in batch
+        .iter()
+        .take(first)
+        .map(s)
+        .chain(
+            entries(&q["manual"])
+                .chain(entries(&q["later"]))
+                .map(|(k, _)| k.as_str()),
+        )
+        .chain(batch.iter().skip(first).map(s))
         .chain(rows(&q["remaining"]).iter().map(s))
     {
         if jobs[k].is_null()
@@ -192,6 +215,15 @@ fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
     let q = &mut st["_quality"];
     let failed = !changed && reason != "未找到更优版本";
     let monthly = rows(&q["remaining"]).contains(&json!(k));
+    let replay = rows(&q["recheck"]).contains(&json!(k));
+    if replay {
+        q["recheck"].as_array_mut().unwrap().retain(|id| id != k);
+    }
+    if !changed && !failed {
+        q["unchanged"][k] = json!({"at":now(),"detail":q["explanation"][k]});
+    } else if q["unchanged"].is_object() {
+        remove(&mut q["unchanged"], k);
+    }
     let active = if q["owner"] == k { s(&q["active"]) } else { "" };
     let title = crate::catalog::first(&[
         &q["manual"][k],
@@ -200,7 +232,12 @@ fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
         &json!(active),
     ])
     .to_string();
-    if q["manual"][k].is_string() || job.is_object() || changed || failed && monthly {
+    if q["manual"][k].is_string()
+        || job.is_object()
+        || changed
+        || monthly && (failed || q["explanation"][k].is_string())
+        || replay
+    {
         let mut recent = rows(&q["recent"]).to_vec();
         recent.retain(|x| x["movieId"] != k);
         let release = crate::catalog::first(&[
@@ -232,6 +269,9 @@ fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
             &mut row,
             project(transfer, &["transferDetail", "previousTransfer"]),
         );
+        if !failed && !changed && q["explanation"][k].is_string() {
+            row["comparison"] = q["explanation"][k].clone();
+        }
         if q["errors"][k].is_string() {
             row["error"] = q["errors"][k].clone();
         }
@@ -265,6 +305,7 @@ fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
         "bindRetries",
         "titles",
         "errors",
+        "explanation",
     ] {
         if q[field].is_object() {
             remove(&mut q[field], k)
@@ -396,9 +437,21 @@ fn improves(old: &Value, new: &Value, medium: &Value, metric: &str) -> bool {
     if num(&new["height"]) > num(&old["height"]) {
         return after >= before || metric == "size" && after == 0;
     }
-    new["height"] == old["height"]
-        && after * 100 >= before * 135
-        && (medium == "BDRemux" || !codec(old).is_empty() && codec(old) == codec(new))
+    if new["height"] != old["height"] || before <= 0 || after < before {
+        return false;
+    }
+    let same = !codec(old).is_empty() && codec(old) == codec(new);
+    // A change of codec alone proves nothing. Require a second signal
+    // (source or precision), and never spend a lower bitrate on this path.
+    let efficient = matches!(
+        (codec(old), codec(new)),
+        ("AVC", "HEVC" | "AV1") | ("HEVC", "AV1")
+    );
+    let depth_gain = matches!(s(&old["depth"]), "8 bit" | "yuv420p" | "yuvj420p")
+        && matches!(s(&new["depth"]), "10 bit" | "12 bit");
+    (after * 100 >= before * 135 && (medium == "BDRemux" || same))
+        || (same || efficient) && depth_gain
+        || efficient && (medium == "蓝光" || medium == "WEB-DL") && after * 100 >= before * 115
 }
 
 fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
@@ -414,6 +467,11 @@ fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
         let hdr = |v: &Value| matches!(s(&v["color"]), "HLG" | "HDR PQ");
         if hdr(old) && !hdr(new) {
             return Err("动态范围降级，保留原版");
+        }
+        if matches!(s(&old["depth"]), "10 bit" | "12 bit")
+            && matches!(s(&new["depth"]), "8 bit" | "yuv420p" | "yuvj420p")
+        {
+            return Err("视频位深降低，保留原版");
         }
         if num(&new["channels"]) < num(&old["channels"]) {
             return Err("音轨声道数减少，保留原版");
@@ -474,6 +532,7 @@ fn best_version<'a>(options: &'a [Value], current: &Value) -> Option<&'a Value> 
             v["seeders"] != 0
                 && !(lossless(current) && !s(&v["audio"]).is_empty() && !lossless(v))
                 && !(matches!(s(&current["color"]), "HLG" | "HDR PQ") && v["color"] == "SDR")
+                && !(matches!(s(&current["depth"]), "10 bit" | "12 bit") && v["depth"] == "8 bit")
                 && improves(current, v, &v["medium"], "size")
         })
         .max_by_key(|v| {
@@ -529,6 +588,125 @@ fn cache_choices(service: &Acquisition, records: Vec<(String, Value)>) {
     map.extend(records);
 }
 
+// Catalogue identity and the download's episode coordinates are distinct.
+// A season may have split into several Bangumi subjects with local numbering.
+fn linked_anime(item: &Value) -> Option<Value> {
+    if item["kind"] != "anime"
+        || !s(&item["ref"]).starts_with("tmdb:")
+        || num(&item["qualityBgm"]) <= 0
+        || !(1..=9999).contains(&num(&item["qualityNumber"]))
+        || s(&item["season"]).parse::<u32>().ok()? == 0
+    {
+        return None;
+    }
+    let title = crate::catalog::first(&[&item["qualityTitle"], &item["title"]]);
+    let original = crate::catalog::first(&[&item["qualityOriginal"], &item["originalTitle"]]);
+    let mut show = model::build(
+        &json!({"kind":"anime","bgm":item["qualityBgm"],"title":title,"originalTitle":original}),
+        false,
+        false,
+    )
+    .ok()?;
+    show["season"] = json!(s(&item["season"]).parse::<i64>().ok()?);
+    Some(show)
+}
+
+// Adjacent episodes share a public feed. Never reuse personal, failed or
+// incomplete lookups. The selected episode and its file are resolved afresh.
+fn public_feed(service: &Acquisition, show: &Value) -> (Vec<Value>, Vec<String>) {
+    let id = num(&show["bgm"]);
+    if let Some((subject, until, list)) = &*service.quality_feed.lock().unwrap()
+        && *subject == id
+        && *until > now()
+    {
+        return (list.clone(), vec![]);
+    }
+    let result = feeds::releases(service, show);
+    if id > 0 && result.1.is_empty() && !result.0.is_empty() && result.0.len() <= 1500 {
+        *service.quality_feed.lock().unwrap() = Some((id, now() + 900, result.0.clone()));
+    }
+    result
+}
+
+fn candidates(
+    service: &Acquisition,
+    st: &Value,
+    item: &Value,
+    show: &mut Value,
+    n: i64,
+) -> (Vec<Value>, Vec<String>) {
+    if show["kind"] == "anime" {
+        return feeds::releases(service, show);
+    }
+    let mut list = vec![];
+    let mut errors = vec![];
+    if let Some(anime) = linked_anime(item) {
+        let (mut extra, issues) = public_feed(service, &anime);
+        for r in &mut extra {
+            r["_linked"] = json!(true);
+        }
+        list.extend(extra);
+        errors.extend(issues);
+        show["_qualityBgm"] = item["qualityBgm"].clone();
+        show["qualityTitle"] = anime["title"].clone();
+        show["qualityOriginal"] = anime["originalTitle"].clone();
+    }
+    if show["kind"] == "series" {
+        show["_qualityEpisode"] = json!(n);
+    }
+    match crate::search(st, show) {
+        Ok(items) => list.extend(items),
+        Err(reason) => errors.push(reason.to_owned()),
+    }
+    (list, errors)
+}
+
+fn explain(
+    options: &[Value],
+    current: &Value,
+    found: usize,
+    excluded: usize,
+    unresolved: usize,
+) -> String {
+    if options.is_empty() {
+        return if excluded > 0 {
+            format!("已排除 {excluded} 个曾失败的版本")
+        } else if unresolved > 0 {
+            format!("{unresolved} 个合集无法唯一定位本集")
+        } else if found == 0 {
+            "检索源未返回可识别的资源".to_owned()
+        } else {
+            format!("检索到 {found} 条，未匹配到本集正片")
+        };
+    }
+    let mut reasons = Vec::new();
+    for v in options {
+        let reason = if v["seeders"] == 0 {
+            "无做种"
+        } else if num(&v["height"]) == 0 {
+            "缺少分辨率"
+        } else if num(&v["height"]) < num(&current["height"]) {
+            "分辨率偏低"
+        } else if lossless(current) && !s(&v["audio"]).is_empty() && !lossless(v) {
+            "无损音轨可能降级"
+        } else if matches!(s(&current["color"]), "HLG" | "HDR PQ") && v["color"] == "SDR" {
+            "动态范围降低"
+        } else if matches!(s(&current["depth"]), "10 bit" | "12 bit") && v["depth"] == "8 bit" {
+            "视频位深降低"
+        } else if num(&v["size"]) <= 0 {
+            "缺少单集大小"
+        } else if codec(v) != codec(current) {
+            "转码收益不明确"
+        } else {
+            "预估码率提升不足"
+        };
+        if !reasons.contains(&reason) {
+            reasons.push(reason)
+        }
+    }
+    format!("匹配 {} 个版本，{}", options.len(), reasons.join("、"))
+}
+
 fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
     let item = &b["_movie"];
     let k = s(&item["itemId"]);
@@ -557,23 +735,41 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         {
             return Ok(finish(st, k, "原文件已变动，停止换源", false));
         }
-        let anime = show["kind"] == "anime";
-        let (list, mut errors) = if anime {
-            feeds::releases(service, &show)
-        } else {
-            match crate::search(st, &mut show) {
-                Ok(rows) => (rows, vec![]),
-                Err(e) => (vec![], vec![e.to_owned()]),
-            }
-        };
+        let (list, mut errors) = candidates(service, st, item, &mut show, n);
+        let mut urls = HashSet::new();
+        let found = list.len();
+        let (mut excluded, mut unresolved) = (0, 0);
         let mut options = vec![];
         let mut records = vec![];
         let until = now() + 900;
         for r in list {
-            if (if anime {
-                num(&r["ep"]) != n && s(&r["episodeRange"]).is_empty()
+            let linked = r["_linked"] == true;
+            let anime = linked || show["kind"] == "anime";
+            let episode = if linked {
+                num(&item["qualityNumber"])
             } else {
-                releases::number(&show, s(&r["title"])) != Some(n)
+                n
+            };
+            let mut matcher = show.clone();
+            if anime
+                && !s(&r["episodeRange"]).is_empty()
+                && let Some((start, end)) = s(&r["episodeRange"]).split_once('-')
+                && let (Ok(start), Ok(end)) = (start.parse::<i64>(), end.parse::<i64>())
+                && !(start..=end).contains(&episode)
+            {
+                continue;
+            }
+            if r["matchName"].is_string() {
+                matcher["_english"] = r["matchName"].clone();
+            }
+            if (if anime {
+                (num(&r["ep"]) != episode && s(&r["episodeRange"]).is_empty())
+                    || releases::episode(s(&r["title"]))
+                        .is_some_and(|(season, _)| season != num(&show["season"]))
+            } else if r["episodeFile"].is_object() {
+                r["episodeFile"]["episode"] != n || r["episodeFile"]["season"] != show["season"]
+            } else {
+                releases::number(&matcher, s(&r["title"])) != Some(n)
             }) || model::matches(
                 "(?i)upscale|esrgan|extended|director.s.cut|补帧|插帧|画质增强|删减|加长|剪辑",
                 s(&r["title"]),
@@ -581,9 +777,12 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
                 continue;
             }
             let r = if anime {
-                match quality_episode(r, num(&show["season"]), n) {
+                match quality_episode(r, num(&show["season"]), episode) {
                     Ok(Some(release)) => release,
-                    Ok(None) => continue,
+                    Ok(None) => {
+                        unresolved += 1;
+                        continue;
+                    }
                     Err(error) => {
                         errors.push(error.into());
                         continue;
@@ -592,6 +791,9 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             } else {
                 r
             };
+            if !s(&r["url"]).is_empty() && !urls.insert(s(&r["url"]).to_owned()) {
+                continue;
+            }
             let mut version = describe(
                 &r,
                 &current,
@@ -613,13 +815,14 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
                 s(&version["title"]),
                 downloads::magnet(s(&r["url"])).as_deref().unwrap_or(""),
             ) {
+                excluded += 1;
                 continue;
             }
             let choice = id();
-            records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":show["_english"],"episodeFile":r["episodeFile"]})));
+            records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"episodeFile":r["episodeFile"]})));
             version["choice"] = json!(choice);
             options.push(version);
-            if options.len() >= 150 {
+            if !automatic && options.len() >= 150 {
                 break;
             }
         }
@@ -628,6 +831,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             return Ok(json!({"current":current,"versions":options,"errors":errors}));
         }
         let previous = s(&switching["reason"]).to_owned();
+        let mut duplicate = false;
         while let Some(best) = best_version(&options, &current) {
             if !capacity(&st["_upgrades"]) {
                 st["_quality"]["later"][k] = json!(true);
@@ -643,7 +847,10 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
                 Err("下载器拒绝任务") => {
                     return Ok(failover::reject(st, k, "下载失败，qBittorrent 拒绝任务"));
                 }
-                Err(downloads::DUPLICATE) => options.retain(|v| v["choice"] != choice),
+                Err(downloads::DUPLICATE) => {
+                    duplicate = true;
+                    options.retain(|v| v["choice"] != choice)
+                }
                 Err(e) => return Err(e),
                 Ok(_) => return Ok(json!({"waiting":true})),
             }
@@ -655,7 +862,16 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             (false, false) => format!("{previous}，换源检索失败"),
         };
         if !errors.is_empty() {
+            errors.sort();
+            errors.dedup();
             st["_quality"]["errors"][k] = json!(errors.join(" · "));
+        }
+        if reason == "未找到更优版本" {
+            st["_quality"]["explanation"][k] = json!(if duplicate {
+                "下载器已有相同版本或清单已失效".to_owned()
+            } else {
+                explain(&options, &current, found, excluded, unresolved)
+            });
         }
         return Ok(finish(st, k, &reason, false));
     }
@@ -684,6 +900,13 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         }
         let (qb, tasks) = Qb::poll();
         let mut job = json!({"movieId":k,"kind":show["kind"],"title":label(item),"n":n,"number":n,"version":choice["version"],"original":prior,"ref":item["ref"],"url":choice["url"],"english":choice["english"]});
+        if choice["linked"] == true {
+            show = linked_anime(item).ok_or("番剧分集映射已变更")?;
+            job["kind"] = json!("anime");
+            job["n"] = item["qualityNumber"].clone();
+            job["_linkedBgm"] = item["qualityBgm"].clone();
+        }
+        show["_english"] = choice["english"].clone();
         downloads::selection::bind(&mut job, &show);
         if choice["episodeFile"].is_object() {
             job["_selectFeature"]["episodeFile"] = choice["episodeFile"].clone();
@@ -718,6 +941,9 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             cleanup::abandon(st, k);
         }
         remove(&mut st["_upgrades"], k);
+        if let Some(ids) = st["_quality"]["recheck"].as_array_mut() {
+            ids.retain(|id| id != k);
+        }
         for field in [
             "manual",
             "retry",
@@ -809,8 +1035,18 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         }
         return Err("下载尚未完成");
     }
+    if j["_linkedBgm"].is_number() {
+        if j["_linkedBgm"] != item["qualityBgm"]
+            || j["n"] != item["qualityNumber"]
+            || j["number"] != n
+        {
+            return Ok(rejected_video(st, k, "番剧分集映射已变更"));
+        }
+        show = linked_anime(item).ok_or("番剧分集映射已变更")?;
+    } else {
+        j["n"] = json!(n);
+    }
     show["_english"] = j["english"].clone();
-    j["n"] = json!(n);
     let verify = || {
         let (src, _) = delivery::candidate(&show, &j)?;
         let checked = identity(&src)?;
@@ -935,6 +1171,7 @@ pub fn command(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value
             remove(&mut st["_quality"]["bindRetries"], k);
             if st["_upgrades"][k].is_null()
                 && st["_quality"]["manual"][k].is_null()
+                && !rows(&st["_quality"]["recheck"]).contains(&json!(k))
                 && !rows(&st["_quality"]["remaining"]).contains(&json!(k))
             {
                 return Ok(json!({}));

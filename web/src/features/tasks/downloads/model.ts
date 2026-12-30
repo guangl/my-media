@@ -137,6 +137,7 @@ export function downloadRows({
       detail: [
         followUp,
         reason.join("，"),
+        job.comparison,
         job.transferDetail && !job.state.includes(job.transferDetail) && job.transferDetail,
         job.error !== job.transferDetail && job.error,
         previous,

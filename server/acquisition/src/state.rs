@@ -87,6 +87,7 @@ pub struct Acquisition {
     pub(crate) personal: Mutex<Value>,
     pub(crate) calendar: Mutex<(i64, Vec<Value>)>,
     pub(crate) choices: Mutex<Value>,
+    pub(crate) quality_feed: Mutex<Option<(i64, i64, Vec<Value>)>>,
     pub(crate) downloader: Mutex<(i64, Value)>,
 }
 
@@ -207,6 +208,7 @@ impl Acquisition {
                 personal: Mutex::new(json!({"connected":connected})),
                 calendar: Mutex::new((0, Vec::new())),
                 choices: Mutex::new(json!({})),
+                quality_feed: Mutex::new(None),
                 downloader: Mutex::new((0, Value::Null)),
             }),
             rx,

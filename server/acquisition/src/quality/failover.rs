@@ -153,6 +153,7 @@ pub(super) fn download_failed(
             "english",
             "_expected",
             "_selectFeature",
+            "_linkedBgm",
         ],
     );
     next["previousTransfer"] = json!(job["transferDetail"].as_str().unwrap_or(reason));

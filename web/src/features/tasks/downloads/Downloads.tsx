@@ -117,6 +117,14 @@ function QualityScan({
           </span>
           <strong>{progress.label}</strong>
         </div>
+        {(scan.recheckTotal ?? 0) > 0 && (
+          <div style={{ gridColumn: "1 / -1" }}>
+            历史复查已结算 {(scan.recheckTotal ?? 0) - (scan.recheckRemaining ?? 0)} /{" "}
+            {scan.recheckTotal}
+            {" · "}待检查 {(scan.recheckRemaining ?? 0) - (scan.recheckPending ?? 0)}
+            {" · "}待升级 {scan.recheckPending ?? 0}
+          </div>
+        )}
         <Progress value={progress.value} size={6} aria-label="画质升级月检进度" />
       </div>
       <div className="scanTotals">
@@ -127,7 +135,7 @@ function QualityScan({
           待升级<strong>{scan.pending}</strong>
         </div>
         <div>
-          无更优版本<strong>{progress.unchanged}</strong>
+          未升级<strong>{progress.unchanged}</strong>
         </div>
         <Popover
           width="min(290px, 85vw)"
@@ -148,7 +156,7 @@ function QualityScan({
           <Popover.Dropdown>
             <strong>本月累计失败 {scan.failed} 项</strong>
             <p className="scanExplanation">
-              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未找到更优版本单独统计。在「历史失败」查看已结束的失败记录。后续升级成功也会保留原记录，累计数不回减。单独发起的手动检查不计入月检。
+              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未升级包括未匹配到正片、候选不合格和历史排除，可查看最近记录中的原因。在「历史失败」查看已结束的失败记录。后续升级成功也会保留原记录，累计数不回减。单独发起的手动检查不计入月检。
             </p>
           </Popover.Dropdown>
         </Popover>

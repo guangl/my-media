@@ -312,3 +312,23 @@ it("同一下载器拒绝原因只展示一次", () => {
   });
   expect(row.detail).toBe(refusal + " · BDRemux");
 });
+
+it("画质复查区分没有资源和候选不达标，保留结束状态", () => {
+  for (const comparison of ["检索源未返回可识别的资源", "匹配 6 个版本，预估码率提升不足"]) {
+    const [row] = downloadRows({
+      items: [],
+      jobs: {},
+      upgrades: [
+        {
+          ...job,
+          movieId: film.id,
+          tag: "result-film",
+          state: "未找到更优版本",
+          comparison,
+          version: { title: "" },
+        },
+      ],
+    });
+    expect(row).toMatchObject({ group: "已结束", detail: comparison });
+  }
+});

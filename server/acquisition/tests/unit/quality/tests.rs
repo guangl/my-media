@@ -191,7 +191,7 @@ fn describes_release_attributes_and_prefers_seeded_compatible_upgrades() {
         best_version(&candidates, &current).unwrap()["subtitles"],
         "简中"
     );
-    for (codec, expected) in [("HEVC", false), ("AV1", false), ("", false), ("AVC", true)] {
+    for (codec, expected) in [("HEVC", true), ("AV1", true), ("", false), ("AVC", true)] {
         let release = json!({"height":720,"size":135,"medium":"蓝光","codec":codec});
         assert_eq!(best_version(&[release], &current).is_some(), expected);
     }
@@ -3031,4 +3031,96 @@ echo '{retry}' >&2; exit {exit}"#
         assert_eq!(subtitles::remux(&cmd, "mov").is_ok(), ok);
         assert!(subtitles::remux(&cmd, "matroska").is_err());
     }
+}
+
+#[test]
+fn replays_no_match_without_changing_monthly_counters_and_remembers_the_reason() {
+    let mut st = json!({"live":true,"_quality":{"month":"2026-12","recheck":["x","y"],"recheckTotal":2,"explanation":{"x":"匹配 2 个版本，预估码率提升不足"},"titles":{"x":"Demo"},"checked":8,"failed":1,"remaining":[],"later":{"y":true}}});
+    assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "x");
+    finish(&mut st, "x", "未找到更优版本", false);
+    let q = &st["_quality"];
+    assert_eq!(q["checked"], 8);
+    assert_eq!(q["failed"], 1);
+    assert_eq!(q["unchanged"]["x"]["detail"], q["recent"][0]["comparison"]);
+    assert!(q["recent"][0]["comparison"].is_string());
+    assert_eq!(q["recheck"], json!(["y"]));
+    let mut out = json!({});
+    snapshot(&st, &mut out);
+    assert_eq!(out["qualityScan"]["recheckPending"], 1);
+    assert_eq!(out["qualityScan"]["recheckRemaining"], 1);
+    finish(&mut st, "x", "已升级", true);
+    assert!(st["_quality"]["unchanged"]["x"].is_null());
+}
+
+#[test]
+fn mapped_anime_combines_a_local_episode_with_the_original_series_number() {
+    with_media(|app, root, mut item| {
+        fs::hard_link(root.join("movie/Demo.mkv"), root.join("anime/Demo.mkv")).unwrap();
+        merge(
+            &mut item,
+            json!({"kind":"anime","ref":"tmdb:123525","season":"2","episode":"22","qualityTitle":"Demo sequel","qualityOriginal":"続編","qualityNumber":10,"qualityBgm":363569}),
+        );
+        let rss = r#"<rss><channel><item><title>Demo sequel - 10 [1080p AVC]</title><episode>10</episode><link>https://anibt.net/api/torrent/rel_a.torrent</link></item><item><title>Demo sequel - 22 [1080p AVC]</title><episode>22</episode></item></channel></rss>"#;
+        with_http(
+            move |req| match req.url().path() {
+                "/rss/anime.xml" => {
+                    assert!(req.url().query().unwrap().contains("363569"));
+                    raw(rss)
+                }
+                "/v0/subjects/363569" => reply(json!({"id":363569,"type":2})),
+                "/service/search" => reply(
+                    json!({"torrents":[{"name":"Demo S02E22 1080p","infohash":"a".repeat(40)}]}),
+                ),
+                _ => Err("offline"),
+            },
+            || {
+                let mut st = app.read();
+                let result = run(app, &mut st, &item, "search", "").unwrap();
+                let versions = rows(&result["versions"]);
+                assert_eq!(versions.len(), 2, "{result}");
+                assert_eq!(versions[0]["source"], "AniBT");
+                assert_eq!(versions[0]["title"], "Demo sequel - 10 [1080p AVC]");
+                let cache = app.choices.lock().unwrap();
+                assert_eq!(cache[s(&versions[0]["choice"])]["linked"], true);
+                assert_eq!(cache[s(&versions[1]["choice"])]["linked"], false);
+            },
+        );
+    });
+}
+
+#[test]
+fn codec_change_needs_a_second_signal_and_can_never_lower_measured_bitrate() {
+    let old = json!({"height":1080,"width":1920,"duration":120,"bitrate":100,"codec":"H264","depth":"yuv420p"});
+    let mut new = old.clone();
+    new["codec"] = json!("HEVC");
+    let job = json!({"version":{"medium":"WEB-DL"}});
+    assert!(safe(&old, &new, &job, true).is_err());
+    new["bitrate"] = json!(115);
+    assert!(safe(&old, &new, &job, true).is_ok());
+    new["bitrate"] = json!(100);
+    new["depth"] = json!("10 bit");
+    assert!(safe(&old, &new, &job, true).is_ok());
+    new["bitrate"] = json!(99);
+    assert!(safe(&old, &new, &job, true).is_err());
+}
+
+#[test]
+fn mikan_ranges_require_matching_digest_and_a_complete_episode_map() {
+    let bytes = data(&["Show S02E01.mkv", "Show S02E02.mkv"]);
+    let hash = torrent_hash(&bytes).unwrap();
+    let test = |h: &str| {
+        let rss = format!(
+            r#"<rss><channel><item><title>Show [01-02 Fin][1080p]</title><enclosure url="https://mikanani.me/Download/20260101/{h}.torrent" length="8000000000"/></item></channel></rss>"#
+        );
+        let release = mymedia_subscriptions::feeds::parse(rss.as_bytes())
+            .unwrap()
+            .remove(0);
+        let payload = bytes.clone();
+        with_http(
+            move |_| raw(payload.clone()),
+            || quality_episode(release, 2, 2).unwrap(),
+        )
+    };
+    assert_eq!(test(&hash).unwrap()["size"], 1048576);
+    assert!(test(&"a".repeat(40)).is_none());
 }

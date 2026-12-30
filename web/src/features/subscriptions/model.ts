@@ -42,6 +42,7 @@ export type Job = {
   failed?: boolean;
   monthly?: boolean;
   laterState?: string;
+  comparison?: string;
   hasRevision?: boolean;
   transferDetail?: string;
   previousTransfer?: string;
@@ -120,6 +121,9 @@ export type Snapshot = {
   pendingMigration?: number;
   qualityScan?: {
     month: string;
+    recheckTotal?: number;
+    recheckRemaining?: number;
+    recheckPending?: number;
     checked: number;
     total: number;
     upgraded: number;
