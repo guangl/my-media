@@ -56,6 +56,12 @@ pub fn task<'a>(tasks: &'a [Value], job: &Value) -> Result<Option<&'a Value>> {
     }
     Ok(Some(t))
 }
+pub(crate) fn contains_hash(tasks: &[Value], hash: &str) -> bool {
+    tasks
+        .iter()
+        .any(|t| digest(s(&t["hash"])).as_deref() == Some(hash))
+}
+
 pub fn completed(t: &Value) -> bool {
     t["progress"].as_f64() == Some(1.0)
         && matches!(
@@ -116,16 +122,7 @@ impl Transfer<'_> {
         if crate::xunlei::create(job)? {
             return Ok(None);
         }
-        if !self.qb.available()
-            || delivery::guard("stage").is_err()
-            || job["movieId"].is_string()
-                && job["version"]["size"].as_u64().is_some_and(|size| {
-                    size > 0
-                        && delivery::root("stage")
-                            .and_then(|p| crate::quality::check_space(&p, size))
-                            .is_err()
-                })
-        {
+        if !self.qb.can_take_over(job) {
             remove(&mut self.state[self.section], self.index);
             self.service.commit(self.state)?;
             return Err("迅雷拒绝任务，等待可用下载器");
@@ -148,7 +145,7 @@ pub struct Qb {
     base: String,
     cookie: String,
 }
-fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     #[cfg(test)]
     {
         !var("QB_URL").is_empty()
@@ -162,6 +159,18 @@ fn enabled() -> bool {
 impl Qb {
     pub(crate) fn available(&self) -> bool {
         !self.base.is_empty()
+    }
+
+    pub(crate) fn can_take_over(&self, job: &Value) -> bool {
+        self.available()
+            && delivery::guard("stage").is_ok()
+            && !(job["movieId"].is_string()
+                && job["version"]["size"].as_u64().is_some_and(|size| {
+                    size > 0
+                        && delivery::root("stage")
+                            .and_then(|p| crate::quality::check_space(&p, size))
+                            .is_err()
+                }))
     }
 
     pub(crate) fn poll() -> (Self, Vec<Value>) {
@@ -336,9 +345,7 @@ impl Qb {
         if job["_disc"] == true {
             crate::archive::space(&job)?
         }
-        if tasks
-            .iter()
-            .any(|x| digest(s(&x["hash"])).as_ref() == Some(&hash))
+        if contains_hash(tasks, &hash)
             || ["jobs", "_upgrades"].iter().any(|k| {
                 entries(&st[*k])
                     .any(|(_, x)| active(x) && (x["_expected"] == hash || x["url"] == url))

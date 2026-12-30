@@ -459,6 +459,23 @@ fn advance(
     let t = if job["_xl"].is_object() {
         xl = match crate::xunlei::receipt(&mut job) {
             Ok(receipt) => receipt,
+            // A timed-out create can be conclusively refused on a later poll.
+            Err(crate::xunlei::FAILED) if qb.available() && crate::recovery::missing(st, &job) => {
+                let hash = s(&job["_expected"]);
+                if downloads::contains_hash(tasks, hash) {
+                    return Err(downloads::DUPLICATE);
+                }
+                let mut next =
+                    crate::recovery::same_release(st, &job).ok_or(downloads::DUPLICATE)?;
+                crate::season_packs::check_submission(&next, hash)?;
+                merge(
+                    &mut next,
+                    json!({"tag":tag,"key":key,"kind":job["kind"],"_expected":hash,"at":now(),"state":"等待下载器确认","progress":0,"speed":0}),
+                );
+                st["jobs"][tag] = next;
+                service.commit(st)?;
+                return qb.add(&st["jobs"][tag], None, false);
+            }
             Err(error) => {
                 merge(
                     &mut job,
@@ -676,6 +693,9 @@ fn advance(
         record_receipt(st, &key, n, receipt);
         quality::cleanup::delivered(st, &job);
     } else if job["_xl"].is_object() && t["state"] == "error" {
+        // Creation can be confirmed and fail in a single poll. Recovery must
+        // see that task ID even when the initial create response was lost.
+        st["jobs"][tag] = job;
         return Err(crate::xunlei::DOWNLOAD_FAILED);
     } else if matches!(s(&t["state"]), "error" | "missingFiles") {
         return Err("下载器报告任务异常");

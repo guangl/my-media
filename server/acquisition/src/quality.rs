@@ -4,7 +4,8 @@ use crate::{
     Acquisition, Result,
     delivery::{self, identity, probe},
     downloads::{self, Qb},
-    entries, feeds, id, merge, model, now, num, project, releases, remove, rows, s, xunlei,
+    entries, feeds, id, merge, model, now, num, project, recovery, releases, remove, rows, s,
+    xunlei,
 };
 use media_organizer_core::disk::delivery as disk;
 use regex::Regex;
@@ -656,7 +657,12 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
         let tasks = qb.tasks()?;
         (qb, tasks)
     };
-    let t = update(&mut j, &tasks)?;
+    let t = match update(&mut j, &tasks) {
+        Err(xunlei::FAILED) if automatic && j["original"] == prior && j["ref"] == item["ref"] => {
+            return failover::download_failed(service, st, k, "下载失败，迅雷拒绝任务");
+        }
+        result => result?,
+    };
     st["_upgrades"][k] = j.clone();
     if op == "cancel" {
         if t.is_some() {
@@ -698,7 +704,7 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             return Ok(failover::reject(st, k, "核验未通过，预估总码率低于原版"));
         }
         if matches!(s(&task["state"]), "error" | "missingFiles") {
-            return Ok(failover::reject(st, k, "下载失败，保留原版"));
+            return failover::download_failed(service, st, k, "下载失败，保留原版");
         }
         if matches!(
             s(&task["state"]),
@@ -708,14 +714,23 @@ fn operate(service: &Acquisition, st: &mut Value, b: &Value) -> Result<Value> {
             && now() - num(&j["at"]) >= 86400
             && task["progress"].as_f64().is_some_and(|p| p < 0.95)
         {
-            return Ok(failover::reject(st, k, "下载超时，24 小时进度不足 95%"));
+            if j["_xl"].is_object() {
+                st["_upgrades"][k]["_stopping"] = json!(true);
+                service.commit(st)?;
+                xunlei::control(&mut j, "stop")?;
+                if !recovery::stopped(&xunlei::receipt(&mut j)?) {
+                    st["_quality"]["retry"][k] = json!(now() + 30);
+                    return Ok(json!({"waiting":true}));
+                }
+            }
+            return failover::download_failed(service, st, k, "下载超时，24 小时进度不足 95%");
         }
     }
     if automatic
         && let Some(task) = t.as_ref()
         && failover::stalled(service, st, &qb, k, task)?
     {
-        return Ok(failover::reject(st, k, "下载停滞，已暂停该版本"));
+        return failover::download_failed(service, st, k, "下载停滞，已暂停该版本");
     }
     if automatic
         && let Some(t) = t.as_ref()

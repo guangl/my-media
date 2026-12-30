@@ -564,8 +564,9 @@ fn standby_selects_the_feature_before_or_after_metadata_arrives() {
 
 #[test]
 fn a_stalled_xunlei_pack_switches_only_the_unpublished_episode() {
-    for scenario in ["stall", "failed", "resumed", "writing", "moving"] {
+    for scenario in ["stall", "failed", "same", "resumed", "writing", "moving"] {
         let failed = scenario != "stall";
+        let same = scenario == "same";
         let recover = matches!(scenario, "resumed" | "writing" | "moving");
         mounted(|app, base| {
             let tag = "af-0123456789abcdef0123456789abcdef";
@@ -581,16 +582,28 @@ fn a_stalled_xunlei_pack_switches_only_the_unpublished_episode() {
             st["status"]["s"] = json!({"aired":[1,2]});
             st["history"]["s"]["1"] = json!({"path":"first.mkv"});
             assert!(missing(&st, &old));
+            if scenario == "resumed" {
+                st["jobs"][tag]["_qbOffered"] = json!(true);
+            }
+            if same {
+                st["jobs"][tag]["_pack"] = json!({"digest":HASH,"root":"Season","ref":"tvmaze:42","season":2,"alias":"12.3: Some Name","sizes":{"12.3.Some.Name.S02EP01.mkv":1048576,"12.3.Some.Name.S02EP02.mp4":1048576}});
+            }
             if failed {
                 merge(
                     &mut st["jobs"][tag],
                     json!({"state":"异常","error":crate::xunlei::DOWNLOAD_FAILED}),
                 );
-                super::request(&mut st, tag).unwrap();
+                if !same {
+                    super::request(&mut st, tag).unwrap();
+                }
             }
             app.commit(&st).unwrap();
             let bytes = packs::sample();
-            let hash = torrent_hash(&bytes).unwrap();
+            let hash = if same {
+                HASH.to_owned()
+            } else {
+                torrent_hash(&bytes).unwrap()
+            };
             let html = format!(
                 r#"<table><tr><td><a title="12.3 Some Name S02" href="magnet:?xt=urn:btih:{hash}">Link</a></td><td title="987 Bytes">Size</td><td>Date</td><td>2</td></tr></table>"#
             );
@@ -637,7 +650,11 @@ fn a_stalled_xunlei_pack_switches_only_the_unpublished_episode() {
                                 reply(json!({"connection_status":"connected"}))
                             }
                             "/api/v2/torrents/info" => {
-                                let mut tasks = vec![local_task(tag, HASH, "stoppedDL")];
+                                let mut tasks = if same {
+                                    vec![]
+                                } else {
+                                    vec![local_task(tag, HASH, "stoppedDL")]
+                                };
                                 if added {
                                     let st = service.read();
                                     let next = &st["jobs"][tag]["_swap"]["next"];
@@ -704,6 +721,8 @@ fn a_stalled_xunlei_pack_switches_only_the_unpublished_episode() {
                                 json!([["Season/12.3.Some.Name.S02EP02.mp4", 1048576]])
                             );
                             assert!(next["_xl"].is_null());
+                            assert_eq!(next["_switches"], if same { 0 } else { 1 });
+                            assert_eq!(next["_expected"] == HASH, same);
                         },
                     );
                 },

@@ -1831,3 +1831,47 @@ fn missing_count_retries_excludes_specials_and_keeps_ongoing_shows_active() {
         }
     });
 }
+
+#[test]
+fn deferred_xunlei_refusal_uses_qb_only_for_an_unclaimed_release() {
+    mounted(|app, _| {
+        let tag = "af-0123456789abcdef0123456789abcdef";
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["shows"]["s"] = movie();
+        st["jobs"][tag] = json!({"key":"s","kind":"movie","n":1,"tag":tag,"_expected":HASH,"url":format!("magnet:?xt=urn:btih:{HASH}"),"_selectFeature":{"kind":"movie"},"_xl":{"digest":HASH,"dest":"dir","indices":[1]}});
+        with_env(&[("XUNLEI_API_KEY", "test")], || {
+            with_http(
+                move |r| match r.url().path() {
+                    "/v1/tasks" => reply(json!({"operation":{"status":"failed"}})),
+                    "/api/v2/torrents/add" => raw("Ok."),
+                    path => panic!("{path}"),
+                },
+                || {
+                    let qb = Qb::connect(1).unwrap();
+                    advance(&app, &Qb::disconnected(), &mut st, tag, &[]).unwrap();
+                    assert!(st["jobs"][tag]["_xl"].is_object());
+                    st["shows"]["s"]["enabled"] = json!(false);
+                    advance(&app, &qb, &mut st, tag, &[]).unwrap();
+                    assert!(st["jobs"][tag]["_xl"].is_object());
+                    st["shows"]["s"]["enabled"] = json!(true);
+                    assert_eq!(
+                        advance(
+                            &app,
+                            &qb,
+                            &mut st,
+                            tag,
+                            &[local_task("other", HASH, "downloading")]
+                        ),
+                        Err(crate::downloads::DUPLICATE)
+                    );
+                    advance(&app, &qb, &mut st, tag, &[]).unwrap();
+                    let job = &app.read()["jobs"][tag];
+                    assert!(job["_xl"].is_null());
+                    assert_eq!(job["_expected"], HASH);
+                    assert_eq!(job["_selectFeature"]["kind"], "movie");
+                },
+            );
+        });
+    });
+}

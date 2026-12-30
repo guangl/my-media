@@ -4,7 +4,7 @@ use super::{cleanup, engine, finish};
 use crate::{
     Acquisition, Result,
     downloads::{self, Qb},
-    entries, id, now, num, project, recovery, remove, rows, s, xunlei,
+    entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
@@ -108,6 +108,71 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
     }
     remove(&mut st["_upgrades"], k);
     json!({"retrying":true,"reason":reason})
+}
+
+// Keep the release eligible until qB has tried it. A distinct tag lets the
+// cleanup worker identify the old transfer independently of the new one.
+pub(super) fn download_failed(
+    service: &Acquisition,
+    st: &mut Value,
+    k: &str,
+    reason: &str,
+) -> Result<Value> {
+    let job = &st["_upgrades"][k];
+    if !job["_xl"].is_object() || !downloads::enabled() {
+        return Ok(reject(st, k, reason));
+    }
+    let (qb, tasks) = Qb::poll();
+    if !qb.can_take_over(job) {
+        if now() - num(&job["at"]) > 48 * 3600 {
+            return Ok(reject(st, k, reason));
+        }
+        st["_upgrades"][k]["state"] = json!("等待 qBittorrent");
+        st["_quality"]["retry"][k] = json!(now() + 300);
+        return Ok(json!({"waiting":true}));
+    }
+    if downloads::contains_hash(&tasks, s(&job["_expected"])) {
+        return Ok(reject(st, k, reason));
+    }
+    let mut next = project(
+        job,
+        &[
+            "movieId",
+            "kind",
+            "title",
+            "n",
+            "number",
+            "version",
+            "original",
+            "ref",
+            "url",
+            "english",
+            "_expected",
+            "_selectFeature",
+        ],
+    );
+    if job["_xl"]["id"].is_string() {
+        let fresh = xunlei::receipt(&mut job.clone())?;
+        if num(&fresh["dlspeed"]) > 0
+            || fresh["state"] != "error" && !(job["_stopping"] == true && recovery::stopped(&fresh))
+        {
+            st["_quality"]["retry"][k] = json!(now() + 30);
+            return Ok(json!({"waiting":true}));
+        }
+        cleanup::abandon(st, k);
+    }
+    merge(
+        &mut next,
+        json!({"tag":format!("upgrade-{}",id()),"at":now(),"progress":0,"speed":0,"state":"等待下载器确认"}),
+    );
+    st["_upgrades"][k] = next;
+    st["_quality"]["retry"][k] = json!(now() + 30);
+    // A lost response must only lead to polling this tag, never another add.
+    service.commit(st)?;
+    match qb.add(&st["_upgrades"][k], None, false) {
+        Err("下载器拒绝任务") => Ok(reject(st, k, "下载失败，qBittorrent 拒绝任务")),
+        _ => Ok(json!({"waiting":true})),
+    }
 }
 
 // A stop request is durable before

@@ -1,5 +1,7 @@
 {
   "service": [
+    "quality::tests::xunlei_errors_retry_the_same_upgrade_once_before_changing_releases",
+    "scheduler::tests::deferred_xunlei_refusal_uses_qb_only_for_an_unclaimed_release",
     "quality::cleanup::tests::rejects_unverified_or_misdirected_xunlei_cleanup",
     "quality::tests::stalled_xunlei_upgrades_recheck_activity_and_confirm_pause_before_switching",
     "quality::tests::xunlei_upgrade_preserves_uncertain_submissions_and_abandons_known_failures",

@@ -17,7 +17,7 @@ mod tests;
 
 pub(crate) const ERROR: &str = "迅雷任务未确认，请核对下载器";
 pub(crate) const DOWNLOAD_FAILED: &str = "迅雷下载失败，请核对任务";
-const FAILED: &str = "迅雷拒绝任务";
+pub(crate) const FAILED: &str = "迅雷拒绝任务";
 
 // The engine only sees a canonical public magnet, never a feed URL or credentials.
 pub(crate) fn upgrade_magnet(job: &Value, data: &[u8]) -> Option<String> {
@@ -240,8 +240,12 @@ pub(crate) fn receipt(job: &mut Value) -> Result<Value> {
     } else {
         (task["progress"].as_f64().unwrap_or_default() / 100.).clamp(0., 0.9999)
     };
+    let speed = match (state, &task["speed_bytes_per_second"]) {
+        ("error", Value::Null) => json!(0),
+        (_, speed) => speed.clone(),
+    };
     Ok(
-        json!({"state":state,"progress":progress,"hash":hash,"dlspeed":task["speed_bytes_per_second"],"downloaded":task["downloaded_bytes"]}),
+        json!({"state":state,"progress":progress,"hash":hash,"dlspeed":speed,"downloaded":task["downloaded_bytes"]}),
     )
 }
 

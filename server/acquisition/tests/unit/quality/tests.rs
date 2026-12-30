@@ -2552,12 +2552,26 @@ fn xunlei_upgrade(item: &Value) -> Value {
 fn xunlei_upgrade_preserves_uncertain_submissions_and_abandons_known_failures() {
     with_media(|app, _, item| {
         with_env(&[("XUNLEI_API_KEY", "test")], || {
-            for case in ["pending", "failed", "confirmed", "qb"] {
+            for case in [
+                "pending",
+                "failed",
+                "confirmed",
+                "qb",
+                "stale",
+                "changed",
+                "read",
+            ] {
                 let mut st = app.read();
                 st["live"] = json!(true);
                 let mut j = xunlei_upgrade(&item);
                 j["verificationRetries"] = json!(3);
-                if case == "pending" || case == "failed" {
+                if case == "stale" {
+                    j["original"] = json!([]);
+                }
+                if case == "changed" {
+                    j["ref"] = json!("tmdb:2");
+                }
+                if matches!(case, "pending" | "failed" | "stale" | "changed" | "read") {
                     j["_xl"]["id"] = Value::Null;
                 } else if case == "qb" {
                     j["_xl"] = Value::Null;
@@ -2567,15 +2581,33 @@ fn xunlei_upgrade_preserves_uncertain_submissions_and_abandons_known_failures() 
                 with_http(
                     move |req| match (case, req.url().path()) {
                         ("pending", "/v1/tasks") => Err("timeout"),
-                        ("failed", "/v1/tasks") => reply(json!({"operation":{"status":"failed"}})),
+                        ("failed" | "stale" | "changed" | "read", "/v1/tasks") => {
+                            reply(json!({"operation":{"status":"failed"}}))
+                        }
+                        ("failed", "/api/v2/torrents/info") => reply(json!([])),
+                        ("failed", "/api/v2/torrents/add") => raw("Ok."),
                         ("confirmed", "/v1/tasks/t") | ("qb", "/api/v2/torrents/info") => {
                             Err("offline")
                         }
                         other => panic!("{other:?}"),
                     },
-                    || run(app, &mut st, &item, "advance", "").unwrap(),
+                    || {
+                        if case == "read" {
+                            assert_eq!(
+                                run(app, &mut st, &item, "status", ""),
+                                Err(crate::xunlei::FAILED)
+                            );
+                        } else {
+                            run(app, &mut st, &item, "advance", "").unwrap();
+                        }
+                    },
                 );
-                if case == "pending" {
+                if case == "read" {
+                    assert_eq!(st["_upgrades"]["k"]["tag"], REJECTED);
+                } else if case == "failed" {
+                    assert_eq!(public(&st["_upgrades"]["k"])["downloader"], "qBittorrent");
+                    assert!(st["_quality"]["switch"]["k"].is_null());
+                } else if case == "pending" {
                     assert_eq!(st["_upgrades"]["k"]["state"], "等待迅雷确认");
                     assert_eq!(st["_upgrades"]["k"]["tag"], REJECTED);
                     assert!(num(&st["_quality"]["retry"]["k"]) > now());
@@ -2630,6 +2662,11 @@ fn stalled_xunlei_upgrades_recheck_activity_and_confirm_pause_before_switching()
                             status = "paused";
                             reply(json!({"operation":{"status":"confirmed"}}))
                         }
+                        "/api/v2/torrents/info" => reply(json!([])),
+                        "/api/v2/torrents/add" => {
+                            assert_eq!(status, "paused");
+                            raw("Ok.")
+                        }
                         path => panic!("{path}"),
                     },
                     || {
@@ -2641,13 +2678,152 @@ fn stalled_xunlei_upgrades_recheck_activity_and_confirm_pause_before_switching()
                         assert!(num(&st["_upgrades"]["k"]["_watch"]["since"]) > now() - 60);
                         st["_upgrades"]["k"]["_watch"]["since"] = json!(now() - 1000);
                         let result = run(app, &mut st, &item, "advance", "").unwrap();
-                        assert_eq!(result["retrying"], true, "{result}");
-                        assert_eq!(st["_quality"]["switch"]["k"]["downloader"], "迅雷");
-                        assert!(st["_quality"]["switch"]["k"]["stoppedAt"].is_number());
-                        assert_eq!(app.read()["_upgrades"]["k"]["_stopping"], true);
+                        assert_eq!(result["waiting"], true, "{result}");
+                        assert!(st["_quality"]["switch"]["k"].is_null());
+                        assert_eq!(st["_quality"]["cleanup"][REJECTED]["partial"], true);
+                        assert!(app.read()["_upgrades"]["k"]["_stopping"].is_null());
+                        assert_eq!(public(&st["_upgrades"]["k"])["downloader"], "qBittorrent");
                     },
                 );
             },
         );
+    });
+}
+
+#[test]
+fn xunlei_errors_retry_the_same_upgrade_once_before_changing_releases() {
+    with_media(|app, _, item| {
+        with_env(&[("XUNLEI_API_KEY", "test")], || {
+            for case in [
+                "failed",
+                "expired",
+                "disabled",
+                "resumed",
+                "writing",
+                "offline",
+                "duplicate",
+                "moving",
+                "timeout",
+                "pausing",
+                "refused",
+                "unknown",
+                "paused",
+            ] {
+                let mut st = app.read();
+                st["live"] = json!(true);
+                st["_quality"] = json!({"remaining":["k"],"switch":{"k":{"count":1}}});
+                let mut j = xunlei_upgrade(&item);
+                j["at"] = json!(
+                    now()
+                        - if matches!(case, "timeout" | "pausing") {
+                            86401
+                        } else {
+                            3600
+                        }
+                );
+                if case == "expired" {
+                    j["at"] = json!(now() - 48 * 3600 - 1);
+                }
+                if case == "resumed" {
+                    j["_stopping"] = json!(true);
+                }
+                j["_selectFeature"]["episodeFile"] =
+                    json!({"digest":"a".repeat(40),"path":"Show E02.mkv"});
+                st["_upgrades"]["k"] = j.clone();
+                let url = j["url"].clone();
+                let mut paused = case == "paused";
+                let mut reads = 0;
+                let mut added = false;
+                with_http(
+                    move |req| match req.url().path() {
+                        "/v1/tasks/t" => {
+                            reads += 1;
+                            let status = if paused {
+                                "paused"
+                            } else if matches!(case, "timeout" | "pausing")
+                                || matches!(case, "moving" | "resumed") && reads > 1
+                            {
+                                "running"
+                            } else {
+                                "error"
+                            };
+                            reply(
+                                json!({"id":"t","destination_id":"dir","url":url,"status":status,"progress":15,"speed_bytes_per_second":if case=="writing"{128}else{0}}),
+                            )
+                        }
+                        "/v1/tasks/t/pause" => {
+                            assert!(matches!(case, "timeout" | "pausing"));
+                            paused = case == "timeout";
+                            reply(json!({"operation":{"status":"confirmed"}}))
+                        }
+                        "/api/v2/torrents/info" if matches!(case, "offline" | "expired") => {
+                            Err("offline")
+                        }
+                        "/api/v2/torrents/info" if case == "duplicate" => {
+                            reply(json!([task("foreign", "downloading")]))
+                        }
+                        "/api/v2/torrents/info" => reply(json!([])),
+                        "/api/v2/torrents/add" => {
+                            assert!(
+                                !added
+                                    && matches!(case, "failed" | "timeout" | "refused" | "unknown")
+                            );
+                            added = true;
+                            let body = std::str::from_utf8(req.body().unwrap().as_bytes().unwrap())
+                                .unwrap();
+                            assert!(
+                                body.contains(&"a".repeat(40))
+                                    && body.contains("stopCondition=MetadataReceived")
+                            );
+                            assert!(!body.contains(REJECTED));
+                            match case {
+                                "refused" => raw("Fails."),
+                                "unknown" => Err("timeout"),
+                                _ => raw("Ok."),
+                            }
+                        }
+                        path => panic!("{path}"),
+                    },
+                    || {
+                        if case == "disabled" {
+                            with_env(&[("QB_URL", "")], || {
+                                run(app, &mut st, &item, "advance", "").unwrap()
+                            });
+                        } else {
+                            run(app, &mut st, &item, "advance", "").unwrap();
+                        }
+                        let next = &st["_upgrades"]["k"];
+                        match case {
+                            "duplicate" | "refused" | "disabled" | "expired" => {
+                                assert!(next.is_null());
+                                assert_eq!(st["_quality"]["switch"]["k"]["count"], 2);
+                            }
+                            "offline" | "moving" | "pausing" | "paused" | "resumed" | "writing" => {
+                                assert_eq!(next["tag"], REJECTED);
+                                assert!(st["_quality"]["cleanup"][REJECTED].is_null());
+                                assert!(num(&st["_quality"]["retry"]["k"]) > now());
+                            }
+                            _ => {
+                                assert_eq!(next["url"], j["url"]);
+                                assert_eq!(next["_selectFeature"], j["_selectFeature"]);
+                                assert_eq!(next["progress"], 0);
+                                assert!(next["_xl"].is_null());
+                                assert_ne!(next["tag"], REJECTED);
+                                assert_eq!(st["_quality"]["switch"]["k"]["count"], 1);
+                                assert!(st["_quality"]["rejected"]["k"].is_null());
+                                assert_eq!(
+                                    st["_quality"]["cleanup"][REJECTED]["transfer"]["_xl"]["id"],
+                                    "t"
+                                );
+                                let mut restarted = app.read();
+                                assert_eq!(restarted["_upgrades"]["k"], *next);
+                                run(app, &mut restarted, &item, "advance", "").unwrap();
+                                assert_eq!(restarted["_upgrades"]["k"]["tag"], next["tag"]);
+                            }
+                        }
+                    },
+                );
+            }
+        });
     });
 }

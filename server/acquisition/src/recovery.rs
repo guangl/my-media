@@ -7,7 +7,7 @@ use crate::{
     downloads::{self, Qb, task},
     entries, id, merge,
     model::{active, busy},
-    now, num, remove, rows, s, scheduler, var,
+    now, num, project, remove, rows, s, scheduler, var,
 };
 use serde_json::{Value, json};
 
@@ -69,7 +69,7 @@ fn enabled(st: &Value, j: &Value) -> bool {
             !rows(&v["locked"]).contains(&json!(n)) && !rows(&v["skip"]).contains(&json!(n))
         })
 }
-fn missing(st: &Value, j: &Value) -> bool {
+pub(crate) fn missing(st: &Value, j: &Value) -> bool {
     let k = s(&j["key"]);
     let v = &st["shows"][k];
     let busy = busy(st, k);
@@ -204,7 +204,12 @@ fn close(st: &mut Value, tag: &str, changed: bool) {
         remove(j, "error");
         next["state"] = json!("等待下载器");
         next["hash"] = next["_expected"].clone();
-        event(st, &key, "已切换同集来源，原件保留", true)
+        let message = if next["_expected"] == j["_expected"] {
+            "迅雷未能下载，已由 qBittorrent 接手同一版本"
+        } else {
+            "已切换同集来源，原件保留"
+        };
+        event(st, &key, message, true)
     } else {
         merge(&mut next, json!({"state":"取消","speed":0}));
         event(st, &key, "备选任务未启动，保留原任务", false)
@@ -372,6 +377,41 @@ fn reconcile(service: &Acquisition, st: &mut Value, tag: &str, qb: &Qb) -> Resul
 fn eligible_source(next: &Value, tried: &[Value], hash: &str) -> bool {
     !next["_file"].is_object() && !tried.contains(&json!(hash))
 }
+// Only use the public hash already checked against the Xunlei receipt.
+// For a partially delivered season keep the full manifest but select gaps only.
+pub(crate) fn same_release(st: &Value, job: &Value) -> Option<Value> {
+    let mut next = project(
+        job,
+        &[
+            "title",
+            "size",
+            "score",
+            "n",
+            "_pack",
+            "_movieLabel",
+            "_selectFeature",
+        ],
+    );
+    let hash = downloads::digest(s(&job["_expected"]))?;
+    next["url"] = json!(format!("magnet:?xt=urn:btih:{hash}"));
+    if job["_pack"].is_object() {
+        let show = &st["shows"][s(&job["key"])];
+        let gaps = pending(st, job);
+        let groups = crate::season_packs::groups(show, &job["_pack"]).ok()?;
+        let mut size = 0u64;
+        for ep in &gaps {
+            for name in groups.get(ep)? {
+                size = size.checked_add(job["_pack"]["sizes"][name].as_u64()?)?;
+            }
+        }
+        next["size"] = json!(size);
+        next["n"] = json!(gaps.first()?);
+        next["_episodes"] = json!(gaps);
+        next["_selectFeature"] = project(show, &["kind", "season", "total", "title", "ref"]);
+    }
+    Some(next)
+}
+
 pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
     let initial = service.read();
     let mut online = None;
@@ -398,7 +438,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
             continue;
         }
         let requested = (0..=120).contains(&(now() - num(&j["_switchRequested"])));
-        let window = if requested {
+        let window = if requested || failed_xunlei(j) {
             5
         } else {
             seconds("QB_STALL_SECONDS")
@@ -442,7 +482,15 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
         let mut tried = rows(&j["_tried"]).to_vec();
         tried.push(t["hash"].clone());
         show["_exclude"] = json!(tried);
-        let next = if j["_pack"].is_object() {
+        let fallback = (j["_xl"].is_object()
+            && j["_qbOffered"] != true
+            && !downloads::contains_hash(tasks, s(&t["hash"])))
+        .then(|| same_release(&st, j))
+        .flatten();
+        let same = fallback.is_some();
+        let next = if same {
+            fallback
+        } else if j["_pack"].is_object() {
             crate::season_packs::replacement(&show, &copy, key, tasks)?
         } else {
             scheduler::review(service, &copy, key, &show)?
@@ -466,7 +514,7 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
             )
         };
         crate::season_packs::check_submission(&next, &hash)?;
-        if !eligible_source(&next, &tried, &hash) {
+        if !same && !eligible_source(&next, &tried, &hash) {
             continue;
         }
         let _guard = service.writer.lock().unwrap();
@@ -483,13 +531,17 @@ pub fn tick(service: &Acquisition, qb: &Qb, tasks: &[Value]) -> Result<()> {
             point(current) == point(t)
                 && current["hash"] == t["hash"]
                 && (stalled(current) || current["state"] == "error")
-        }) || fresh.iter().any(|x| x["hash"] == hash)
+        }) || downloads::contains_hash(&fresh, &hash)
             || !qb.online()
         {
             continue;
         }
-        tried.push(json!(hash));
-        let count = num(&j["_switches"]) + 1;
+        if same {
+            current["jobs"][tag]["_qbOffered"] = json!(true);
+        } else {
+            tried.push(json!(hash));
+        }
+        let count = num(&j["_switches"]) + i64::from(!same);
         merge(
             &mut next,
             json!({"tag":format!("af-{}",id()),"key":key,"kind":show["kind"],"at":now(),"state":"提交中","progress":0,"_switches":count,"_tried":tried,"_expected":hash}),
