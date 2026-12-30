@@ -31,6 +31,7 @@ pub(crate) fn collides(jobs: &Value, job: &Value) -> bool {
         })
 }
 
+pub(crate) const IN_FLIGHT: &str = "同一资源正在升级其他条目";
 pub(crate) const DUPLICATE: &str = "下载器已有此版本或种子无效，请选择其他版本";
 const INVALID: &str = "无法核实下载任务";
 pub(crate) fn remote(tag: &str) -> String {
@@ -403,6 +404,15 @@ impl Qb {
         if job["_disc"] == true {
             crate::archive::space(&job)?
         }
+        // Episodes from one pack share the same torrent. A temporary
+        // collision is not a failed version for the next episode.
+        if job.get("movieId").is_some()
+            && entries(&st["_upgrades"]).any(|(_, other)| {
+                active(other) && (other["_expected"] == hash || other["url"] == url)
+            })
+        {
+            return Err(IN_FLIGHT);
+        }
         if contains_hash(tasks, &hash)
             || ["jobs", "_upgrades"].iter().any(|k| {
                 entries(&st[*k])
@@ -452,7 +462,7 @@ impl Qb {
             } else {
                 "stage"
             };
-            crate::quality::check_space(&delivery::root(kind)?, size)?;
+            crate::quality::reserve_space(&delivery::root(kind)?, &st["_upgrades"], size)?;
         }
         if let Some(fields) = job.as_object_mut().and_then(|m| m.remove("_metadata")) {
             st["_metadata"][key] = fields;

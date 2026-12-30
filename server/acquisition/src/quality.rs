@@ -160,13 +160,59 @@ pub fn update(j: &mut Value, tasks: &[Value]) -> Result<Option<Value>> {
     }
     Ok(t)
 }
-// A long transfer can keep its progress without holding the only download slot.
-fn capacity(jobs: &Value) -> bool {
-    let mut active = entries(jobs);
-    let Some((_, job)) = active.next() else {
-        return true;
+// Each durable receipt reserves one slot, including ambiguous submissions.
+// Reducing the configured limit never interrupts an existing transfer.
+fn vacancies(jobs: &Value) -> usize {
+    crate::var("MYMEDIA_QUALITY_DOWNLOADS")
+        .parse::<usize>()
+        .unwrap_or(5)
+        .clamp(1, 16)
+        .saturating_sub(entries(jobs).count())
+}
+
+// Balance the bulk recheck against manual and monthly requests. Either
+// group can use every vacant slot if the other has no eligible candidate.
+fn waiting(st: &Value) -> Vec<&str> {
+    let q = &st["_quality"];
+    let jobs = &st["_upgrades"];
+    let batch = rows(&q["recheck"]);
+    let replay: HashSet<_> = batch.iter().map(s).collect();
+    let mut bulk = entries(jobs)
+        .filter(|(k, _)| replay.contains(k.as_str()))
+        .count();
+    let mut regular = entries(jobs).count() - bulk;
+    let time = now();
+    let eligible = |k: &&str| {
+        !k.is_empty()
+            && q["later"][*k] == true
+            && jobs[*k].is_null()
+            && num(&q["retry"][*k]) <= time
     };
-    active.next().is_none() && num(&job["at"]) > 0 && now() - num(&job["at"]) >= 3600
+    let mut first = batch.iter().map(s).filter(eligible);
+    let mut second = entries(&q["manual"])
+        .map(|(k, _)| k.as_str())
+        .chain(rows(&q["remaining"]).iter().map(s))
+        .filter(|k| !replay.contains(k))
+        .filter(eligible);
+    let mut seen = HashSet::new();
+    let mut order = Vec::new();
+    loop {
+        let next = if bulk <= regular {
+            first.next().or_else(|| second.next())
+        } else {
+            second.next().or_else(|| first.next())
+        };
+        let Some(k) = next else { break };
+        if seen.insert(k) {
+            order.push(k);
+            if replay.contains(k) {
+                bulk += 1;
+            } else {
+                regular += 1;
+            }
+        }
+    }
+    order
 }
 
 fn plan(st: &mut Value, b: &Value) -> Result<Value> {
@@ -174,6 +220,7 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
         return Ok(json!({}));
     }
     let jobs = st["_upgrades"].clone();
+    let open = vacancies(&jobs);
     let q = &mut st["_quality"];
     if !s(&b["month"]).is_empty() && b["month"] != q["month"] {
         if b.get("ids").is_none() {
@@ -221,7 +268,7 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
         .chain(rows(&q["remaining"]).iter().map(s))
     {
         if jobs[k].is_null()
-            && (capacity(&jobs) || q["later"][k].is_null())
+            && (open > 0 || q["later"][k].is_null())
             && num(&q["retry"][k]) <= now()
         {
             return Ok(json!({"itemId":k}));
@@ -576,6 +623,21 @@ pub(crate) fn check_space(folder: &Path, size: u64) -> Result<()> {
                 .saturating_add((100 << 30).min(d.f_blocks * d.f_frsize / 10))
     {
         return Err("预留空间不足或大小未知");
+    }
+    Ok(())
+}
+
+pub(crate) const RESERVED: &str = "其他画质下载已预留空间，等待空位";
+
+// On the NAS the staging and library mounts can share a filesystem. Keep
+// room for both a candidate and its remux, including unfinished transfers.
+pub(crate) fn reserve_space(folder: &Path, jobs: &Value, size: u64) -> Result<()> {
+    check_space(folder, size)?;
+    let total = entries(jobs).fold(size, |sum, (_, job)| {
+        sum.saturating_add(job["version"]["size"].as_u64().unwrap_or(0))
+    });
+    if total > size && check_space(folder, total).is_err() {
+        return Err(RESERVED);
     }
     Ok(())
 }
@@ -964,16 +1026,23 @@ impl Acquisition {
         let eligible = |k: &str| {
             !busy.contains(k) && st["_upgrades"][k].is_null() && num(&q["retry"][k]) <= time
         };
-        // After a restart or an expired offer, refresh just one waiting
-        // candidate when a transfer can start. Never re-scan a full waiting list.
-        if capacity(&st["_upgrades"])
-            && !busy.iter().any(|k| q["later"][k] == true)
-            && self.ready_transfer(st).is_none()
-            && let Some((k, _)) =
-                entries(&q["later"]).find(|(k, _)| eligible(k) && scheduled(st, k))
-        {
-            result.push(k.clone());
-            selected.insert(k.as_str());
+        // Refresh expiring offers concurrently, bounded by pending starts.
+        // A warm cache or a busy reviewer already accounts for that slot.
+        let open = vacancies(&st["_upgrades"]);
+        if open > 0 {
+            let order = waiting(st);
+            let offers = self.quality_ready.lock().unwrap();
+            let needs_refresh = |k: &&str| {
+                !busy.contains(*k) && !offers.get(*k).is_some_and(|choices| fresh(choices))
+            };
+            let pending = order.iter().copied().filter(|k| !needs_refresh(k)).count();
+            let refresh = open
+                .saturating_sub(pending)
+                .min(limit.saturating_sub(1).max(1));
+            for k in order.into_iter().filter(needs_refresh).take(refresh) {
+                result.push(k.to_owned());
+                selected.insert(k);
+            }
         }
         let mut manual = entries(&q["manual"]).map(|(k, _)| k.as_str());
         let mut batch = rows(&q["recheck"]).iter().map(s);
@@ -1002,13 +1071,12 @@ impl Acquisition {
     }
 
     fn ready_transfer(&self, st: &Value) -> Option<String> {
+        let order = waiting(st);
         let offers = self.quality_ready.lock().unwrap();
-        offers
-            .iter()
-            .find(|(k, choices)| {
-                st["_quality"]["later"][*k] == true && fresh(choices) && scheduled(st, k)
-            })
-            .map(|(k, _)| k.clone())
+        order
+            .into_iter()
+            .find(|k| offers.get(*k).is_some_and(|choices| fresh(choices)))
+            .map(str::to_owned)
     }
 
     /// Probing, index requests and manifest verification run without the state
@@ -1075,7 +1143,7 @@ impl Acquisition {
 fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> {
     let service = work.owner;
     let k = s(&item["itemId"]);
-    if !capacity(&st["_upgrades"]) || !scheduled(st, k) || st["_quality"]["later"][k] != true {
+    if vacancies(&st["_upgrades"]) == 0 || !scheduled(st, k) || st["_quality"]["later"][k] != true {
         return Ok(json!({}));
     }
     let Some(choices) = service.quality_ready.lock().unwrap().remove(k) else {
@@ -1085,9 +1153,11 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
         return Ok(json!({}));
     }
     let (path, _, _) = target(item)?;
+    let mut occupied = false;
     for choice in choices {
-        check_space(
+        reserve_space(
             path.parent().unwrap(),
+            &st["_upgrades"],
             choice["version"]["size"].as_u64().unwrap_or(0),
         )?;
         let key = id();
@@ -1097,6 +1167,7 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
             st,
             &json!({"op":"download","choice":key,"_movie":item}),
         ) {
+            Err(downloads::IN_FLIGHT) => occupied = true,
             Err(downloads::DUPLICATE) => continue,
             Err("下载器拒绝任务") => {
                 work.seal(st)?;
@@ -1105,6 +1176,9 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
             Err(e) => return Err(e),
             Ok(_) => return Ok(json!({"waiting":true})),
         }
+    }
+    if occupied {
+        return Err(downloads::IN_FLIGHT);
     }
     work.seal(st)?;
     Ok(unmatched(
@@ -1181,11 +1255,15 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
 
         let mut duplicate = false;
         while let Some(best) = best_version(&options, &current) {
-            if !capacity(&st["_upgrades"]) {
+            if vacancies(&st["_upgrades"]) == 0 {
                 st["_quality"]["later"][k] = json!(true);
                 return Ok(json!({}));
             }
-            check_space(path.parent().unwrap(), best["size"].as_u64().unwrap_or(0))?;
+            reserve_space(
+                path.parent().unwrap(),
+                &st["_upgrades"],
+                best["size"].as_u64().unwrap_or(0),
+            )?;
             let choice = best["choice"].clone();
             match operate(
                 work,
@@ -1239,6 +1317,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         return Ok(json!({"changed":true}));
     }
     if op == "download" && j.is_null() && st["live"] == true {
+        if vacancies(&st["_upgrades"]) == 0 {
+            return Err("画质下载位已满，请稍后重试");
+        }
         let choice = service.choices.lock().unwrap()[s(&b["choice"])].clone();
         if choice["movie"] != *item || num(&choice["until"]) <= now() {
             return Err("版本选择已失效，请重新搜索");
@@ -1480,7 +1561,7 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             && plan["itemId"].is_null()
             && plan["due"] != true
             && st["live"] == true
-            && capacity(&st["_upgrades"])
+            && vacancies(&st["_upgrades"]) > 0
             && let Some(k) = service.ready_transfer(st)
         {
             return Ok(json!({"itemId":k}));
@@ -1556,6 +1637,11 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             }
             match outcome {
                 Ok(v) => Ok(v),
+                Err(RESERVED | downloads::IN_FLIGHT) if st["_upgrades"][k].is_null() => {
+                    st["_quality"]["later"][k] = json!(true);
+                    st["_quality"]["retry"][k] = json!(now() + 300);
+                    Ok(json!({"waiting":true}))
+                }
                 Err(reason) if st["_upgrades"][k].is_object() => {
                     let job = &mut st["_upgrades"][k];
                     if job["_xl"].is_object()

@@ -1,7 +1,7 @@
 use super::transaction::Work;
 use super::{
     best_version, check_space, cleanup, command, describe, failover, finish, label, plan, public,
-    record, safe, snapshot, subtitles, target, update, verify_replacement,
+    record, safe, snapshot, subtitles, target, update, vacancies, verify_replacement, waiting,
 };
 use crate::{
     Acquisition, Result,
@@ -97,6 +97,10 @@ fn monthly_plan_prioritizes_due_jobs_and_defers_conflicting_checks() {
     );
     assert_eq!(st["_quality"]["remaining"], json!(["a", "b", "c"]));
     st["_upgrades"]["a"] = json!({});
+    for id in ["slot2", "slot3", "slot4", "slot5"] {
+        st["_upgrades"][id] = json!({});
+        st["_quality"]["retry"][id] = json!(now() + 600);
+    }
     st["_quality"]["manual"] = json!({"b":"B"});
     assert_eq!(plan(&mut st, &month).unwrap()["itemId"], "a");
     st["_quality"]["retry"]["a"] = json!(now() + 600);
@@ -671,7 +675,7 @@ fn manual_replacement_requires_inspection_and_restore_verifies_the_backup() {
 fn parallel_reviews_fill_slots_once_across_queues_even_when_downloads_are_full() {
     let dir = TempDir::new().unwrap();
     let app = service(&dir);
-    let mut st = json!({"live":true,"_upgrades":{"active":{},"second":{}},
+    let mut st = json!({"live":true,"_upgrades":{"active":{},"second":{},"third":{},"fourth":{},"fifth":{}},
         "_quality":{"manual":{"manual":"M"},"retry":{"retry":now()+600},"later":{"waiting":true},
             "recheck":["busy","active","manual","retry","waiting","a","a","b"],
             "remaining":["active","month","b"]}});
@@ -696,8 +700,10 @@ fn review_queues_a_candidate_without_a_download_slot_and_submits_it_only_once() 
         let mut st = app.read();
         st["live"] = json!(true);
         st["_quality"]["recheck"] = json!(["k"]);
-        st["_upgrades"] = json!({"other":{"at":now()}});
-        st["_quality"]["retry"]["other"] = json!(now() + 600);
+        for id in ["a", "b", "c", "d", "e"] {
+            st["_upgrades"][id] = json!({"at":now()});
+            st["_quality"]["retry"][id] = json!(now() + 600);
+        }
         app.commit(&st).unwrap();
         let owner = app.clone();
         with_http(
@@ -793,7 +799,7 @@ fn automatic_search_distinguishes_source_failures_missing_upgrades_and_contentio
                 );
             },
         );
-        st["_upgrades"]["other"] = json!({});
+        st["_upgrades"] = json!({"a":{},"b":{},"c":{},"d":{},"e":{}});
         with_provider(json!([release(4000)]), json!([]), || {
             assert_eq!(advance(&mut st), json!({}))
         });
@@ -2457,14 +2463,59 @@ fn monthly_failures_survive_eviction_and_successful_rechecks() {
 }
 
 #[test]
-fn slow_transfer_allows_a_second_slot_and_normal_scans_continue() {
+fn quality_downloads_fill_new_slots_immediately_and_honor_a_lower_limit() {
     let mut st = json!({"live":true,"_quality":{"remaining":["a","b","c"],"retry":{"a":now()+20},"later":{"b":true}},"_upgrades":{"a":{"at":now()}}});
-    assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "c");
-    st["_upgrades"]["a"]["at"] = json!(now() - 3601);
+    assert_eq!(vacancies(&st["_upgrades"]), 4);
     assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "b");
     st["_upgrades"]["z"] = json!({"at":now()-7200});
-    st["_quality"]["retry"]["z"] = json!(now() + 30);
-    assert_eq!(plan(&mut st, &json!({})).unwrap()["itemId"], "c");
+    st["_quality"]["retry"]["z"] = json!(now() + 60);
+    for (setting, free) in [
+        ("0", 0),
+        ("1", 0),
+        ("2", 0),
+        ("3", 1),
+        ("99", 14),
+        ("bad", 3),
+    ] {
+        with_env(&[("MYMEDIA_QUALITY_DOWNLOADS", setting)], || {
+            assert_eq!(vacancies(&st["_upgrades"]), free);
+            assert_eq!(
+                plan(&mut st, &json!({})).unwrap()["itemId"],
+                if free > 0 { "b" } else { "c" }
+            );
+            assert_eq!(entries(&st["_upgrades"]).count(), 2);
+        });
+    }
+}
+
+#[test]
+fn restart_refreshes_multiple_waiting_candidates_without_starving_new_reviews() {
+    let dir = TempDir::new().unwrap();
+    let app = service(&dir);
+    let mut st = json!({"live":true,"_upgrades":{"old":{"at":now()}},
+        "_quality":{"recheck":["r1","r2","r3","new"],"remaining":["old","m1","m2","later"],
+        "retry":{"later":now()+60},"manual":{"m1":"A","r1":"B"},
+        "later":{"old":true,"r1":true,"r2":true,"r3":true,"m1":true,"m2":true,"later":true}}});
+    app.commit(&st).unwrap();
+    assert_eq!(waiting(&st), ["r1", "r2", "m1", "r3", "m2"]);
+    assert_eq!(
+        app.quality_checks(&HashSet::new(), 4, 0),
+        ["r1", "r2", "m1", "new"]
+    );
+    let busy = HashSet::from(["r1".to_owned(), "m1".to_owned()]);
+    app.quality_ready
+        .lock()
+        .unwrap()
+        .insert("r3".into(), vec![json!({"until":now()+900})]);
+    assert_eq!(app.quality_checks(&busy, 3, 0), ["r2", "new"]);
+    assert_eq!(app.ready_transfer(&st).as_deref(), Some("r3"));
+    st["_upgrades"]["r1"] = json!({"at":now()});
+    st["_upgrades"]["r2"] = json!({"at":now()});
+    assert_eq!(waiting(&st), ["m1", "r3", "m2"]);
+    app.commit(&st).unwrap();
+    with_env(&[("MYMEDIA_QUALITY_DOWNLOADS", "3")], || {
+        assert_eq!(app.quality_checks(&HashSet::new(), 4, 0), ["new"]);
+    });
 }
 
 #[test]
@@ -3425,4 +3476,131 @@ PATH="${{PATH#*:}}" exec {name} "$@""#,
             }
         });
     }
+}
+
+#[test]
+fn five_upgrades_can_download_together_and_a_vacancy_refills_without_an_age_gate() {
+    with_media(|app, root, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["recheck"] = json!(["a", "b", "c", "d", "e", "f"]);
+        app.commit(&st).unwrap();
+        let mut items = vec![];
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            let mut movie = item.clone();
+            let file = root.join(format!("movie/{id}.mkv"));
+            fs::copy(root.join("movie/Demo.mkv"), &file).unwrap();
+            movie["itemId"] = json!(id);
+            movie["relative"] = json!(format!("{id}.mkv"));
+            movie["fingerprint"] = json!(fingerprint(&file));
+            let mut version = release(4000);
+            version["infohash"] = json!(id.repeat(40));
+            with_provider(json!([version]), json!([]), || {
+                app.check_quality(&movie).unwrap()
+            });
+            items.push(movie);
+        }
+        let plan = json!({"op":"plan","transfers":true});
+        for movie in items.iter().take(5) {
+            assert_eq!(
+                app.command("quality", &plan).unwrap()["itemId"],
+                movie["itemId"]
+            );
+            let req = json!({"op":"advance","transfers":true,"_movie":movie});
+            with_provider(json!([]), json!([]), || {
+                assert_eq!(app.command("quality", &req).unwrap()["waiting"], true)
+            });
+            let mut current = app.read();
+            current["_quality"]["retry"][s(&movie["itemId"])] = json!(now() + 30);
+            app.commit(&current).unwrap();
+        }
+        let full = app.read();
+        assert_eq!(entries(&full["_upgrades"]).count(), 5);
+        assert!(app.command("quality", &plan).unwrap()["itemId"].is_null());
+        assert_eq!(
+            app.command(
+                "quality",
+                &json!({"op":"advance","transfers":true,"_movie":items[5]})
+            )
+            .unwrap(),
+            json!({})
+        );
+        assert!(app.read()["_upgrades"]["f"].is_null());
+        let mut saved = app.read();
+        finish(&mut saved, "a", "已升级", true);
+        app.commit(&saved).unwrap();
+        assert_eq!(app.command("quality", &plan).unwrap()["itemId"], "f");
+        with_provider(json!([]), json!([]), || {
+            app.command(
+                "quality",
+                &json!({"op":"advance","transfers":true,"_movie":items[5]}),
+            )
+            .unwrap()
+        });
+        let latest = app.read();
+        assert_eq!(entries(&latest["_upgrades"]).count(), 5);
+        assert_eq!(latest["_upgrades"]["f"]["_expected"], "f".repeat(40));
+        assert_eq!(latest["_upgrades"]["b"], full["_upgrades"]["b"]);
+    });
+}
+
+#[test]
+fn concurrent_space_pressure_defers_instead_of_discarding_a_qualified_release() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["recheck"] = json!(["k"]);
+        st["_upgrades"]["large"] = json!({"version":{"size":20_u64<<30}});
+        app.commit(&st).unwrap();
+        with_provider(json!([release(4000)]), json!([]), || {
+            app.check_quality(&item).unwrap()
+        });
+        let result = app
+            .command(
+                "quality",
+                &json!({"op":"advance","transfers":true,"_movie":item}),
+            )
+            .unwrap();
+        assert_eq!(result["waiting"], true);
+        let saved = app.read();
+        assert_eq!(saved["_quality"]["later"]["k"], true);
+        assert!(num(&saved["_quality"]["retry"]["k"]) > now());
+        assert!(saved["_upgrades"]["k"].is_null());
+        assert!(saved["_quality"]["failures"].is_null());
+    });
+}
+
+#[test]
+fn releases_shared_by_active_upgrades_stay_queued_without_a_duplicate_request() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["recheck"] = json!(["k"]);
+        st["_upgrades"]["first"] = json!({"_expected":"a".repeat(40),"state":"下载中"});
+        app.commit(&st).unwrap();
+        with_provider(json!([release(4000)]), json!([]), || {
+            app.check_quality(&item).unwrap()
+        });
+        with_http(
+            |req| {
+                assert_eq!(req.url().path(), "/api/v2/torrents/info");
+                reply(json!([]))
+            },
+            || {
+                let r = app
+                    .command(
+                        "quality",
+                        &json!({"op":"advance","transfers":true,"_movie":item}),
+                    )
+                    .unwrap();
+                assert_eq!(r["waiting"], true);
+            },
+        );
+        let saved = app.read();
+        assert_eq!(saved["_quality"]["later"]["k"], true);
+        assert!(num(&saved["_quality"]["retry"]["k"]) > now());
+        assert_eq!(saved["_quality"]["recheck"], json!(["k"]));
+        assert!(saved["_upgrades"]["k"].is_null());
+        assert_eq!(saved["_upgrades"]["first"], st["_upgrades"]["first"]);
+    });
 }
