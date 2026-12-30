@@ -690,7 +690,45 @@ fn linked_anime(item: &Value) -> Option<Value> {
     )
     .ok()?;
     show["season"] = json!(s(&item["season"]).parse::<i64>().ok()?);
+    show["_qualitySplit"] =
+        json!(num(&item["qualitySeason"]) > 0 && item["qualitySeason"] != show["season"]);
     Some(show)
+}
+
+// A matched pack must contain exactly one of the two known coordinates.
+// Never infer an offset from a title, a group or a partially populated feed.
+fn linked_target(item: &Value, release: &Value) -> Option<(i64, i64)> {
+    let local = s(&item["episode"]).parse::<i64>().ok()?;
+    let season = s(&item["season"]).parse::<i64>().ok()?;
+    let absolute = num(&item["qualityNumber"]);
+    let mapped = num(&item["qualitySeason"]);
+    let range = s(&release["episodeRange"]);
+    let span = if range.is_empty() {
+        let ep = num(&release["ep"]);
+        ep..=ep
+    } else {
+        let (a, b) = range.split_once('-')?;
+        a.parse::<i64>().ok()?..=b.parse::<i64>().ok()?
+    };
+    let target = match (
+        span.contains(&absolute),
+        item["qualityLocal"] == true && span.contains(&local),
+    ) {
+        (true, false) => absolute,
+        (false, true) => local,
+        _ => return None,
+    };
+    let (expected, episode) = if target == absolute && mapped > 0 {
+        (mapped, absolute)
+    } else {
+        (season, target)
+    };
+    if let Some((stated, n)) = releases::episode(s(&release["title"]))
+        && (stated != expected || range.is_empty() && n != episode)
+    {
+        return None;
+    }
+    Some((expected, episode))
 }
 
 pub(crate) type FeedCache = Mutex<Option<(i64, Vec<Value>)>>;
@@ -742,7 +780,11 @@ fn candidates(
             r["_linked"] = json!(true);
         }
         list.extend(extra);
-        errors.extend(issues);
+        errors.extend(
+            issues
+                .into_iter()
+                .map(|e| e.replacen("来源 1 · ", "AniBT 列表 · ", 1)),
+        );
         show["_qualityBgm"] = item["qualityBgm"].clone();
         show["qualityTitle"] = anime["title"].clone();
         show["qualityOriginal"] = anime["originalTitle"].clone();
@@ -752,6 +794,13 @@ fn candidates(
     }
     match crate::search(st, show) {
         Ok(items) => list.extend(items),
+        Err(reason)
+            if reason.starts_with("合集清单")
+                || reason.starts_with("来源")
+                || reason == "无法解析来源" =>
+        {
+            errors.push(format!("iTorrents · {reason}"))
+        }
         Err(reason) => errors.push(reason.to_owned()),
     }
     (list, errors)
@@ -834,10 +883,13 @@ fn versions(
     for r in list {
         let linked = r["_linked"] == true;
         let anime = linked || show["kind"] == "anime";
-        let episode = if linked {
-            num(&item["qualityNumber"])
+        let (season, episode) = if linked {
+            let Some(pair) = linked_target(item, &r) else {
+                continue;
+            };
+            pair
         } else {
-            n
+            (num(&show["season"]), n)
         };
         let mut matcher = show.clone();
         if anime
@@ -853,8 +905,7 @@ fn versions(
         }
         if (if anime {
             (num(&r["ep"]) != episode && s(&r["episodeRange"]).is_empty())
-                || releases::episode(s(&r["title"]))
-                    .is_some_and(|(season, _)| season != num(&show["season"]))
+                || releases::episode(s(&r["title"])).is_some_and(|(stated, _)| stated != season)
         } else if r["episodeFile"].is_object() {
             r["episodeFile"]["episode"] != n || r["episodeFile"]["season"] != show["season"]
         } else {
@@ -865,15 +916,22 @@ fn versions(
         ) {
             continue;
         }
+        let source = if s(&r["url"]).starts_with("https://mikanani.me/") {
+            "蜜柑"
+        } else if anime {
+            "AniBT"
+        } else {
+            releases::INDEX
+        };
         let r = if anime {
-            match quality_episode(r, num(&show["season"]), episode) {
+            match quality_episode(r, season, episode) {
                 Ok(Some(release)) => release,
                 Ok(None) => {
                     unresolved += 1;
                     continue;
                 }
                 Err(error) => {
-                    errors.push(error.into());
+                    errors.push(format!("{source} 合集清单 · {error}"));
                     continue;
                 }
             }
@@ -883,17 +941,7 @@ fn versions(
         if !s(&r["url"]).is_empty() && !urls.insert(s(&r["url"]).to_owned()) {
             continue;
         }
-        let mut version = describe(
-            &r,
-            current,
-            if s(&r["url"]).starts_with("https://mikanani.me/") {
-                "蜜柑"
-            } else if anime {
-                "AniBT"
-            } else {
-                releases::INDEX
-            },
-        );
+        let mut version = describe(&r, current, source);
         if show["kind"] == "av" {
             version["title"] = json!(format!("私密视频 {}p", version["height"]));
         }
@@ -908,7 +956,7 @@ fn versions(
             continue;
         }
         let choice = id();
-        records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"episodeFile":r["episodeFile"]})));
+        records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"season":season,"episode":episode,"episodeFile":r["episodeFile"]})));
         version["choice"] = json!(choice);
         options.push(version);
         if !automatic && options.len() >= 150 {
@@ -924,6 +972,21 @@ fn versions(
         excluded,
         unresolved,
     }
+}
+
+fn checked_sources(
+    options: &[Value],
+    mut errors: Vec<String>,
+    mut detail: String,
+) -> (Vec<String>, String) {
+    if !options.is_empty() && !errors.is_empty() {
+        errors.sort();
+        errors.dedup();
+        detail.push_str("。部分来源检查失败 · ");
+        detail.push_str(&errors.join(" · "));
+        errors.clear();
+    }
+    (errors, detail)
 }
 
 fn unmatched(st: &mut Value, k: &str, mut errors: Vec<String>, explanation: String) -> Value {
@@ -1001,10 +1064,12 @@ fn inspect(service: &Acquisition, st: &Value, item: &Value) -> Result<Check> {
         options.retain(|v| v["choice"] != key);
     }
     if choices.is_empty() {
-        Ok(Check::Unmatched(
+        let (errors, detail) = checked_sources(
+            &options,
             errors,
             explain(&options, &current, found, excluded, unresolved),
-        ))
+        );
+        Ok(Check::Unmatched(errors, detail))
     } else {
         Ok(Check::Ready(choices))
     }
@@ -1288,6 +1353,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             explain(&options, &current, found, excluded, unresolved)
         };
         work.seal(st)?;
+        let (errors, explanation) = checked_sources(&options, errors, explanation);
         return Ok(unmatched(st, k, errors, explanation));
     }
     if op == "restore" && j.is_null() && !revision.is_null() && revision == b["tag"] {
@@ -1329,7 +1395,15 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         if choice["linked"] == true {
             show = linked_anime(item).ok_or("番剧分集映射已变更")?;
             job["kind"] = json!("anime");
-            job["n"] = item["qualityNumber"].clone();
+            job["n"] = choice["episode"].clone();
+            show["season"] = choice["season"].clone();
+            job["_linkedTarget"] = json!([
+                item["qualityNumber"],
+                item["qualitySeason"],
+                item["season"],
+                item["qualityLocal"],
+                choice["season"]
+            ]);
             job["_linkedBgm"] = item["qualityBgm"].clone();
         }
         show["_english"] = choice["english"].clone();
@@ -1456,14 +1530,34 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         return Err("下载尚未完成");
     }
     if j["_linkedBgm"].is_number() {
-        if j["_linkedBgm"] != item["qualityBgm"]
-            || j["n"] != item["qualityNumber"]
-            || j["number"] != n
-        {
+        let link = &j["_linkedTarget"];
+        let changed = if link.is_null() {
+            j["n"] != item["qualityNumber"]
+        } else {
+            let season = if j["n"] == item["qualityNumber"] && num(&item["qualitySeason"]) > 0 {
+                num(&item["qualitySeason"])
+            } else {
+                num(&show["season"])
+            };
+            *link
+                != json!([
+                    item["qualityNumber"],
+                    item["qualitySeason"],
+                    item["season"],
+                    item["qualityLocal"],
+                    season
+                ])
+                || (j["n"] != item["qualityNumber"]
+                    && !(item["qualityLocal"] == true && j["n"] == n))
+        };
+        if j["_linkedBgm"] != item["qualityBgm"] || changed || j["number"] != n {
             work.seal(st)?;
             return Ok(rejected_video(st, k, "番剧分集映射已变更"));
         }
         show = linked_anime(item).ok_or("番剧分集映射已变更")?;
+        if !link.is_null() {
+            show["season"] = link[4].clone();
+        }
     } else {
         j["n"] = json!(n);
     }

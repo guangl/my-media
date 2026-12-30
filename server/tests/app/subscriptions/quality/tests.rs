@@ -1,5 +1,7 @@
 use super::{BUSY, Coordinator, UNAVAILABLE, defer, parallelism, request};
-use crate::infrastructure::db::Database;
+use crate::infrastructure::db::{Database, ValueRow, connection, projection};
+use diesel::sql_query;
+use diesel_async::RunQueryDsl;
 use mymedia_acquisition::Acquisition;
 use serde_json::json;
 use std::path::Path;
@@ -71,4 +73,40 @@ fn bounds_concurrent_quality_reads_independently_of_transfer_slots() {
     assert_eq!(parallelism(Some("0")), 1);
     assert_eq!(parallelism(Some("6")), 6);
     assert_eq!(parallelism(Some("100")), 8);
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable mymedia_test database"]
+async fn split_seasons_require_current_unambiguous_broadcast_identity() {
+    let url = env::var("MYMEDIA_TEST_DATABASE_URL").unwrap();
+    assert!(url.rsplit('/').next().unwrap().starts_with("mymedia_test"));
+    let database = Database::new(Some(url));
+    let pool = database.configured().unwrap();
+    let mut conn = connection(pool).await.unwrap();
+    let query = projection::render(include_str!(
+        "../../../../app/src/subscriptions/quality/movie.sql"
+    ));
+    let (_, mapping) = query
+        .split_once("LEFT JOIN mymedia.anime_identification")
+        .unwrap();
+    let (mapping, _) = mapping.split_once("WHERE c.id=$1").unwrap();
+    let mapping = mapping.replace("mymedia.", "");
+    let sql=format!("WITH
+      anime_identification(item_id,fingerprint,bangumi_episode,air,verified_tmdb_id,verified_kind,verified_season,verified_episode)
+       AS (VALUES (1,'ok',101,1,null::int,null::text,null::int,null::int),(2,'old',101,1,null,null,null,null),
+       (3,'ok',101,2,null,null,null,null),(4,'ok',101,1,99,'tv',1,51),(5,'ok',102,1,null,null,null,null)),
+      episode_target(bangumi_episode,kind,tmdb_id,season,episode,position) AS
+       (VALUES (101,'tv',42,1,51,1),(102,'tv',42,1,52,1),(102,'tv',42,1,53,2)),
+      anime_episode(bangumi_episode,bangumi) AS (VALUES (101,11),(102,11)),
+      anime_broadcast(subject,id,number,air) AS (VALUES (11,101,51,1),(11,102,52,1)),
+      anime_catalog(subject,title,original) AS (VALUES (11,'demo','demo'))
+      SELECT c.id,mapped.bangumi,mapped.number,mapped.local_number
+      FROM (SELECT id,'ok' fingerprint,'tmdb' provider,'42' external_id,'3' season,'1' episode
+         FROM generate_series(1,5) id) c CROSS JOIN (SELECT 'anime' kind) l
+      LEFT JOIN anime_identification {mapping} ORDER BY c.id");
+    let rows = sql_query(sql).load::<ValueRow>(&mut *conn).await.unwrap();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0].data["number"], 51);
+    assert_eq!(rows[0].data["local_number"], true);
+    assert!(rows[1..].iter().all(|row| row.data["bangumi"].is_null()));
 }

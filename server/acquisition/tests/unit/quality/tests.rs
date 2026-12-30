@@ -1,7 +1,8 @@
 use super::transaction::Work;
 use super::{
-    best_version, check_space, cleanup, command, describe, failover, finish, label, plan, public,
-    record, safe, snapshot, subtitles, target, update, vacancies, verify_replacement, waiting,
+    best_version, check_space, checked_sources, cleanup, command, describe, failover, finish,
+    label, linked_target, plan, public, record, safe, snapshot, subtitles, target, update,
+    vacancies, verify_replacement, waiting,
 };
 use crate::{
     Acquisition, Result,
@@ -2812,7 +2813,7 @@ fn anime_search_keeps_mikan_results_when_anibt_pack_is_offline() {
                 let result = run(app, &mut app.read(), &item, "search", "").unwrap();
                 assert_eq!(result["versions"][0]["source"], "蜜柑", "{result}");
                 assert!(
-                    rows(&result["errors"]).contains(&json!("合集下载失败")),
+                    rows(&result["errors"]).contains(&json!("AniBT 合集清单 · 合集下载失败")),
                     "{result}"
                 );
             },
@@ -3719,4 +3720,44 @@ fn releases_shared_by_active_upgrades_stay_queued_without_a_duplicate_request() 
         assert!(saved["_upgrades"]["k"].is_null());
         assert_eq!(saved["_upgrades"]["first"], st["_upgrades"]["first"]);
     });
+}
+
+#[test]
+fn split_seasons_require_one_unambiguous_verified_episode() {
+    let mut item = json!({"season":"3","episode":"9","qualityNumber":59,"qualitySeason":1,"qualityLocal":true});
+    assert_eq!(
+        linked_target(&item, &json!({"episodeRange":"51-66","ep":51})),
+        Some((1, 59))
+    );
+    assert_eq!(
+        linked_target(&item, &json!({"episodeRange":"9-16","ep":9})),
+        Some((3, 9))
+    );
+    assert_eq!(
+        linked_target(&item, &json!({"title":"Re S03E09","ep":9})),
+        Some((3, 9))
+    );
+    for r in [
+        json!({"ep":9,"title":"Re S02E09"}),
+        json!({"ep":9,"title":"Re S03E10"}),
+        json!({"episodeRange":"1-66"}),
+        json!({"ep":10}),
+    ] {
+        assert_eq!(linked_target(&item, &r), None);
+    }
+    item["qualityLocal"] = json!(false);
+    assert_eq!(linked_target(&item, &json!({"ep":9})), None);
+}
+#[test]
+fn partial_checks_preserve_warnings_and_total_outages_remain_failures() {
+    let errors = vec!["来源请求超时".to_owned()];
+    assert_eq!(
+        checked_sources(&[], errors.clone(), String::new()).0,
+        errors
+    );
+    let (remaining, detail) =
+        checked_sources(&[json!({"height":720})], errors, "分辨率偏低".to_owned());
+    assert!(
+        remaining.is_empty() && detail.contains("来源请求超时") && detail.contains("分辨率偏低")
+    );
 }
