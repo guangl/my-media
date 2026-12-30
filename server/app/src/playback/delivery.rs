@@ -1,6 +1,6 @@
 use super::{
     Http, SESSIONS, Session, downloads,
-    hls::{playlist, segment},
+    hls::{manifest, playlist, segment},
     now_valid, process, subtitles,
 };
 use crate::{
@@ -133,11 +133,7 @@ pub async fn deliver(Path((token, resource)): Path<(String, String)>, req: Reque
 
 async fn local_hls(list: &crate::media::hls::Playlist, resource: &str, req: Request) -> Http {
     if resource == "index.m3u8" {
-        return Ok((
-            [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
-            list.body.clone(),
-        )
-            .into_response());
+        return Ok(manifest(list.body.clone()));
     }
     let part = list.resource(resource).ok_or(StatusCode::NOT_FOUND)?;
     let mut response = original(&part.path, &format!("{}:", part.version), None, req).await?;

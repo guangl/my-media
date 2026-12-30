@@ -1016,7 +1016,11 @@ with (
         # Force MP4 through the packet indexer (no Matroska metadata).
         remux = api("Playback", {"itemId": ids[video], "player": "apple", "mode": "remux"})
         route_mp4 = api.base + remux["url"]
-        entries = fetch(route_mp4).decode().splitlines()
+        with urlopen(route_mp4, timeout=10) as response:
+            body = response.read()
+            assert int(response.headers["Content-Length"]) == len(body)
+            assert "Transfer-Encoding" not in response.headers
+        entries = body.decode().splitlines()
         segments = [line for line in entries if line.endswith(".ts")]
         assert len(segments) >= 2 and "#EXT-X-ENDLIST" in entries
         prefix = route_mp4.rsplit("/", 1)[0]

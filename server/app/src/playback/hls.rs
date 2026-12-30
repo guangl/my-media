@@ -24,8 +24,26 @@ pub(super) fn playlist(s: &Session) -> axum::response::Response {
         longest = longest.max(length.ceil() as u32);
         let _ = writeln!(body, "#EXTINF:{length:.6},\n{i}.{ext}");
     }
-    ([(header::CONTENT_TYPE,"application/vnd.apple.mpegurl")],format!("#EXTM3U\n#EXT-X-VERSION:{version}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{longest}\n{map}{body}#EXT-X-ENDLIST\n")).into_response()
+    manifest(format!(
+        "#EXTM3U\n#EXT-X-VERSION:{version}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:{longest}\n{map}{body}#EXT-X-ENDLIST\n"
+    ))
 }
+
+// Transfer accounting wraps the body in a stream and loses its exact size.
+// FFmpeg 9.0 reports an I/O error at EOF for chunked VOD playlists.
+pub(super) fn manifest(body: String) -> axum::response::Response {
+    let length = body.len();
+    let mut response = (
+        [(header::CONTENT_TYPE, "application/vnd.apple.mpegurl")],
+        body,
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, length.into());
+    response
+}
+
 // FFmpeg emits ftyp and moov before the fragments. Read only those two boxes
 // so the initialization segment is bounded and media data can still stream.
 pub(super) async fn read_init(

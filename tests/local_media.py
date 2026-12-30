@@ -268,7 +268,10 @@ def check_hls(api, db, media):
         assert abs(session["duration"] - 5) < 0.1, session
         manifest = api.base + session["url"]
         with urlopen(manifest, timeout=10) as response:
-            content = response.read().decode()
+            body = response.read()
+            assert int(response.headers["Content-Length"]) == len(body)
+            assert "Transfer-Encoding" not in response.headers
+            content = body.decode()
             assert "secret" not in content and "#EXT-X-ENDLIST" in content
         segment = manifest.rsplit("/", 1)[0] + "/" + ("0.ts" if kind == "mpegts" else "0.m4s")
         with urlopen(Request(segment, headers={"Range": "bytes=0-31"}), timeout=10) as part:
