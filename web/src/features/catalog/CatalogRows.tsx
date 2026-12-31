@@ -8,7 +8,7 @@ import type { Row } from "@tanstack/react-table";
 import type { SyntheticEvent } from "react";
 
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
-import { states } from "../libraries/options";
+import { localOnly, states } from "../libraries/options";
 
 export const catalogFeatures = tableFeatures({
   rowSelectionFeature,
@@ -105,7 +105,13 @@ export function CatalogRows({
             <span>{episode ? episode + "　" + (info(i, "episodeTitle") || i.title) : title}</span>
           </UnstyledButton>
           <p title={i.path}>{i.path}</p>
-          <p>{privateMovie ? year || caption : caption || i.externalId || codecs(i)}</p>
+          <p>
+            {localOnly(kind)
+              ? i.technical
+              : privateMovie
+                ? year || caption
+                : caption || i.externalId || codecs(i)}
+          </p>
           {info(i, "episodeSummary") && <p className="episodeIntro">{info(i, "episodeSummary")}</p>}
           {(["error", "held", "missing", "offline"].includes(i.state) ||
             (!i.playable && i.state !== "indexed")) && (

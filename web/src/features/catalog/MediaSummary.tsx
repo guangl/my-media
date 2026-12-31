@@ -18,6 +18,14 @@ export function MediaSummary({
   local: boolean;
   standalone: boolean;
 }) {
+  if (local && item.state === "indexed") {
+    return (
+      <div className="mediaSummary">
+        <Contents key={item.id + item.revision} lib={lib} item={item} />
+        {info(item, "summary") && <p className="mediaSynopsis">{info(item, "summary")}</p>}
+      </div>
+    );
+  }
   return (
     <div className="mediaSummary">
       <div className="mediaHero" data-poster={usesMoviePoster(item, lib.kind) || undefined}>
@@ -116,9 +124,6 @@ export function MediaSummary({
             );
           })}
         </Group>
-      )}
-      {local && item.state === "indexed" && (
-        <Contents key={item.id + item.revision} lib={lib} item={item} />
       )}
     </div>
   );

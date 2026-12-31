@@ -24,9 +24,10 @@ import { Button, Modal, TextInput, Select, Group, Stack } from "@mantine/core";
 import { useForm } from "@mantine/form";
 import { useState } from "react";
 import { api } from "../../api/client";
+import { localMediaOptions } from "../../api/localMedia";
 import { message } from "../common/message";
 
-const reservedKinds = [
+const localKinds = [
   { value: "music", label: "音乐" },
   { value: "novel", label: "小说" },
   { value: "comic", label: "漫画" },
@@ -38,6 +39,7 @@ const kinds = [
   { value: "documentary", label: "纪录片" },
 ];
 export function Libraries() {
+  const enabled = useQuery(localMediaOptions).data;
   const [editing, setEditing] = useState<Library>();
   const [roots, setRoots] = useState<string[]>([]);
   const state = useQuery({
@@ -49,7 +51,7 @@ export function Libraries() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const form = useForm({
-    mode: "uncontrolled",
+    mode: "controlled",
     initialValues: { name: "", kind: "movie", provider: "auto", language: "zh-CN" },
     validate: {
       name: (v) => (v.trim() ? null : "请输入名称"),
@@ -84,7 +86,7 @@ export function Libraries() {
                   <h2>{l.name}</h2>
                   <p>
                     {[
-                      [...kinds, ...reservedKinds].find((k) => k.value === l.kind)?.label,
+                      [...kinds, ...localKinds].find((k) => k.value === l.kind)?.label,
                       languageOptions(l.language)
                         .find((k) => k.value === l.language)
                         ?.label.split("（")[0],
@@ -144,6 +146,7 @@ export function Libraries() {
             try {
               await api.createLibrary({
                 ...v,
+                provider: localOnly(v.kind) ? "local" : v.provider,
                 roots,
               });
               form.reset();
@@ -171,7 +174,8 @@ export function Libraries() {
               <Select
                 key={form.key("kind")}
                 label="媒体类型"
-                data={kinds}
+                allowDeselect={false}
+                data={enabled ? [...kinds, ...localKinds] : kinds}
                 {...form.getInputProps("kind")}
               />
               <Select
@@ -181,7 +185,7 @@ export function Libraries() {
                 {...form.getInputProps("language")}
               />
             </div>
-            <DirectoryPicker value={roots} onChange={setRoots} />
+            <DirectoryPicker value={roots} onChange={setRoots} kind={form.values.kind} />
             {error && <Notice kind="error">{error}</Notice>}
             <Group>
               <Button type="submit" disabled={!roots.length} loading={busy}>

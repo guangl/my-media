@@ -17,6 +17,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      "/api/local-media": "http://127.0.0.1:8787",
       "/api/subscriptions": "http://127.0.0.1:8787",
       "/mymedia.v1.SystemService": "http://127.0.0.1:8787",
     },

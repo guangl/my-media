@@ -34,7 +34,32 @@ fn probes_override_misleading_names_without_granting_unrecognized_formats_direct
     assert!(!Container::Mp4.detected(Some("unknown")).apple_direct());
     assert_eq!(Container::Mp4.detected(None), Container::Mp4);
     assert!(audio::companion("dts") && !audio::apple_copy("dts"));
-    assert!(audio::music("flac") && !audio::music("aac"));
+    assert!(audio::music("flac") && !audio::music("dts"));
+}
+
+#[test]
+fn library_audio_has_a_known_mime_without_admitting_video_or_playlists() {
+    for (ext, mime) in [
+        ("mp3", "audio/mpeg"),
+        ("aac", "audio/aac"),
+        ("m4a", "audio/mp4"),
+        ("alac", "audio/mp4"),
+        ("opus", "audio/ogg"),
+        ("ogg", "audio/ogg"),
+        ("flac", "audio/flac"),
+        ("wav", "audio/wav"),
+        ("aif", "audio/aiff"),
+        ("aiff", "audio/aiff"),
+        ("ape", "audio/x-ape"),
+        ("dsf", "audio/x-dsf"),
+        ("dff", "audio/x-dff"),
+    ] {
+        assert!(audio::music(ext));
+        assert_eq!(audio::music_mime(ext), Some(mime));
+    }
+    for ext in ["mp4", "webm", "m3u", "m3u8", "cue", "txt", ""] {
+        assert!(!audio::music(ext));
+    }
 }
 
 #[test]

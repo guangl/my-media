@@ -20,6 +20,7 @@ use tower_http::services::{ServeDir, ServeFile};
 mod characters;
 mod files;
 mod harvest;
+mod local_media;
 mod maintenance;
 mod manage;
 mod people;
@@ -40,7 +41,10 @@ async fn protect(req: Request, next: Next) -> axum::response::Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     let rpc = req.uri().path().starts_with("/mymedia.v1.SystemService/");
-    let stream = req.uri().path().starts_with("/play/") && req.method() == "GET";
+    let path = req.uri().path();
+    let stream = req.method() == "GET"
+        && (path.starts_with("/play/")
+            || path.starts_with("/api/local-media/") && path.ends_with("/audio"));
     let start = Instant::now();
     let response = next.run(req).await;
     if rpc {
@@ -77,6 +81,7 @@ pub async fn router(system: Arc<System>) -> std::io::Result<Router> {
         .merge(characters::routes(system.database.clone()))
         .merge(files::routes(system.database.clone()))
         .merge(harvest::routes(system.database.clone()))
+        .merge(local_media::routes(system.database.clone()))
         .merge(people::routes(system.database.clone()))
         .merge(subscriptions::routes(system.database.clone()))
         .merge(subtitles::routes(system.database.clone()))

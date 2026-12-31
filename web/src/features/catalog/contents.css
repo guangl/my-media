@@ -1,0 +1,99 @@
+.localHeading {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+.localHeading > img {
+  width: clamp(76px, 20vw, 136px);
+  height: 126px;
+  object-fit: contain;
+  border-radius: 9px;
+  background: var(--bg);
+}
+.localHeading > div {
+  min-width: 0;
+}
+.localHeading p {
+  font-size: 13px;
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+.localContents ol {
+  overflow: auto;
+  max-height: min(340px, 42dvh);
+  padding: 0 4px 0 3.6em;
+  margin-block: 8px 12px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.localContents li {
+  border-top: 1px solid var(--line);
+}
+.localContents li::marker {
+  color: var(--muted);
+}
+.localContents li > button {
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.localContents li > button:is(:hover, [aria-current]) {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.localViewer.mantine-Modal-content {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface);
+}
+.localViewer .localViewerHeader {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: calc(env(safe-area-inset-top) + 6px) 16px 6px;
+  flex-shrink: 0;
+}
+.localViewer .localViewerTitle {
+  font-size: 16px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-right: 14px;
+}
+.localViewer .localViewerBody {
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow: hidden;
+}
+.localViewerBody > .inlineNotice {
+  margin: auto;
+}
+
+.localViewerTitle select {
+  width: min(70vw, 34rem);
+  min-height: 44px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  padding-inline: 10px;
+  text-overflow: ellipsis;
+  background: var(--control-bg);
+  color: var(--ink);
+  font: inherit;
+}

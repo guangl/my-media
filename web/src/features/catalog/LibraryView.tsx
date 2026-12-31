@@ -23,6 +23,7 @@ import { Rules } from "./Rules";
 import { useLibraryCatalog } from "./useLibraryCatalog";
 import { useCatalogTable } from "./useCatalogTable";
 import { useLibraryScan } from "./useLibraryScan";
+import { PlaySelection } from "./LocalViewer";
 import { CatalogDialog } from "./CatalogDialog";
 
 export function LibraryView({
@@ -193,6 +194,7 @@ export function LibraryView({
             <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
               清空选择
             </Button>
+            {lib.kind === "music" && <PlaySelection lib={lib} selection={selection} />}
             {selection.length > 1 && (
               <>
                 <strong>已选 {selection.length} 项</strong>
