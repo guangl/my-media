@@ -198,7 +198,10 @@ final class DownloadStore {
   }
 
   private func launch(_ row: OfflineCopy) {
-    row.problem = ""
+    if !row.problem.isEmpty {
+      row.problem = ""
+      revision += 1
+    }
     if active == nil { active = row.key }
     speeds[row.key] = 0
     transfers[row.key] = Task {
@@ -316,6 +319,7 @@ extension DownloadStore {
       try Data().write(to: file, options: .atomic)
       row.restartTransfer(tag: tag, size: size, info: info)
       try context.save()
+      revision += 1
     }
     if let free = available, free < size - row.received { throw URLError(.cannotWriteToFile) }
   }

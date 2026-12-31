@@ -243,6 +243,7 @@ extension DownloadStore {
     #endif
     if row.ready { row.queued = false }
     try context.save()
+    if row.ready { revision += 1 }
   }
 }
 

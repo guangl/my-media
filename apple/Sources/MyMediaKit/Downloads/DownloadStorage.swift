@@ -45,25 +45,6 @@ struct DownloadedWork: Identifiable {
 }
 
 extension DownloadStore {
-  func rows(
-    _ server: String, search: String = "", offset: Int = 0, lookAhead: Bool = false,
-    selection: [String] = []
-  ) throws -> [OfflineCopy] {
-    let all = selection.isEmpty
-    var request = FetchDescriptor<OfflineCopy>(
-      predicate: #Predicate {
-        $0.server == server && (all || selection.contains($0.item))
-          && (search.isEmpty || $0.title.localizedStandardContains(search))
-      },
-      sortBy: [
-        SortDescriptor(\.priority, order: .reverse), SortDescriptor(\.title),
-        SortDescriptor(\.item),
-      ])
-    request.fetchLimit = lookAhead ? 51 : 50
-    request.fetchOffset = offset
-    return try context.fetch(request)
-  }
-
   func lookup(_ server: String, item: String) throws -> OfflineCopy? {
     var request = FetchDescriptor<OfflineCopy>(
       predicate: #Predicate {
