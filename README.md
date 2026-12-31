@@ -216,6 +216,9 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 跨集音视频分析 | [队列](server/app/src/media/segments/analysis.rs)、[入队](server/app/src/media/segments/enqueue.sql)、[领取](server/app/src/tasks/background/claim.sql)、[分析任务](server/app/src/tasks/background/analysis.rs)、[采样](server/app/src/media/segments/fingerprint.rs)、[指纹及对齐](server/crates/media-fingerprint-core/src/lib.rs)、[对齐测试](server/tests/crates/media-fingerprint-core/tests.rs) |
 | Apple 影视界面 | [首页与导航](apple/Sources/MyMediaKit/Shelf/MediaShell.swift)、[首页片单与收藏](apple/Sources/MyMediaKit/Shelf/ShelfLinks.swift)、[电影合集菜单](apple/Sources/MyMediaKit/MovieSets/MovieSetMenu.swift)、[iPhone 我的](apple/Sources/MyMediaKit/Shelf/PersonalLibrary.swift)、[观看设置](apple/Sources/MyMediaKit/Appearance/ViewingSettings.swift)、[分集加载](apple/Sources/MyMediaKit/Library/EpisodeLoading.swift)、[界面测试](apple/Tests/MyMediaKitTests/CinemaTests.swift)、[片单同步测试](apple/Tests/MyMediaKitTests/PlaylistSyncTests.swift)、[下载恢复测试](apple/Tests/MyMediaKitTests/DownloadRecoveryTests.swift) |
 | 影视浏览与离线 | [媒体库分页](apple/Sources/MyMediaKit/Library/CatalogPages.swift)、[详情](apple/Sources/MyMediaKit/Library/ClipDetail.swift)、[详情头图](apple/Sources/MyMediaKit/Library/DetailHero.swift)、[收藏](apple/Sources/MyMediaKit/Shelf/FavoriteLibrary.swift)、[播放列表](apple/Sources/MyMediaKit/Shelf/PlaylistLibrary.swift)、[浏览测试](apple/Tests/MyMediaKitTests/CatalogPresentationTests.swift)、[请求复用测试](apple/Tests/MyMediaKitTests/RequestReuseTests.swift)、[下载测试](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
+| Apple 续播与找集 | [估算用时和限时筛选](apple/Sources/MyMediaKit/Shelf/Continuing)、[跨季分集索引](apple/Sources/MyMediaKit/Library/EpisodeFinder)、[续播测试](apple/Tests/MyMediaKitTests/ContinuingShelfTests.swift)、[找集测试](apple/Tests/MyMediaKitTests/EpisodeFinderTests.swift) |
+| 收藏和播放列表筛选 | [收藏](apple/Sources/MyMediaKit/Shelf/Favorites)、[片单队列](apple/Sources/MyMediaKit/Shelf/PlaylistBrowsing)、[片名与集号匹配](apple/Sources/MyMediaKit/Shelf/ClipPresentation.swift)、[收藏测试](apple/Tests/MyMediaKitTests/FavoriteFilterTests.swift)、[片单测试](apple/Tests/MyMediaKitTests/PlaylistFilterTests.swift) |
+| 智能列表与下载管理 | [智能列表编辑和本机存储](apple/Sources/MyMediaKit/Library/SmartLists)、[下载状态和分页](apple/Sources/MyMediaKit/Downloads/Browsing)、[列表测试](apple/Tests/MyMediaKitTests/SmartListTests.swift)、[下载筛选测试](apple/Tests/MyMediaKitTests/DownloadQueryTests.swift) |
 | 影视交互测试 | [首页和收藏](apple/Tests/MyMediaKitTests/ShelfInteractionTests.swift)、[首页刷新与恢复](apple/Tests/MyMediaKitTests/HomeRefreshTests.swift)、[影视库](apple/Tests/MyMediaKitTests/CatalogInteractionTests.swift)、[详情和版本](apple/Tests/MyMediaKitTests/DetailInteractionTests.swift)、[离线队列](apple/Tests/MyMediaKitTests/OfflineInteractionTests.swift)、[播放器](apple/Tests/MyMediaKitTests/PlayerInteractionTests.swift) |
 | iPhone 系统集成 | [主屏幕小组件、控制中心、实时活动与灵动岛](apple/Phone/Live/Widget.swift)、[Spotlight 与离线索引](apple/Sources/MyMediaKit/Library/LibraryMirror.swift)、[活动管理](apple/Phone/Live/MediaActivity.swift)、[Siri 与快捷指令](apple/Phone/PhoneIntents.swift)、[客户端操作](apple/Sources/MyMediaKit/Phone/PhoneActions.swift)、[本机简介摘要](apple/Sources/MyMediaKit/Phone/MediaIntelligence.swift) |
 | 播放与下载队列 | [选集](apple/Sources/MyMediaKit/Playback/PlaybackQueueView.swift)、[最近播放分片](server/app/src/playback/recent.rs)、[后台播放诊断](server/app/src/playback/live.rs)、[后台分段传输](apple/Sources/MyMediaKit/Downloads/BackgroundTransfer.swift)、[智能下载和存储管理](apple/Sources/MyMediaKit/Downloads/DownloadStorage.swift)、[下载回归](apple/Tests/MyMediaKitTests/DownloadSelectionTests.swift) |
@@ -304,6 +307,13 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 - 在 iPhone 上点「继续观看」旁的「查看全部」，竖屏每行显示一张横版大卡片，横屏根据可用宽度排列。首页顶部自动轮播时，当前画面与下一张同步向左滑动。
 - Mac 单击播放或暂停，双击切换全屏，右键打开快捷菜单，按 ? 查看快捷键。悬停或拖动进度条预览，向上拖离时间轴可精细定位。长按临时加速（默认 2 倍）。播放控制菜单提供倍速和定时关闭，原盘按需显示标题和角度选项。画面左侧可锁定和解锁播放控件。默认播放到 90% 标为已看，可在设置中修改。详情支持按单集、本季、之前各集或整部标记。
 - 进度按服务地址暂存在客户端，播放中约每 3 秒更新，暂停和退出播放页也会记录。断线后自动重试。已有会话在数据库重启期间仍能读取原片。普通视频持续卡顿时尝试重建会话并保留当前位置，重试耗尽后可手动重新连接。离开局域网前可[下载到本机](docs/M6进展.md)。
+
+### Mac 和 iPhone 快速选片
+
+- 只剩半小时，可以在「继续观看 → 查看全部」选「30 分钟内」，再按预计用时排序。估算使用本机记住的作品倍速和续播回退秒数，只计算当前电影或单集。
+- 在详情页点「找集」，输入 `S02E03` 或分集标题。只输入集号时按季列出同号分集。输入后按回车，只有一个结果才会跳转，选集不会开始播放。
+- 在播放列表里选「未看」再点「只播未看」，按片单顺序播放筛选出的可播项目。「我的收藏」可以查找作品和演职员，按收藏时间或名称排序。
+- 在媒体库「筛选与排序」中点铅笔，修改智能列表名称和条件。下载页可以把状态筛选与搜索组合使用，例如只找本机可播、还没看完的影片。详见[双端筛选规则](docs/Apple双端交互规范.md#查找与筛选)。
 
 ### iPhone 播放、下载与系统功能
 
