@@ -27,3 +27,37 @@ test("changing the log filter and closing the panel cancel reads and release cac
   expect(signals[1].aborted).toBe(true);
   await vi.waitFor(() => expect(client.getQueryCache().getAll()).toHaveLength(0));
 });
+
+test("pausing preserves the query key and disables live polling", () => {
+  const url = "/manage/events?before=0";
+  const paused = eventQuery(url, 0, true, 60);
+  expect(paused.refetchInterval).toBe(false);
+  expect(paused.queryKey).toEqual(eventQuery(url, 0, false, 60).queryKey);
+  expect(paused.queryKey).not.toEqual(eventQuery(url, 0, false, 15).queryKey);
+});
+
+test("a live poll advances its bounds while the reading snapshot retains its own export range", async () => {
+  const url = "/manage/events?category=scan&before=0";
+  const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2027-01-01T00:00:00Z"));
+  const page = { days: 30, mib: 32, events: [] };
+  const fetcher = vi.fn().mockImplementation(() => Response.json(page));
+  vi.stubGlobal("fetch", fetcher);
+  const client = new QueryClient();
+  try {
+    const options = eventQuery(url, 0, false, 15);
+    const first = await client.fetchQuery(options);
+    now.mockReturnValue(Date.parse("2027-01-01T00:00:03Z"));
+    const second = await client.fetchQuery(options);
+    expect(fetcher.mock.calls.map(([request]) => request)).toEqual([
+      url + first.range,
+      url + second.range,
+    ]);
+    expect(first.page).toEqual(page);
+    expect(new URLSearchParams(first.range).get("from")).toBe("2026-12-31T23:45:00.000Z");
+    expect(new URLSearchParams(second.range).get("from")).toBe("2026-12-31T23:45:03.000Z");
+    expect(client.getQueryCache().getAll()).toHaveLength(1);
+  } finally {
+    now.mockRestore();
+    client.clear();
+  }
+});

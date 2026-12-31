@@ -447,3 +447,20 @@
     margin: 5px 0;
   }
 }
+
+.logRanges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+@media (max-width: 560px) {
+  .logRanges {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .logRanges button,
+  .logPager button {
+    padding-inline: 8px;
+  }
+}

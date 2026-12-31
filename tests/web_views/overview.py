@@ -1,4 +1,6 @@
 import json
+from datetime import datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect
 
@@ -102,6 +104,47 @@ def event_log(ui: Scenario):
     assert search.input_value() == " 进行中 "
     url = page.get_by_text("导出全部筛选结果").get_attribute("href")
     assert "q=running&category=scan&level=info" in url
+
+    ui.click("暂停刷新")
+    ui.check("已暂停刷新")
+    ui.responses["/manage/events"] = dict(days=15, mib=20, events=[
+        dict(entry, id=i, message=f"快照 {i}") for i in range(200, 100, -1)
+    ])
+    ui.click("最近 15 分钟")
+    ui.check("快照 200", "已暂停刷新")
+    export = page.get_by_role("link", name="导出全部筛选结果")
+    scope = parse_qs(urlsplit(export.get_attribute("href")).query)
+    start, end = [datetime.fromisoformat(scope[key][0].replace("Z", "+00:00")) for key in ("from", "until")]
+    assert end - start == timedelta(minutes=15)
+    assert scope["q"] == ["running"] and "before" not in scope
+
+    def turn(label, cursor):
+        with page.expect_request("**/manage/events?*") as request:
+            ui.click(label)
+        assert parse_qs(urlsplit(request.value.url).query) == dict(scope, before=[str(cursor)])
+
+    ui.responses["/manage/events"] = dict(days=15, mib=20, events=[])
+    turn("更早日志", 101)
+    ui.check("第 2 页", "没有更早的日志。")
+    expect(page.get_by_role("button", name="更早日志")).to_be_disabled()
+    assert parse_qs(urlsplit(export.get_attribute("href")).query) == scope
+    ui.responses["/manage/events"] = dict(days=15, mib=20, events=[entry])
+    turn("较新日志", 201)
+    ui.check("第 1 页", "unknown · 进行中")
+    expect(page.get_by_role("button", name="较新日志")).to_be_disabled()
+    ui.click("最新日志")
+    ui.check("每 3 秒刷新")
+    ui.click("暂停刷新")
+    ui.click("恢复刷新")
+    ui.check("每 3 秒刷新")
+
+    page.get_by_label("起始时间").fill("2027-01-01T00:00")
+    expect(page.get_by_role("button", name="最近 15 分钟")).to_have_attribute("aria-pressed", "false")
+    page.get_by_label("结束时间（不含）").fill("2026-12-30T12:00")
+    ui.check("结束时间需晚于起始时间。")
+    ui.click("重置筛选")
+    expect(search).to_have_value("")
+    assert not parse_qs(urlsplit(export.get_attribute("href")).query)
 
 
 def diagnostics(ui: Scenario):
