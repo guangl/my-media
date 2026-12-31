@@ -4,17 +4,22 @@ import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
 import { Check, RotateCcw } from "lucide-react";
 import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
-import { filterItems, displayTitle, subscriptionFraction, subscriptionProgress } from "./model";
+import { subscriptionFraction, subscriptionProgress } from "./model";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
+import { updatedAt, watchlist, watchlistOrders, workTitle } from "./watchlist/model";
+import type { WatchlistOrder } from "./watchlist/model";
+import "./watchlist/filters.css";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
 
-function options(all: string, values: string[]) {
-  return [
-    { value: "", label: all },
-    ...Array.from(new Set(values)).map((label) => ({ label, value: label })),
-  ];
+const attentionHint = "仅显示已启用且状态为「异常」或「待补齐」的作品";
+
+function options(all: string, values: string[], selected: string) {
+  // Keep a filter visible when the last matching row changes during a refresh.
+  const labels = new Set(values);
+  if (selected) labels.add(selected);
+  return [{ value: "", label: all }, ...Array.from(labels, (label) => ({ label, value: label }))];
 }
 
 // Selection changes only affect the button state. Keep the artwork, title and date stable.
@@ -27,7 +32,8 @@ export const RowContent = memo(function RowContent({
   selecting: boolean;
   summary?: boolean;
 }) {
-  const date = item.updated ? dateFormat.format(item.updated * 1000) : "";
+  const updated = updatedAt(item);
+  const date = updated ? dateFormat.format(updated) : "";
   const preparation = summary ? undefined : item.preparation;
   const metadata = preparation?.metadata === "已获取" ? undefined : preparation?.metadata;
   const failed = item.status === "异常";
@@ -49,19 +55,19 @@ export const RowContent = memo(function RowContent({
             {item.downloadStatus ?? item.status}
           </span>
         </span>
-        <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
-        {failed ? (
-          <span className="subReason">{item.hint || "请在运行记录中查看失败原因。"}</span>
-        ) : (
-          <span className="subMeta">
+        <strong>{workTitle(item)}</strong>
+        <span className="subMeta">
+          {failed ? (
+            <span className="subReason">{item.hint || "请在运行记录中查看失败原因。"}</span>
+          ) : (
             <span>
               {summary
                 ? subscriptionProgress({ ...item, hint: undefined })
                 : subscriptionProgress(item)}
             </span>
-            {date && <span>{date} 更新</span>}
-          </span>
-        )}
+          )}
+          {date && <span>{date} 更新</span>}
+        </span>
         {fraction !== undefined && (
           <span className="subTrack" aria-hidden>
             <span style={{ width: fraction * 100 + "%" }} />
@@ -110,6 +116,8 @@ const SubscriptionRow = memo(function SubscriptionRow({
 });
 
 export function List({
+  attention,
+  setAttention,
   backfill,
   busy,
   hasPeople,
@@ -119,6 +127,8 @@ export function List({
   open,
   toggle,
 }: {
+  attention: boolean;
+  setAttention: (value: boolean) => void;
   backfill?: () => void;
   busy: boolean;
   hasPeople: boolean;
@@ -132,8 +142,13 @@ export function List({
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
   const [text, setText] = useState("");
+  const [order, setOrder] = useState<WatchlistOrder>("默认排序");
   const [selected, setSelected] = useState(() => new Set<string>());
-  const rows = useMemo(() => filterItems(items, text, type, status), [items, text, type, status]);
+  const { rows, attentionCount } = useMemo(
+    () => watchlist(items, { text, type, status, attention, order }),
+    [items, text, type, status, attention, order],
+  );
+  const filtered = !!(text || type || status || attention);
   const missing = items.filter((item) => item.enabled && item.status === "待补齐").length;
   const keys = selected.size ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [];
   const types = useMemo(
@@ -141,16 +156,18 @@ export function List({
       options(
         "全部类型",
         items.map((r) => r.typeName),
+        type,
       ),
-    [items],
+    [items, type],
   );
   const states = useMemo(
     () =>
       options(
         "全部状态",
         items.map((r) => r.status),
+        status,
       ),
-    [items],
+    [items, status],
   );
   const select = useCallback((id: string) => {
     setSelected((current) => {
@@ -165,16 +182,17 @@ export function List({
         <Group gap="sm">
           <h2>作品订阅</h2>
           <span className="subCount" role="status">
-            {text || type || status ? rows.length + " / " : ""}
+            {filtered ? rows.length + " / " : ""}
             {items.length} 项
           </span>
         </Group>
-        {backfill && !selecting && missing > 0 && !text && !type && !status && (
+        {attention && <span className="subCount watchlistHint">{attentionHint}</span>}
+        {backfill && !selecting && missing > 0 && !filtered && (
           <Button variant="light" disabled={busy} onClick={backfill}>
             补齐全部（{missing}）
           </Button>
         )}
-        {(text || type || status) && (
+        {filtered && (
           <Button
             variant="subtle"
             leftSection={<RotateCcw size={15} aria-hidden />}
@@ -182,13 +200,14 @@ export function List({
               setText("");
               setType("");
               setStatus("");
+              setAttention(false);
             }}
           >
             清除筛选
           </Button>
         )}
       </Group>
-      <div className="subFilters">
+      <div className="subFilters watchlistFilters">
         <SearchField
           aria-label="搜索订阅"
           placeholder="搜索订阅作品"
@@ -209,6 +228,23 @@ export function List({
           data={states}
           onChange={(v) => setStatus(v || "")}
         />
+        <Select<WatchlistOrder>
+          aria-label="订阅排序"
+          allowDeselect={false}
+          data={watchlistOrders}
+          value={order}
+          onChange={(next) => next && setOrder(next)}
+        />
+        <Button
+          variant={attention ? "filled" : "default"}
+          aria-pressed={attention}
+          aria-description={attentionHint}
+          title={attentionHint}
+          disabled={!attention && !attentionCount}
+          onClick={() => setAttention(!attention)}
+        >
+          需要关注 {attentionCount}
+        </Button>
       </div>
       {selecting && (
         <Group py="sm">
@@ -256,7 +292,13 @@ export function List({
       </div>
       {!rows.length && (
         <EmptyState>
-          {items.length ? "没有符合条件的订阅" : hasPeople ? "暂无作品订阅" : "暂无订阅"}
+          {attention && !text && !type && !status
+            ? "暂无需要关注的订阅"
+            : items.length
+              ? "没有符合条件的订阅"
+              : hasPeople
+                ? "暂无作品订阅"
+                : "暂无订阅"}
         </EmptyState>
       )}
     </div>

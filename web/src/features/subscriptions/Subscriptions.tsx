@@ -18,7 +18,13 @@ import { subscriptionOptions } from "./queries";
 import "./list.css";
 import "./calendar.css";
 
-export function Subscriptions() {
+export function Subscriptions({
+  attention,
+  setAttention,
+}: {
+  attention: boolean;
+  setAttention: (value: boolean) => void;
+}) {
   const [kind, setKind] = useState<Kind | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [editorId, setEditorId] = useState<string>();
@@ -141,9 +147,11 @@ export function Subscriptions() {
           </Notice>
         )}
         {notice && !editing && <Notice kind="error">{notice}</Notice>}
-        {!kind && !selecting && <People rules={people} busy={busy} send={send} />}
+        {!kind && !selecting && !attention && <People rules={people} busy={busy} send={send} />}
         {!kind && (
           <List
+            attention={attention}
+            setAttention={setAttention}
             items={items}
             backfill={live ? () => send("backfill", { all: true }) : undefined}
             busy={busy}
@@ -175,7 +183,13 @@ export function Subscriptions() {
           </>
         )}
         {editing && (
-          <Editor live={live} item={editing} close={() => setEditorId(undefined)} run={run} />
+          <Editor
+            live={live}
+            events={data.events}
+            item={editing}
+            close={() => setEditorId(undefined)}
+            run={run}
+          />
         )}
       </Stack>
     </main>

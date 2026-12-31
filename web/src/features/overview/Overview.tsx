@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@mantine/core";
-import { RefreshCw } from "lucide-react";
+import { lazy, Suspense } from "react";
+import { ListFilter, RefreshCw } from "lucide-react";
 import { api, statusOptions } from "../../api/client";
 import { readJson } from "../../api/management";
 import { describe } from "../common/status";
@@ -16,7 +17,17 @@ import type { Report } from "./Summary";
 import { Notice } from "../ui/Notice";
 import "./overview.css";
 
-export function Overview() {
+const Attention = lazy(() =>
+  import("./attention/Attention").then(({ Attention }) => ({ default: Attention })),
+);
+
+export function Overview({
+  inspecting,
+  onInspect,
+}: {
+  inspecting: boolean;
+  onInspect: (open: boolean) => void;
+}) {
   const release = useQuery(releaseOptions);
   const state = useQuery(statusOptions);
   const data = state.isError ? undefined : state.data;
@@ -104,6 +115,24 @@ export function Overview() {
       <div className="inspection">
         {enabled && (
           <>
+            <details
+              className="inventory"
+              open={inspecting}
+              onToggle={(e) => {
+                const open = e.currentTarget.open;
+                if (open !== inspecting) onInspect(open);
+              }}
+            >
+              <summary>
+                <ListFilter size={20} aria-hidden />
+                订阅与任务排查
+              </summary>
+              {inspecting && (
+                <Suspense fallback={<Notice>正在加载排查工具…</Notice>}>
+                  <Attention />
+                </Suspense>
+              )}
+            </details>
             <Summary showRelease={!release.data || release.isError} />
             <EventLog />
           </>

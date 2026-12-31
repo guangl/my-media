@@ -6,6 +6,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import { api } from "../src/api/client";
 import "../src/mantine.css";
 import "../src/style.css";
@@ -24,6 +25,22 @@ async function* taskStream(tasks, signal) {
   if (!signal.aborted) {
     await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
   }
+}
+
+function QueueView({ Component }) {
+  const [view, setView] = useState({ kind: "subtitle", focus: "all" });
+  return (
+    <Component
+      key={view.kind + ":" + view.focus}
+      {...view}
+      onChange={(kind, focus) => setView({ kind, focus })}
+    />
+  );
+}
+
+function OverviewView({ Component }) {
+  const [inspecting, onInspect] = useState(false);
+  return <Component inspecting={inspecting} onInspect={onInspect} />;
 }
 
 window.mount = (name, props, replies) => {
@@ -46,7 +63,11 @@ window.mount = (name, props, replies) => {
   const done = () => client.invalidateQueries();
   const position = (...values) => window.requests.push(["position", values]);
   const routeTree = createRootRoute({
-    component: () => <Component {...props} refresh={done} done={done} position={position} />,
+    component: () => {
+      if (name === "BackgroundJobs") return <QueueView Component={Component} />;
+      if (name === "Overview") return <OverviewView Component={Component} />;
+      return <Component {...props} refresh={done} done={done} position={position} />;
+    },
   });
   const router = createRouter({
     routeTree,

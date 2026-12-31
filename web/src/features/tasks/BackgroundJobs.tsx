@@ -4,7 +4,10 @@ import { Activity, Clock3, Layers3, Pause, Play, SlidersHorizontal, Timer } from
 import { useEffect, useState } from "react";
 import { Notice } from "../ui/Notice";
 import type { Kind } from "./queue";
-import { actions, names, bucket, pace } from "./queue";
+import { names, pace } from "./queue";
+import { FilterChips } from "../ui/FilterChips";
+import type { Focus } from "./focus/model";
+import { QueueSelection } from "./focus/QueueSelection";
 import { JobGroups } from "./JobGroups";
 import { QueueSettings } from "./QueueSettings";
 import { useJobQueue } from "./useJobQueue";
@@ -21,31 +24,24 @@ function QueueWait({ seconds, sampled }: { seconds: number; sampled: number }) {
   return <span>{left > 0 ? "任务间隔中，" + left + " 秒后可领取新任务" : "等待调度"}</span>;
 }
 
-export function BackgroundJobs() {
+export function BackgroundJobs({
+  kind,
+  focus,
+  onChange,
+}: {
+  kind: Kind;
+  focus: Focus;
+  onChange: (kind: Kind, focus: Focus) => void;
+}) {
   const [expanded, setExpanded] = useState(false);
-  const {
-    kind,
-    setKind,
-    selected,
-    setSelected,
-    pages,
-    setPages,
-    extra,
-    query,
-    mutation,
-    limit,
-    plan,
-    rows,
-    selectable,
-    busy,
-    current,
-    eligible,
-  } = useJobQueue();
+  const queue = useJobQueue(kind, focus);
+  const { options, setSelected, setPages, query, mutation, limit, plan, rows, sections, busy } =
+    queue;
   const pending = query.data?.pending ?? 0;
   const speed = query.data?.speed ?? 0;
   const waiting = plan?.cron && !plan.open;
   const paused = limit?.slots === 0;
-  const idle = !rows?.some((row) => row.status === "running") && pending > 0;
+  const idle = !rows.some((row) => row.status === "running") && pending > 0;
   const reason = paused
     ? "已暂停接单"
     : waiting
@@ -101,7 +97,7 @@ export function BackgroundJobs() {
           <span>任务类型</span>
           <Select
             aria-label="后台类型"
-            disabled={busy}
+            disabled={mutation.isPending}
             allowDeselect={false}
             value={kind}
             data={Object.entries(names).map(([value, label]) => ({ value, label }))}
@@ -109,7 +105,7 @@ export function BackgroundJobs() {
               setSelected([]);
               mutation.reset();
               setPages([]);
-              if (next) setKind(next as Kind);
+              if (next) onChange(next as Kind, "all");
             }}
           />
         </div>
@@ -154,51 +150,24 @@ export function BackgroundJobs() {
                     limit.idle ? "仅空闲时执行" : "播放时降至一项",
                     limit.retries ? "失败重试 " + limit.retries + " 次" : "不自动重试",
                   ].join("　·　")
-                : "正在读取队列…"}
+                : query.isPending
+                  ? "正在读取队列…"
+                  : "暂未获取调度设置"}
         </small>
-        {kind !== "file" && !!selectable?.length && (
-          <Group gap="xs">
-            <Button
-              size="xs"
-              variant="subtle"
-              onClick={() =>
-                setSelected(
-                  selected.length
-                    ? []
-                    : selectable
-                        .slice(0, 100)
-                        .flatMap((row) =>
-                          row.control && row.status !== "done" ? [row.control] : [],
-                        ),
-                )
-              }
-            >
-              {selected.length
-                ? "清空选择 (" + selected.length + ")"
-                : selectable.length > 100 ||
-                    rows?.some((r) => bucket(r.status) !== "done" && (r.available ?? 0) > 100)
-                  ? "选择前 100 项"
-                  : "全选未完成"}
-            </Button>
-            {!!selected.length && (
-              <>
-                {actions.map(([action, label, statuses]) => (
-                  <Button
-                    key={action}
-                    size="xs"
-                    variant="light"
-                    disabled={!eligible(statuses)}
-                    onClick={() => mutation.mutate({ kind, tokens: selected, action })}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </>
-            )}
-            {!!selected.length && !current && <Notice kind="warning">任务状态已变化。</Notice>}
-          </Group>
-        )}
       </div>
+      {query.data && (rows.length > 0 || focus !== "all") && (
+        <FilterChips
+          label="后台任务分组"
+          value={focus}
+          options={options}
+          disabled={mutation.isPending}
+          onChange={(next) => {
+            setSelected([]);
+            onChange(kind, next);
+          }}
+        />
+      )}
+      <QueueSelection {...queue} />
       {idle && !query.isError && (
         <div className="queueWait">
           <Clock3 size={16} />
@@ -209,23 +178,16 @@ export function BackgroundJobs() {
       )}
       {query.isError && <Notice kind="error">无法刷新后台任务</Notice>}
       {mutation.isError && <Notice kind="error">更改未完成。</Notice>}
-      {rows?.length === 0 && (
+      {query.data && !sections.length && (
         <EmptyState icon={Layers3}>
-          {kind === "file"
-            ? "暂无文件整理记录。确认执行后才会显示，预览不计入记录。"
-            : `暂无${names[kind]}记录`}
+          {focus !== "all"
+            ? "当前分组暂无任务"
+            : kind === "file"
+              ? "暂无文件整理记录。确认执行后才会显示，预览不计入记录。"
+              : `暂无${names[kind]}记录`}
         </EmptyState>
       )}
-      <JobGroups
-        rows={rows}
-        pages={pages}
-        setPages={setPages}
-        extra={extra}
-        kind={kind}
-        busy={busy}
-        selected={selected}
-        setSelected={setSelected}
-      />
+      <JobGroups key={kind + focus} {...queue} />
     </section>
   );
 }

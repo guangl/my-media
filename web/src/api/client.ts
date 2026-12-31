@@ -10,11 +10,16 @@ export const statusOptions = {
   queryFn: ({ signal }: { signal: AbortSignal }) => api.getStatus({}, { signal, timeoutMs: 5000 }),
 };
 
-export async function subscriptionRequest<T>(action: string, body: unknown = {}): Promise<T> {
+export async function subscriptionRequest<T>(
+  action: string,
+  body: unknown = {},
+  signal?: AbortSignal,
+): Promise<T> {
   const response = await fetch("/api/subscriptions/" + encodeURIComponent(action), {
     method: "POST",
     cache: "no-store",
     redirect: "error",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });

@@ -6,5 +6,6 @@ export const subscriptionOptions = {
   // Settings and the list share a snapshot that can contain private identifiers.
   // Release it as soon as the last observer leaves.
   gcTime: 0,
-  queryFn: () => subscriptionRequest<Snapshot>("state", { compact: true }),
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    subscriptionRequest<Snapshot>("state", { compact: true }, signal),
 };

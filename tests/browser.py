@@ -118,6 +118,45 @@ def check_job_controls(page, address):
     panel.get_by_role("button", name="暂停", exact=True).click()
     select_all.wait_for()
     assert actions[0] == dict(kind="subtitle", tokens=["opening", "ending", "trailer"], action="pause")
+
+    # Retry only the controllable failure. Interrupted and cancelled rows are distinct.
+    rows.extend([
+        dict(rows[0], source="花絮", status="failed", control="extra"),
+        dict(rows[0], source="中断样例", status="interrupted", control="interrupted"),
+        dict(rows[0], source="取消样例", status="cancelled", control="cancelled"),
+    ])
+    page.reload()
+    filters = panel.get_by_role("group", name="后台任务分组")
+    panel.get_by_label("选择 片头").check()
+    filters.get_by_role("button", name="需要处理 3").click()
+    filters.get_by_role("button", name="需要处理 3", pressed=True).wait_for()
+    panel.get_by_label("选择 花絮").wait_for()
+    assert not opening.count()
+    assert panel.locator(".jobEntry").count() == 3
+    failed_only = panel.get_by_role("button", name="仅选失败项（1）")
+    failed_only.click()
+    assert panel.get_by_label("选择 花絮").is_checked()
+    assert not panel.get_by_label("选择 中断样例").count()
+    assert len(actions) == 1
+    panel.locator(".jobGroup.attention > summary").click()
+    assert not panel.locator(".jobEntry input:checked").count()
+    failed_only.click()
+    panel.get_by_label("选择 花絮").wait_for()
+    filters.get_by_role("button", name="全部").click()
+    filters.get_by_role("button", name="全部", pressed=True).wait_for()
+    panel.get_by_label("选择 片头").wait_for()
+    assert not panel.locator(".jobEntry input:checked").count()
+    panel.get_by_label("选择 片头").check()
+    panel.get_by_label("选择 花絮").check()
+    panel.get_by_text("所选任务没有共同操作", exact=False).wait_for()
+    assert not panel.get_by_role("button", name="重试", exact=True).count()
+    panel.get_by_role("button", name="清空选择 (2)").click()
+    failed_only.click()
+    with page.expect_response(lambda response: response.request.method == "POST"
+                              and response.url.endswith("/manage/background")):
+        panel.get_by_role("button", name="重试", exact=True).click()
+    assert actions[1:] == [dict(kind="subtitle", tokens=["extra"], action="retry")]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.unroute(pattern, background)
 
 

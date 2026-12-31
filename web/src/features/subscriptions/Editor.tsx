@@ -4,16 +4,20 @@ import { Captions, CircleAlert, Pause, Play, Trash2 } from "lucide-react";
 import { WorkDetails } from "./WorkDetails";
 import { RowContent } from "./List";
 import { Notice } from "../ui/Notice";
-import { displaySummary, displayTitle } from "./model";
-import type { Item } from "./model";
+import { displaySummary } from "./model";
+import type { Item, Snapshot } from "./model";
+import { RecentEvents } from "./recent/RecentEvents";
+import { workTitle } from "./watchlist/model";
 
 export function Editor({
   item,
+  events,
   live,
   close,
   run,
 }: {
   item: Item;
+  events: Snapshot["events"];
   live: boolean;
   close: () => void;
   run: (action: string, body: unknown) => Promise<void>;
@@ -35,7 +39,7 @@ export function Editor({
   }
   const preparation = item.preparation;
   const details = preparation?.details;
-  const title = item.kind === "movie" ? item.title : displayTitle(item.title);
+  const title = workTitle(item);
   const hasDetails =
     details &&
     (displaySummary(details.summary) ||
@@ -74,6 +78,7 @@ export function Editor({
           <Text size="sm">停止追踪这部作品，已入库的文件会保留。</Text>
         ) : (
           <>
+            <RecentEvents item={item} events={events} />
             {item.hint && item.status !== "异常" && (
               <div className="subHint">
                 <CircleAlert size={17} aria-hidden /> <span>{item.hint}</span>

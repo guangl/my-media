@@ -1,0 +1,51 @@
+.attentionColumns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px clamp(20px, 5vw, 64px);
+}
+.attentionColumns h3 {
+  margin-bottom: 6px;
+}
+.attentionRows {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.attentionRows a,
+.attentionTools,
+.attentionTools a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  min-height: 44px;
+}
+.inventory .attentionRows a {
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  padding: 4px 8px;
+}
+.inventory .attentionRows a:hover {
+  text-decoration: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.attentionRows strong {
+  margin-left: auto;
+  font-size: 16px;
+}
+.attentionRows strong:not(.warn) {
+  color: var(--muted);
+}
+.attentionRows svg {
+  color: var(--muted);
+}
+.attentionTools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+@media (max-width: 760px) {
+  .attentionColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
