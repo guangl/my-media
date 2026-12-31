@@ -250,7 +250,6 @@
     let missingRating = try await SystemRPC(address).catalog(
       request: filtered.request(after: "")
     )
-
     #expect(missingRating.items.isEmpty)
     try await render(Thumbnail(client: client, clip: clip))
     try await verifyDetails(client, clip, query.libraryID)
@@ -308,6 +307,7 @@
     let screen = PlayerScreen(
       client: client, clip: clip, episodes: episodes, mode: "auto", model: model)
     #expect(screen.queue.count == 3)
+    try await render(screen.episodeOptions(screen.queue).menu)
     #expect(screen.transportLabel(info).contains("原画直放"))
     model.waiting = true
     model.paused = false

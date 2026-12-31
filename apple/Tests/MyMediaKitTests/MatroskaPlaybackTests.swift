@@ -165,3 +165,94 @@ import Testing
     pitch.removeTap(onBus: 0)
   }
 #endif
+
+#if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_INDEXED_MKV"] != nil))
+  @MainActor func matroskaPausedSeekRetainsPositionWhenReturningToSystemPlayer() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let item = try #require(env["MYMEDIA_INDEXED_MKV"])
+    let clip = try #require(try await client.clips([item]).first)
+    let model = PlayerModel(client: client, downloads: nil)
+    defer { model.close() }
+    model.reviewAt = 1
+    model.native.isMuted = true
+    await model.open(clip, mode: "remux", preload: true)
+    try #require(model.info != nil)
+    let info = try await client.start(item, engine: "apple", mode: "direct")
+    await client.close(try #require(model.info?.session))
+    model.stopHLSBuffer()
+    model.native.replaceCurrentItem(with: nil)
+    model.info = info
+    model.audio = "1"
+    let buffer = DirectBuffer(
+      origin: try client.mediaURL(info), duration: info.duration, capacity: 2 << 20, mode: "memory")
+    let direct = try await MatroskaPlayer(buffer: buffer, audioIndex: 0)
+    model.matroska = direct
+    try await VideoDecoder.$requireHardware.withValue(false) {
+      try model.load(info)
+      model.seek(5.375)
+      let deadline = ContinuousClock.now + .seconds(12)
+      while !direct.failed && !direct.ready && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      try #require(direct.ready && !model.needsSystemPlayer)
+      model.tick(now: .now + .seconds(1))
+      #expect(model.paused && model.videoSize == direct.size)
+      try await render(VideoSurface(player: model, standardRange: false, revision: UUID()))
+      try verifyPictureInPicture(model, duration: info.duration)
+      direct.seek(to: .nan)
+      #expect(model.needsSystemPlayer)
+      model.tick(now: .now + .seconds(2))
+      await model.audioTask?.value
+      #expect(model.matroska == nil && model.native.currentItem != nil)
+      #expect(model.paused && abs(model.current - 5.375) < 0.035)
+    }
+  }
+
+  @MainActor private func verifyPictureInPicture(_ model: PlayerModel, duration: Double) throws {
+    guard let controller = model.floating else { return }
+    let delegate = model.matroskaWindow
+    let range = delegate.pictureInPictureControllerTimeRangeForPlayback(controller)
+    #expect(abs(range.duration.seconds - duration) < 0.01)
+    #expect(delegate.pictureInPictureControllerIsPlaybackPaused(controller))
+    delegate.pictureInPictureController(controller, setPlaying: false)
+    delegate.pictureInPictureController(controller, skipByInterval: .invalid) {}
+    #expect(model.paused)
+  }
+
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_INDEXED_MKV"] != nil))
+  @MainActor func preparedBoostKeepsOriginalSessionAndRecoversAfterFailure() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let item = try #require(env["MYMEDIA_INDEXED_MKV"])
+    let clip = try #require(try await client.clips([item]).first)
+    let model = PlayerModel(client: client, downloads: nil)
+    defer { model.close() }
+    model.reviewAt = 0
+    model.native.isMuted = true
+    await model.open(clip, mode: "remux", preload: true)
+    let original = try #require(model.info)
+    model.audio = "1"
+    try #require(model.canPrepareBoost)
+    let screen = PlayerScreen(
+      client: client, clip: clip, episodes: [clip], mode: "auto", model: model)
+    try await render(screen.optionsDrawer(.speed))
+    try await render(screen.optionsDrawer(.timer))
+    try await render(screen.screenLock)
+    model.prepareBoost()
+    let copy = try #require(model.boostCopy)
+    await copy.task?.value
+    let compatible = try #require(copy.source)
+    #expect(!copy.active && copy.activeSource(for: original) == nil)
+    try await render(screen.optionsDrawer(.speed))
+    model.pause(false)
+    model.setRate(3, boost: true)
+    #expect(copy.active && copy.activeSource(for: original)?.session == compatible.session)
+    #expect(copy.activeSource(for: compatible) == nil && model.info?.session == original.session)
+    model.pause(true)
+    #expect(model.recoverBoostCopy())
+    #expect(model.boostCopy == nil && !model.recoverBoostCopy())
+    #expect(model.info?.session == original.session && model.error.isEmpty)
+  }
+#endif

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftProtobuf
+import SwiftUI
 import Testing
 
 @testable import MyMediaKit
@@ -119,3 +120,39 @@ import Testing
   sample.add(3_000_000, now: 18.5)
   #expect(sample.rate == 6_000_000)
 }
+
+#if os(macOS)
+  @Test @MainActor func phoneDownloadActionsStayIdleWhileRowsAreRendered() async throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try DownloadStore(directory: root)
+    let client = PlaybackClient(address: "file:///offline")
+    var clip = Clip()
+    clip.id = "episode"
+    clip.series = "潮汐"
+    clip.season = "1"
+    clip.episode = "2"
+    clip.path = "episode.mp4"
+    let row = try store.entry(client.address, clip: clip)
+    row.size = 1024
+    row.received = 128
+    row.position = 15
+    var actions = 0
+    func view() -> some View {
+      PhoneDownloadRow(
+        client: client, store: store, row: row, playable: row.ready, queue: { [$0] },
+        batch: { actions += 1 }, remove: { actions += 1 })
+    }
+    try await render(view())
+    row.problem = "连接中断"
+    try await render(view())
+    row.problem = ""
+    row.queued = true
+    try await render(view())
+    row.queued = false
+    row.received = row.size
+    try await render(view())
+    #expect(actions == 0 && store.active == nil)
+    #expect(try store.rows(client.address).first?.position == 15)
+  }
+#endif

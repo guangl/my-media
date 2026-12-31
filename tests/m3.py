@@ -951,6 +951,9 @@ with (
             if coverage:
                 required.extend([
                     "indexedMatroskaDecodesAndSeeksWithoutAnAudioDevice",
+                    "matroskaPausedSeekRetainsPositionWhenReturningToSystemPlayer",
+                    "preparedBoostKeepsOriginalSessionAndRecoversAfterFailure",
+                    "phoneDownloadActionsStayIdleWhileRowsAreRendered",
                     "livePlaybackDeletionPreview",
                     "mountedPhoneCanvasFillsWindowWithoutReplacingPlayer",
                     "phoneCanvasKeepsPictureAlignedWithSystemOrientation",
