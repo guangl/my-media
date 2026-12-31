@@ -42,6 +42,16 @@ struct SearchSuggestions: View {
   }
 }
 
+extension CatalogQuery {
+  static func filteredWorkSearch(_ term: String, library: String?, rules: CatalogRules) -> Self {
+    var query = workSearch(term, library: library)
+    // Search is ranked by the service. A library wall's sort or state must never accompany it.
+    query.rules.values = rules.values
+    query.globalCriteria = query.allLibraries && !rules.values.isEmpty
+    return query
+  }
+}
+
 struct CatalogSearch: View {
   let client: PlaybackClient
   let selected: Mymedia_V1_Library
@@ -78,6 +88,28 @@ struct CatalogSearch: View {
     }
   }
 
+  private func searchControls(browsing: Bool) -> some View {
+    let filters = lists.current
+    return HStack(spacing: 10) {
+      if browsing {
+        librarySelector
+      } else {
+        Text(allLibraries ? "全部媒体库" : selected.name)
+          .lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if !filters.values.isEmpty {
+        Button("清除 \(filters.values.count) 项筛选") { lists.current = CatalogRules() }
+          .buttonStyle(MediaButtonStyle(.inline))
+          .accessibilityHint(filters.smartListSummary)
+      }
+      Button(
+        "筛选搜索结果",
+        systemImage: filters.values.isEmpty
+          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+      ) { editing = true }.buttonStyle(MediaButtonStyle(.icon))
+    }.padding(.horizontal)
+  }
+
   var body: some View {
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let query: CatalogQuery =
@@ -87,21 +119,13 @@ struct CatalogSearch: View {
         } else {
           CatalogQuery.desktopLibrary(library, kind: selected.kind, rules: lists.current)
         }
+      } else if phoneSearch {
+        CatalogQuery.filteredWorkSearch(
+          term, library: allLibraries ? nil : library, rules: lists.current)
       } else {
         CatalogQuery.workSearch(term, library: allLibraries ? nil : library)
       }
-    if term.isEmpty && phoneSearch {
-      HStack {
-        librarySelector
-        Button(
-          "筛选与排序",
-          systemImage: lists.current == CatalogRules()
-            ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-        ) {
-          editing = true
-        }.buttonStyle(MediaButtonStyle(.icon))
-      }.padding(.horizontal)
-    }
+    if phoneSearch { searchControls(browsing: term.isEmpty) }
     Group {
       CatalogBrowser(
         client: client, kind: selected.kind, query: query,
@@ -113,12 +137,16 @@ struct CatalogSearch: View {
       )
       .id(query)
     }
-    .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
-    .onChange(of: lists) { lists.write(storageKey) }
+    .onChange(of: storageKey, initial: true) {
+      if !phoneSearch { lists = LibraryLists.read(storageKey) }
+    }
+    .onChange(of: lists) {
+      if !phoneSearch { lists.write(storageKey) }
+    }
     .mediaSheet(
       isPresented: $editing,
       content: {
-        CatalogFilters(lists: $lists)
+        CatalogFilters(lists: $lists, searching: phoneSearch)
       })
   }
 }
