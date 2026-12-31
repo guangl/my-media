@@ -165,6 +165,7 @@ struct SubscriptionEditor: View {
   var canPrepare = false
   var live = false
   let saved: () -> Void
+  @State private var episodes = false
   @State private var presenting = false
   @State private var requested = false
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -180,7 +181,7 @@ struct SubscriptionEditor: View {
         panel
       }.scrollBounceBehavior(.basedOnSize)
         .presentationDetents(
-          typeSize.isAccessibilitySize ? [.large] : [.height(canRetry ? 475 : 410), .large]
+          typeSize.isAccessibilitySize ? [.large] : [.height(canRetry ? 535 : 470), .large]
         )
         .presentationDragIndicator(.visible)
     #endif
@@ -211,6 +212,14 @@ struct SubscriptionEditor: View {
             .mediaSheet(isPresented: $presenting) {
               SubscriptionDetailsSheet(
                 show: show, service: service, canPrepare: canPrepare, work: work)
+            }
+        }
+        if !key.isEmpty && work?.privateItem != true && show.kind != "av" {
+          Button(show.kind == "movie" ? "影片状态" : "分集进度", systemImage: "list.bullet.rectangle") {
+            episodes = true
+          }.buttonStyle(MediaButtonStyle(.secondary))
+            .mediaSheet(isPresented: $episodes) {
+              SubscriptionEpisodeList(key: key, movie: show.kind == "movie", service: service)
             }
         }
         if requested {

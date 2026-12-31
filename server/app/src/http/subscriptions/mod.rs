@@ -200,6 +200,7 @@ async fn relay(
     {
         for job in jobs.values_mut().filter_map(Value::as_object_mut) {
             job.remove("movieId");
+            job.remove("playableId");
             job.remove("readiness");
         }
     }

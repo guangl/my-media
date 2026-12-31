@@ -932,6 +932,7 @@ fn new_upgrades_use_qb_when_xunlei_is_full_without_moving_live_receipts() {
             "_selectFeature":{"kind":"movie"},"version":{"size":1048576}});
         with_env(
             &[
+                ("TEST_QUALITY_DISK", "1"),
                 ("XUNLEI_PRIMARY", "1"),
                 ("XUNLEI_STAGE", xl.to_str().unwrap()),
                 ("XUNLEI_API_KEY", "test"),

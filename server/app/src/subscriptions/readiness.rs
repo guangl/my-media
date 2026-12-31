@@ -20,9 +20,6 @@ impl Verify for Evidence {
     // full current version. Only report changes for the unique catalogue path,
     // never for a path supplied by the subscription service or a caller.
     fn verify_file(&mut self, changes: Option<&Sender<PathBuf>>) {
-        if !self.needs_file_check() {
-            return;
-        }
         if !media::same(&self.path, &self.fingerprint) {
             self.unavailable();
             if let Some(changes) = changes {

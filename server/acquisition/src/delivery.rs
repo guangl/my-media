@@ -846,9 +846,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
     if kind != "av" {
         receipt["_organized"] = json!(relative);
     }
-    if kind != "anime" {
-        receipt["device"] = current[0].clone()
-    }
+    receipt["device"] = current[0].clone();
     Ok(receipt)
 }
 pub fn rollback(st: &mut Value, key: &str, n: i64) -> Result<()> {
