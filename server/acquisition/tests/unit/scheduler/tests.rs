@@ -1915,3 +1915,68 @@ fn prefers_translatable_tracks_over_raw_at_equal_resolution() {
     assert!(super::priority(&foreign, true) > super::priority(&raw, true));
     assert!(super::priority(&raw, false) > super::priority(&foreign, false));
 }
+
+#[test]
+fn repeated_delivery_after_restart_does_not_repeat_the_notification() {
+    with_env(&[("WEBHOOK", "http://localhost.invalid")], || {
+        let mut st = json!({"shows":{"a":{"title":"海岸","notify":true}},"events":[],"outbox":[],"notes":{}});
+        let receipt = json!({"path":"S02E07","url":"fixture","device":1,"identity":[7,8,9]});
+        super::record_receipt(&mut st, "a", 7, receipt.clone());
+        st["notes"] = json!({});
+        st["events"][0]["at"] = json!(0);
+        super::record_receipt(&mut st, "a", 7, receipt);
+        assert_eq!(st["events"].as_array().unwrap().len(), 1);
+        assert_eq!(st["outbox"].as_array().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn ani_rss_handoff_uses_the_same_gap_and_never_dispatches_with_a_pending_transfer() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = service(&temp, true, false);
+    let mut st = app.read();
+    let mut show = anime();
+    show["total"] = json!(12);
+    st["inventory"]["Show/1"] = json!([
+        "Show S01E01.mkv",
+        "Show S01E02.mkv",
+        "Show S01E03.mkv",
+        "Show S01E04.mkv",
+        "Show S01E05.mkv",
+        "Show S01E06.mkv",
+        "Show S01E08.mkv",
+        "Show S00E07.mkv",
+        "Show S02E07.mkv"
+    ]);
+    st["status"]["s"] = json!({"aired":[1,2,3,4,5,6,7,8]});
+    let feed = rss(&[
+        (7, "[A] Show 07 1080p", HASH),
+        (7, "[B] Show 07 1080p", HASH),
+        (8, "Show 08", SECOND),
+    ]);
+    with_http(
+        move |_| raw(feed.clone()),
+        || {
+            let r = review(&app, &st, "s", &show).unwrap();
+            assert_eq!(r.info["gaps"], json!([7]));
+            assert_eq!(r.picks.keys().copied().collect::<Vec<_>>(), [7]);
+            for state in [
+                "提交中",
+                "等待下载器确认",
+                "stoppedDL",
+                "downloading",
+                "核验文件",
+            ] {
+                st["jobs"]["owner"] =
+                    json!({"key":"s","tag":"owner","n":7,"state":state,"_expected":HASH});
+                assert!(review(&app, &st, "s", &show).unwrap().picks.is_empty());
+            }
+            st["jobs"] = json!({});
+            st["inventory"]["Show/1"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("Show S01E07.mkv"));
+            assert!(review(&app, &st, "s", &show).unwrap().picks.is_empty());
+        },
+    );
+}

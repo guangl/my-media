@@ -60,12 +60,21 @@ pub(super) fn aligned(a: &[f64], b: &[f64]) -> bool {
     })
 }
 
-pub(super) fn synchronize(old: &Path, src: &Path, duration: f64, updated: f64) -> Result<()> {
+pub(crate) fn synchronize(old: &Path, src: &Path, duration: f64, updated: f64) -> Result<()> {
     if (duration - updated).abs() > 0.25 {
         return Err(SYNC);
     }
     same_audio(old, src, duration)
 }
+// A short change at the resume point can fall between the three regular probes.
+pub(super) fn same_scene(old: &Path, src: &Path, duration: f64, position: f64) -> bool {
+    if !(0.0..duration).contains(&position) || duration < 4. {
+        return false;
+    }
+    let start = (position - 2.).clamp(0., duration - 4.);
+    matches!((sample(old, start), sample(src, start)), (Ok(a), Ok(b)) if aligned(&a, &b))
+}
+
 // An alternate release can include extra closing material. Only accept an
 // extension when the original timeline is still present through its last scene.
 pub(super) fn verify_extension(old: &Path, src: &Path, current: &Value, actual: &mut Value) {

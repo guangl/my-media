@@ -605,6 +605,10 @@ esac"#
         assert_eq!(fs::read(&occupied).unwrap(), b"keep");
         assert_eq!(fs::metadata(dest).unwrap().len(), 400);
         fs::remove_file(occupied).unwrap();
+        tool(base, "ffmpeg", "exit 1");
+        assert_eq!(install(&show, &job, &old, None), Err(CONFLICT));
+        assert_eq!(fs::metadata(dest).unwrap().len(), 400);
+        tool(base, "ffmpeg", "printf '%16000s' x");
         let receipt = install(&show, &job, &old, None).unwrap();
         assert_eq!(fs::metadata(dest).unwrap().len(), 600);
         assert_eq!(fs::metadata(s(&receipt["backup"])).unwrap().len(), 400);
@@ -961,4 +965,23 @@ fn transfer_duration_rejects_extra_fields_and_invalid_seconds() {
             "{value}"
         );
     }
+}
+
+#[test]
+fn replay_confirms_only_the_original_transfer_and_its_unchanged_companions() {
+    sandbox(|base| {
+        let show = json!({"kind":"series","season":2,"ref":"tmdb:123","title":"99.9 -刑事专业律师-","originalTitle":"99.9","year":2016,"enabled":true});
+        let job = json!({"key":"season-two","tag":"job","n":7,"url":"fixture","score":30});
+        let source = base.join("stage/job/99.9 (2016) S02E07.mkv");
+        let caption = source.with_extension("zh.srt");
+        write(&source, 10000);
+        write(&caption, 10);
+        prober(base, &metadata(1080, "3000"));
+        let receipt = install(&show, &job, &Value::Null, None).unwrap();
+        assert_eq!(install(&show, &job, &Value::Null, None).unwrap(), receipt);
+        let published = Path::new(s(&receipt["_copies"][0][2]));
+        fs::write(published, "手工修订").unwrap();
+        assert_eq!(install(&show, &job, &Value::Null, None), Err(CONFLICT));
+        assert_eq!(fs::read_to_string(published).unwrap(), "手工修订");
+    });
 }

@@ -192,9 +192,24 @@ pub(crate) fn summary(
 pub(super) fn receipt(st: &Value, tag: &str, j: &Value) -> Option<[u64; 4]> {
     let key = s(&j["key"]);
     let owner = &st["shows"][key]["kind"];
-    let kind = s(&j["kind"]);
     let r = &st["history"][key][j["n"].to_string()];
-    if !matches!(kind, "movie" | "series" | "anime") || j["kind"] != *owner {
+    // Older anime jobs inherit their kind from the subscription. A retained
+    // copy manifest can supply the missing device only for the exact receipt.
+    if owner == "anime" && j.get("kind").is_none_or(|kind| kind == "anime") {
+        if r.get("device").is_none() {
+            let mut targets = rows(&j["_copies"]).iter().filter(|copy| {
+                copy[2] == r["path"]
+                    && rows(&copy[3]).len() == 4
+                    && rows(&copy[3])[1..] == *rows(&r["identity"])
+            });
+            let mut recovered = r.as_object()?.clone();
+            recovered.insert("device".to_owned(), targets.next()?[3][0].clone());
+            if targets.next().is_some() {
+                return None;
+            }
+            return proof(tag, j, &Value::Object(recovered));
+        }
+    } else if !matches!(s(owner), "movie" | "series") || j["kind"] != *owner {
         return None;
     }
     proof(tag, j, r)
@@ -322,7 +337,11 @@ impl Acquisition {
                     out["history"][k] = st["history"][k].clone();
                     if let Some(history) = out["history"][k].as_object_mut() {
                         for row in history.values_mut() {
-                            remove(row, "device");
+                            let mut receipt = Some(row);
+                            while let Some(entry) = receipt {
+                                remove(entry, "device");
+                                receipt = entry.get_mut("previous");
+                            }
                         }
                     }
                 }

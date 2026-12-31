@@ -61,6 +61,35 @@ pub(crate) struct Control {
     priority: Option<i32>,
 }
 
+pub(crate) async fn retry_caption(pool: &db::Db, item: &str, prefix: &str) -> Result<()> {
+    let mut c = db::connection(pool).await?;
+    let row = sql_query(
+        "SELECT j.control FROM mymedia.subtitle_job j
+        JOIN mymedia.catalog_item c ON c.id=j.item_id AND c.fingerprint=j.version
+        JOIN mymedia.library l ON l.id=c.library_id AND l.language=j.language
+        WHERE j.item_id=$1::uuid AND j.status='failed' AND starts_with(c.fingerprint,$2)
+        AND NOT c.removed AND NOT l.retired",
+    )
+    .bind::<Text, _>(item)
+    .bind::<Text, _>(prefix)
+    .get_result::<ValueRow>(&mut c)
+    .await
+    .map_err(offline)?;
+    let token = row.data["control"]
+        .as_str()
+        .ok_or_else(|| invalid("字幕任务已变化"))?;
+    control(
+        &mut c,
+        Control {
+            kind: "subtitle".into(),
+            action: "retry".into(),
+            tokens: vec![token.to_owned()],
+            priority: None,
+        },
+    )
+    .await
+}
+
 async fn control(c: &mut Conn, change: Control) -> Result<()> {
     let n = change.tokens.len();
     if !(1..=100).contains(&n) || change.tokens.iter().any(|v| !uuid(v)) {

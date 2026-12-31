@@ -157,6 +157,8 @@ def seed(db, media):
         proof = cases["movie"][1].copy()
         proof[index] = 2**64 - 1 if index == 1 else proof[index] + 1
         cases[field] = "movie", proof, "awaiting_catalog"
+    cases["anime"] = "anime", cases["series"][1], "ready"
+    cases["anime_mismatch"] = "anime", cases["wrong_season"][1], "metadata"
     cases["wrong_kind"] = "series", cases["movie"][1], "awaiting_catalog"
     cases["wrong_private"] = "movie", cases["av"][1], "awaiting_catalog"
     cases["legacy"] = "movie", cases["movie"][1][1:], None
@@ -168,9 +170,12 @@ def seed_state(root, cases):
     state = dict(live=False, shows={}, jobs={}, history={})
     for index, (tag, (kind, proof, _)) in enumerate(cases.items(), 1):
         key = UUID(int=index).hex
-        episode = 3 if kind == "series" else 1
+        episode = 3 if kind in ("series", "anime") else 1
         show = dict(kind=kind, title="Fixture " + str(index), season=2, ref=f"tmdb:{index}",
                     year=2025, total=3, skip=[], enabled=False)
+        if kind == "anime":
+            show.update(start=1, day=1, bgm=123, include=[], exclude=[], prefer=[],
+                        feeds=[dict(url="https://feed.invalid/feed", offset=-12)])
         if kind == "av":
             show = dict(kind="movie", title="私密影片 · " + key[:8], ref="local:" + key,
                         enabled=False, notify=False, total=1, season=1, skip=[], updated=5,
@@ -211,6 +216,10 @@ def check(api, cases, compact=False, locked=False):
         assert set(result) == {"stage", "ready", "reason"}
         assert result["stage"] == stage and result["ready"] == (stage == "ready"), (tag, result)
         assert result["reason"]
+        if tag == "anime" and not locked:
+            assert job["n"] == 3 and job["playableId"] == jobs["series"]["movieId"]
+        if tag == "anime_mismatch" or locked:
+            assert "playableId" not in job
         if tag in ("movie", "series", "av") and not locked:
             request = Request(api.base + "/api/subscriptions/quality", json.dumps({
                 "op": "upgrade", "itemId": job["movieId"], "_movie": {"relative": "../wrong"},
@@ -494,6 +503,23 @@ def main():
                 check(api, cases, compact=True, locked=True)
             check(api, cases, compact=True)
             assert db.execute(versions).fetchall() == before
+            def retry(key):
+                request = Request(api.base + "/api/subscriptions/retrySubtitle",
+                                  json.dumps(dict(tag="failed", key=key)).encode(),
+                                  {"Content-Type": "application/json"})
+                with urlopen(request, timeout=5) as reply:
+                    assert json.load(reply) == {"queued": True}
+
+            try:
+                retry("wrong-owner")
+                raise AssertionError("accepted the wrong subscription key")
+            except HTTPError as error:
+                assert error.code == 503
+            revision = db.execute("SELECT revision FROM mymedia.acquisition_state").fetchone()
+            retry(UUID(int=list(cases).index("failed")+1).hex)
+            assert db.execute("SELECT revision FROM mymedia.acquisition_state").fetchone() == revision
+            assert db.execute("""SELECT j.status FROM mymedia.subtitle_job j
+                JOIN mymedia.catalog_item c ON c.id=j.item_id WHERE c.external_id='failed'""").fetchone()[0] != "failed"
             print(f"Subscription readiness OK for {len(cases)} cases, including lock recovery")
         db.execute("DELETE FROM mymedia.acquisition_state")
         check_slow_downloader(root)

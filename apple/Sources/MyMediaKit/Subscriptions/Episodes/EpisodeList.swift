@@ -9,6 +9,11 @@ struct SubscriptionProgress: Decodable, Sendable {
     let specials: [String]
     let retryAt: Double?
     let checkedAt: Double?
+    let canBackfill: Bool?
+    let matches: Int?
+    let accepted: Int?
+    let acquired: Int?
+    let discoveryDelay: Int?
   }
 
   struct Episode: Decodable, Identifiable {
@@ -64,6 +69,19 @@ struct SubscriptionEpisodeList: View {
   @State private var clips = [String: Clip]()
   @State private var error = ""
   @State private var attempt = 0
+  @State private var submitting = false
+
+  private func request(_ action: String, tag: String? = nil) {
+    guard !submitting else { return }
+    submitting = true
+    Task {
+      defer { submitting = false }
+      do {
+        _ = try await service.send(action, .init(key: key, tag: tag))
+        attempt += 1
+      } catch { self.error = error.localizedDescription }
+    }
+  }
 
   var body: some View {
     VStack(spacing: 12) {
@@ -76,6 +94,14 @@ struct SubscriptionEpisodeList: View {
           Text("下次检查 \(Date(timeIntervalSince1970: retry).formatted())").font(.footnote)
         } else if let checked = detail.checkedAt, checked > 0 {
           Text("上次检查 \(Date(timeIntervalSince1970: checked).formatted())").font(.footnote)
+        }
+        if let matches = detail.matches, let accepted = detail.accepted, let acquired = detail.acquired {
+          Text("最近检索命中 \(matches) 条，合格 \(accepted) 条 · 已交付 \(acquired) 项")
+            .font(.footnote).foregroundStyle(Color.subscriptionDetail)
+        }
+        if let seconds = detail.discoveryDelay, seconds >= 0 {
+          Text("最近合格资源发布后 \(max(1, seconds / 60 + (seconds % 60 == 0 ? 0 : 1))) 分钟内检出")
+            .font(.footnote).foregroundStyle(Color.subscriptionDetail)
         }
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 12) {
@@ -90,6 +116,10 @@ struct SubscriptionEpisodeList: View {
                   }
                 }
                 Spacer()
+                if row.label == "待字幕", row.reason.contains("失败"), let tag = episode.tag {
+                  Button("重试字幕") { request("retrySubtitle", tag: tag) }
+                    .buttonStyle(MediaButtonStyle(.inline)).disabled(submitting)
+                }
                 if let id = row.item, let clip = clips[id], clip.playable {
                   ShelfPlayButton(client: PlaybackClient(address: service.address), clip: clip) {
                     Label("播放", systemImage: "play.fill")
@@ -106,6 +136,10 @@ struct SubscriptionEpisodeList: View {
         }
       } else if error.isEmpty {
         MediaLoading("正在核对媒体库…")
+      }
+      if progress?.detail?.canBackfill == true {
+        Button("补齐缺集", systemImage: "arrow.down.circle") { request("backfill") }
+          .buttonStyle(MediaButtonStyle(.primary)).disabled(submitting)
       }
       Button("刷新状态", systemImage: "arrow.clockwise") { attempt += 1 }
         .buttonStyle(MediaButtonStyle(.secondary))
@@ -124,10 +158,16 @@ struct SubscriptionEpisodeList: View {
           }
           progress = snapshot
           let ids = listing.episodes.compactMap { snapshot.display($0).item }
-          let items = try await CatalogClient(service.address).clips(ids)
-          try Task.checkCancellation()
-          clips = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-          error = ""
+          do {
+            let items = try await CatalogClient(service.address).clips(ids)
+            try Task.checkCancellation()
+            clips = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            error = ""
+          } catch {
+            if Task.isCancelled { return }
+            clips = [:]
+            self.error = "暂时无法载入播放信息，稍后重试。"
+          }
         } catch {
           if Task.isCancelled { return }
           clips = [:]

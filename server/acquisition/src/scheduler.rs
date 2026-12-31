@@ -337,6 +337,10 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
         .take(100)
         .map(|r| {
             let mut row = project(r, fields);
+            if let Some(at) = r["published"].as_i64().filter(|at| *at > 0) {
+                row["at"] = json!(at);
+            }
+            row["accepted"] = json!(r["reason"] == "" || r["reason"] == "有更优版本");
             if row["reason"] == "" {
                 row["reason"] = json!("选中")
             }
@@ -416,6 +420,15 @@ fn finish(st: &mut Value, k: &str) {
     }
 }
 fn record_receipt(st: &mut Value, key: &str, n: i64, receipt: Value) {
+    let prior = &st["history"][key][n.to_string()];
+    if receipt["device"].is_number()
+        && receipt["identity"].is_array()
+        && ["device", "identity", "path", "url"]
+            .iter()
+            .all(|&field| prior[field] == receipt[field])
+    {
+        return;
+    }
     st["history"][key][n.to_string()] = receipt;
     st["shows"][key]["updated"] = json!(now());
     let info = &mut st["status"][key];

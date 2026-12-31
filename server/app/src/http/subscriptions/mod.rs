@@ -25,6 +25,7 @@ fn allowed(action: &str) -> bool {
     matches!(
         action,
         "state"
+            | "retrySubtitle"
             | "quality"
             | "discover"
             | "subscribe"
@@ -136,6 +137,20 @@ async fn relay(
     gzip: bool,
 ) -> Response {
     scrub(&mut payload);
+    if action == "retrySubtitle" {
+        if let Some(pool) = database.configured()
+            && subscriptions::retry_caption(pool, owner, &payload)
+                .await
+                .is_some()
+        {
+            return (
+                [("cache-control", "no-store")],
+                Json(json!({"queued":true})),
+            )
+                .into_response();
+        }
+        return failure("字幕任务已变化或文件暂时无法核对，请刷新");
+    }
     let mut rescan = None;
     if action == "quality" {
         if !matches!(

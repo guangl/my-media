@@ -158,7 +158,9 @@ async fn lookup(
                 }
             }
             v["other_translations"] = Value::Object(translations);
-            if v["kind"] == "anime" && v["index"].as_u64().and_then(|i| anime.get(i as usize)) == Some(&true) {
+            if v["kind"] == "anime"
+                && v["index"].as_u64().and_then(|i| anime.get(i as usize)) == Some(&true)
+            {
                 v["kind"] = Value::String("series".to_owned());
             }
             readiness::prepare(&mut v);
@@ -231,6 +233,37 @@ fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
     jobs
 }
 
+pub(crate) async fn retry_caption(
+    pool: &Db,
+    owner: &Arc<Acquisition>,
+    payload: &Value,
+) -> Option<()> {
+    let tag = payload["tag"].as_str()?;
+    let key = payload["key"].as_str()?;
+    let mut state = execute(
+        owner,
+        "state",
+        serde_json::json!({"_readiness":true,"compact":true,"key":key}),
+        Duration::from_secs(10),
+    )
+    .await
+    .ok()?;
+    if state["preview"] == true || state["jobs"][tag]["key"] != key {
+        return None;
+    }
+    let proof = state["_deliveries"][tag].take();
+    let proofs = serde_json::json!({(tag):proof});
+    let job = latest(&state, &proofs).pop()?;
+    if job.kind == "av" {
+        return None;
+    }
+    annotate(pool, None, &mut state, &proofs).await;
+    let id = state["jobs"][tag]["playableId"].as_str()?;
+    crate::tasks::background::retry_caption(pool, id, &job.prefix)
+        .await
+        .ok()
+}
+
 pub(crate) async fn annotate(
     pool: &Db,
     changes: Option<&Sender<PathBuf>>,
@@ -243,10 +276,13 @@ pub(crate) async fn annotate(
     }
     let matches = timeout(READ_BUDGET, async {
         let permit = read_permit(&READS).await?;
-        let anime = jobs.iter().map(|job| {
-            let key = state["jobs"][&job.tag]["key"].as_str().unwrap_or_default();
-            state["shows"][key]["kind"] == "anime"
-        }).collect();
+        let anime = jobs
+            .iter()
+            .map(|job| {
+                let key = state["jobs"][&job.tag]["key"].as_str().unwrap_or_default();
+                state["shows"][key]["kind"] == "anime"
+            })
+            .collect();
         lookup(pool, &jobs, changes, permit, anime).await.ok()
     })
     .await

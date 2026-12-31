@@ -36,6 +36,9 @@ def check_subscriptions(page, address):
         payload = route.request.post_data_json
         if action == "state":
             route.fulfill(json=state)
+        elif action == "quality" and payload["op"] == "status":
+            route.fulfill(json={"current": {"height": 1080, "codec": "HEVC", "subtitles": "zho"},
+                                 "restore": "saved-1", "mapped": True, "reason": "已升级"})
         elif action == "discover":
             route.fulfill(json=[upcoming] if payload["q"] else [upcoming, current, tomorrow])
         else:
@@ -160,6 +163,22 @@ def check_subscriptions(page, address):
             "els => els.map(el => { const { x, width } = el.getBoundingClientRect(); return [x, width] })"
         )
         assert len(bars) == 2 and bars[0] == bars[1] and bars[0][1] > 0, bars
+    jobs["first"]["movieId"] = "episode-1"
+    page.reload()
+    button("版本与恢复").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("已核对跨剪辑对白")
+    expect(dialog).to_contain_text("内封字幕 · 中文")
+    button("恢复上一版").click()
+    button("取消").click()
+    assert not any(action == "quality" for action, _ in writes)
+    button("恢复上一版").click()
+    button("确认恢复").click()
+    expect(dialog).to_contain_text("已恢复上一版")
+    assert writes.pop() == ("quality", dict(op="restore", itemId="episode-1", tag="saved-1"))
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    del jobs["first"]["movieId"]
     page.set_viewport_size(dict(width=1440, height=850))
     history = dict(upgrade, tag="result-old", state="下载失败，保留原版", at=1, failed=True,
                    monthly=True, downloader="迅雷", transferDetail="迅雷 · 根据版权方要求，无法帮您下载")

@@ -62,6 +62,7 @@ impl DeliveryIndex {
 
 /// The host owns the database session. No credentials or connection types
 /// cross the controller boundary. The old value is the published revision.
+pub const PROGRESS_CHANGED: &str = "播放状态或文件已变化，稍后重新核对";
 pub type Persist = dyn Fn(Option<&Value>, &Value) -> Result<()> + Send + Sync;
 
 pub struct Acquisition {
@@ -220,6 +221,11 @@ impl Acquisition {
         }
         let (wake, rx) = mpsc::sync_channel(1);
         if activate {
+            if stored.is_some() {
+                crate::quality::timeline::recover(&mut state)?;
+            } else {
+                crate::remove(&mut state, "_switching");
+            }
             migration::restore(&mut state);
             if stored.as_ref() != Some(&state) {
                 persist(stored.as_ref(), &state)?;
@@ -346,7 +352,11 @@ impl Acquisition {
         if current.data == *st {
             return Ok(());
         }
-        (self.persist)(Some(&current.data), st).inspect_err(|_| self.shutdown())?;
+        (self.persist)(Some(&current.data), st).inspect_err(|e| {
+            if *e != PROGRESS_CHANGED {
+                self.shutdown()
+            }
+        })?;
         // Build and release large JSON trees outside the publication lock.
         let next = Arc::new(Revision::new(st.clone()));
         let previous = std::mem::replace(&mut *self.state.write().unwrap(), next);

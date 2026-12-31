@@ -1,4 +1,5 @@
-use super::transaction::Work;
+use super::timeline::tests::fixture as alternate_cuts;
+use super::transaction::{Work, execute};
 use super::{
     best_version, check_space, checked_sources, cleanup, command, describe, failover, finish,
     label, linked_target, plan, public, record, safe, snapshot, subtitles, target, update,
@@ -4390,5 +4391,49 @@ fn selection_precedes_more_offers_and_starts_the_empty_watch_immediately() {
             command(app, &mut st, &json!({"op":"plan","transfers":true})).unwrap()["itemId"],
             "next"
         );
+    });
+}
+
+#[test]
+fn publishes_and_restores_verified_alternate_cuts_through_the_transfer_worker() {
+    with_media(|app, root, mut item| {
+        alternate_cuts(root);
+        let path = root.join("movie/Demo.mkv");
+        let old = root.join("original.mkv");
+        fs::copy(&old, &path).unwrap();
+        merge(
+            &mut item,
+            json!({"fingerprint":fingerprint(&path),"resumeCount":1,"resumePosition":750.,
+                                "subtitleLanguage":"zh-CN","separateCut":false}),
+        );
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["remaining"] = json!(["k"]);
+        app.commit(&st).unwrap();
+        let size = fs::metadata(root.join("new.mkv")).unwrap().len();
+        with_provider(json!([release(size)]), json!([]), || {
+            let request = execute(app, &json!({"op":"advance","_movie":item})).unwrap();
+            assert_eq!(request["waiting"], true, "{request}");
+        });
+        let tag = s(&app.read()["_upgrades"]["k"]["tag"]).to_string();
+        let stage = root.join("stage").join(&tag);
+        fs::create_dir(&stage).unwrap();
+        fs::rename(root.join("new.mkv"), stage.join("Demo.2020.1080p.mkv")).unwrap();
+        with_provider(json!([]), json!([task(&tag, "stalledUP")]), || {
+            let result = execute(app, &json!({"op":"advance","_movie":item})).unwrap();
+            assert_eq!(result, json!({"changed":true,"reason":"已升级"}));
+        });
+        let installed = app.read();
+        assert_eq!(installed["_revisions"]["k"][0]["mapped"], true);
+        assert!(installed.get("_switching").is_none());
+        assert_eq!(probe(&path).unwrap()["height"], 90);
+        item["fingerprint"] = json!(fingerprint(&path));
+        item["resumePosition"] = json!(820.);
+        assert_eq!(
+            execute(app, &json!({"op":"restore","_movie":item,"tag":tag})).unwrap()["changed"],
+            true
+        );
+        assert_eq!(fs::read(&path).unwrap(), fs::read(&old).unwrap());
+        assert!(app.read().get("_switching").is_none());
     });
 }

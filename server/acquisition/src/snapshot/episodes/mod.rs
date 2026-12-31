@@ -29,12 +29,22 @@ pub(super) fn detail(st: &Value, key: &str) -> Value {
     let mut numbers: BTreeSet<_> = (1..=total).collect();
     numbers.extend(aired.iter().chain(&have).chain(&gaps).copied());
     let mut jobs = BTreeMap::new();
-    for (tag, job) in
-        entries(&st["jobs"]).filter(|(_, j)| j["key"] == key && j["kind"] == show["kind"])
-    {
+    for (tag, job) in entries(&st["jobs"]).filter(|(_, j)| {
+        j["key"] == key && (j["kind"] == show["kind"] || anime && j.get("kind").is_none())
+    }) {
         let n = num(&job["n"]);
         if n <= 0 || n > 5000 || job["tag"] != *tag {
             continue;
+        }
+        if job["_pack"].is_object() && crate::model::active(job) {
+            for ep in rows(&job["_episodes"])
+                .iter()
+                .map(num)
+                .filter(|ep| (1..=5000).contains(ep))
+            {
+                numbers.insert(ep);
+                jobs.entry(ep).or_insert(((false, 0), job));
+            }
         }
         numbers.insert(n);
         let rank = (super::receipt(st, tag, job).is_some(), num(&job["at"]));
@@ -53,8 +63,14 @@ pub(super) fn detail(st: &Value, key: &str) -> Value {
         let (status, reason) = match s(&job["state"]) {
             "完成" => ("已交付", "等待媒体库核验"),
             "异常" => ("需处理", s(&job["error"])),
-            "待核验" | "校验中" => ("校验中", "核对文件完整性"),
-            "已暂停" | "暂停" => ("已暂停", "请在下载任务中查看"),
+            "待核验" | "校验中" | "核验文件" | "checkingUP" | "checkingDL"
+            | "checkingResumeData" => ("校验中", "核对文件完整性"),
+            "等待入库" | "stalledUP" | "uploading" | "queuedUP" | "forcedUP" | "pausedUP"
+            | "stoppedUP" => ("等待入库", "尚未确认交付"),
+            "已暂停" | "暂停" | "pausedDL" | "stoppedDL" => ("已暂停", "请在下载任务中查看"),
+            "downloading" | "forcedDL" | "stalledDL" | "metaDL" | "queuedDL" | "等待下载器" => {
+                ("下载中", "等待下载完成")
+            }
             "下载中" | "提交中" | "等待下载器确认" | "等待迅雷确认" => {
                 ("下载中", s(&job["state"]))
             }
@@ -62,7 +78,20 @@ pub(super) fn detail(st: &Value, key: &str) -> Value {
             _ if rows(&show["skip"]).contains(&json!(n)) => ("已忽略", "已按订阅设置跳过"),
             _ if movie && upcoming(&show["releaseDate"]) => ("待发行", s(&show["releaseDate"])),
             _ if show["enabled"] == false => ("已暂停", "恢复订阅后继续检查"),
-            _ if !errors.is_empty() => ("检查失败", s(&errors[0])),
+            _ if !errors.is_empty() && (movie || gaps.contains(&n) || aired.is_empty()) => {
+                let message = s(&errors[0]);
+                let label = if message.contains("下载器") || message.contains("迅雷") {
+                    "下载器不可用"
+                } else if message.contains("磁盘")
+                    || message.contains("目录")
+                    || message.contains("挂载")
+                {
+                    "存储不可用"
+                } else {
+                    "来源暂不可用"
+                };
+                (label, message)
+            }
             _ if !movie && !aired.contains(&n) && !gaps.contains(&n) && !aired.is_empty() => {
                 ("未播", "尚未确认播出")
             }
@@ -80,5 +109,24 @@ pub(super) fn detail(st: &Value, key: &str) -> Value {
         .filter(|r| s(&r["reason"]).contains("特别篇"))
         .filter_map(|r| r["title"].as_str())
         .collect();
-    json!({"key":key,"episodes":episodes,"specials":specials,"retryAt":info["retryAt"],"checkedAt":info["at"]})
+    let checked = num(&info["at"]);
+    let discovery_delay = decisions
+        .iter()
+        .filter(|entry| entry["accepted"] == true)
+        .filter_map(|entry| entry["at"].as_i64())
+        .filter(|&at| at > 0 && at <= checked)
+        .max()
+        .map(|at| checked - at);
+    let next = if show["enabled"] != true || st["live"] != true {
+        None
+    } else {
+        info["retryAt"].as_i64().or_else(|| {
+            (checked > 0).then(|| checked.saturating_add(num(&st["interval"]).clamp(1, 1440) * 60))
+        })
+    };
+    json!({"key":key,"episodes":episodes,"specials":specials,"retryAt":next,"checkedAt":checked,
+        "discoveryDelay":discovery_delay,"matches":decisions.len(),"accepted":decisions.iter().filter(|r|r["accepted"]==true).count(),
+        "acquired":jobs.values().filter(|(_,j)| j["state"]=="完成").count(),
+        "canBackfill":!movie && st["live"]==true && show["enabled"]==true && errors.is_empty() &&
+            !gaps.is_empty() && crate::model::busy(st,key).is_empty() && info["backfillPending"]!=true})
 }
