@@ -10,6 +10,7 @@ struct EpisodePicker<Controls: View>: View {
   let request: (String) -> Void
   @ViewBuilder let controls: () -> Controls
   @State private var centered: String?
+  @State private var finding = false
   #if os(macOS)
     @FocusState private var focus: String?
     @State private var width: CGFloat = 200
@@ -60,6 +61,14 @@ struct EpisodePicker<Controls: View>: View {
               .foregroundStyle(.secondary)
           #endif
           Spacer()
+          Button("找集", systemImage: "magnifyingglass") { finding = true }
+            .buttonStyle(MediaButtonStyle(.inline))
+            .fixedSize()
+            .mediaSheet(isPresented: $finding) {
+              EpisodeFinder(
+                catalog: CatalogClient(client.address), current: current, episodes: episodes,
+                window: window, select: request)
+            }
           #if os(macOS)
             controls()
           #endif

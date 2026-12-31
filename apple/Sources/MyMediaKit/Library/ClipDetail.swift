@@ -120,7 +120,9 @@ struct ClipDetail: View {
         guard !marking, !resolvingEpisode, !anchor.isEmpty else { return }
         if anchor.hasPrefix("start:"), !pendingPage.isEmpty { return }
         pendingPage = anchor == item.id ? "" : anchor
-      }, controls: { EmptyView() })
+      }, controls: { EmptyView() }
+    )
+    .disabled(marking || resolvingEpisode)
   }
 
   private var hasCast: Bool {

@@ -35,16 +35,12 @@ extension EpisodeSection {
     async throws
     -> (rows: [Clip], last: Clip?)
   {
-    try await load(library: library, clip: clip) { original in
-      var request = original
-      request.episodeIndex = compact
-      request.displayOnly = request.episodeIndex
-      return try await CatalogClient(client.address).fetch(request)
-    }
+    try await load(
+      library: library, clip: clip, compact: compact, fetch: CatalogClient(client.address).fetch)
   }
 
   static func load(
-    library: String, clip: Clip,
+    library: String, clip: Clip, compact: Bool = false,
     fetch: (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse
   ) async throws -> (rows: [Clip], last: Clip?) {
     guard clip.supportsEpisodes else { return ([], nil) }
@@ -55,10 +51,14 @@ extension EpisodeSection {
     req.exactSeries = clip.series
     req.query = clip.series
     req.sort = "last_watch_desc"
+    req.episodeIndex = compact
+    req.displayOnly = compact
     var items: [Clip] = []
     var seen = Set<String>()
+    var cursors = Set<String>()
     repeat {
       try Task.checkCancellation()
+      guard cursors.insert(req.after).inserted else { throw URLError(.badServerResponse) }
       let page = try await fetch(req)
       for row in page.items where row.series == clip.series {
         guard clip.workKey.isEmpty || row.workKey.isEmpty || row.workKey == clip.workKey,
