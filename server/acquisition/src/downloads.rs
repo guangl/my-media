@@ -409,6 +409,9 @@ impl Qb {
         {
             return Err(DUPLICATE);
         }
+        if job.get("movieId").is_some() && crate::quality::failover::cooling(st, &hash, now()) {
+            return Err(crate::quality::failover::COOLING);
+        }
         if job.get("movieId").is_none() && rejected(st, key, num(&job["n"]), url, Some(&hash)) {
             return Err(DUPLICATE);
         }

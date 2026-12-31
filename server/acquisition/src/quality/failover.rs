@@ -7,7 +7,11 @@ use crate::{
     entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
 use serde_json::{Value, json};
-use std::{collections::HashSet, thread, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    thread,
+    time::Duration,
+};
 use unicode_normalization::UnicodeNormalization;
 
 fn name(title: &str) -> String {
@@ -21,25 +25,50 @@ fn name(title: &str) -> String {
         .to_lowercase()
 }
 
-// Indexers do not always supply a swarm count. Reuse local evidence for
-// the exact torrent across episode jobs, never for a whole release group.
+// An index without seed counts is common. Only a confirmed stall of the
+// same torrent can delay submission. Similar releases affect ordering only.
 pub(super) struct Availability {
-    stalled: HashSet<String>,
+    stalled: HashMap<String, i64>,
     recent: HashSet<String>,
     standby: Option<String>,
+    weak: HashSet<String>,
+    moving: HashSet<String>,
+}
+
+const STALL_COOLDOWN: i64 = 3600;
+pub(crate) const COOLING: &str = "近期停滞，等待资源恢复";
+
+// Keep the normalized title and number positions. Scope the hint to the
+// same work, never to a whole index, uploader or subtitle group.
+fn family(title: &str) -> String {
+    name(title)
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '#' } else { c })
+        .collect()
 }
 
 impl Availability {
-    pub(super) fn new(st: &Value, k: &str, time: i64) -> Self {
+    pub(super) fn for_work(st: &Value, k: &str, time: i64, reference: &Value) -> Self {
         let q = &st["_quality"];
-        let mut stalled = HashSet::new();
+        let mut stalled = HashMap::new();
         let mut recent = HashSet::new();
+        let mut failures = HashMap::<String, HashSet<&str>>::new();
+        let same_work = |item: &Value| !s(reference).is_empty() && item["ref"] == *reference;
         for (_, history) in entries(&q["rejected"]) {
             for (hash, attempt) in entries(&history["attempts"]) {
+                let at = num(&attempt["at"]);
                 if s(&attempt["reason"]).starts_with("下载停滞")
-                    && (0..86400).contains(&(time - num(&attempt["at"])))
+                    && (0..86400).contains(&(time - at))
+                    && num(&q["available"][hash]) <= at
                 {
-                    stalled.insert(hash.clone());
+                    let last = stalled.entry(hash.clone()).or_insert(at);
+                    *last = (*last).max(at);
+                    if same_work(history) {
+                        let key = family(s(&history["versions"][hash]));
+                        if !key.is_empty() {
+                            failures.entry(key).or_default().insert(hash);
+                        }
+                    }
                 }
             }
         }
@@ -48,12 +77,32 @@ impl Availability {
                 recent.insert(hash.clone());
             }
         }
+        let weak = failures
+            .into_iter()
+            .filter_map(|(key, ids)| (ids.len() >= 2).then_some(key))
+            .collect();
+        let moving = entries(&st["_upgrades"])
+            .filter(|(_, j)| {
+                same_work(j)
+                    && j["_parkedUntil"].is_null()
+                    && num(&j["speed"]) >= SLOW_RATE
+                    && j["progress"].as_f64().is_some_and(|p| p > 0.)
+            })
+            .map(|(_, j)| family(s(&j["version"]["title"])))
+            .filter(|x| !x.is_empty())
+            .collect();
         let standby = downloads::digest(s(&q["standby"][k]["_expected"]));
         Self {
             stalled,
             recent,
             standby,
+            weak,
+            moving,
         }
+    }
+
+    pub(super) fn retry_at(&self, hash: &str) -> i64 {
+        self.stalled.get(hash).map_or(0, |t| t + STALL_COOLDOWN)
     }
 
     // A URL is only a ranking hint. The submitted manifest is still
@@ -76,7 +125,7 @@ impl Availability {
         if self.standby.as_deref() == Some(hash) {
             return -1;
         }
-        if self.stalled.contains(hash)
+        if self.stalled.contains_key(hash)
             || entries(&history["attempts"]).any(|(id, attempt)| {
                 s(&attempt["reason"]).starts_with("下载停滞")
                     && num(&history["cooldown"][id]) > now()
@@ -89,9 +138,29 @@ impl Availability {
         if num(&version["seeders"]) > 0 || self.recent.contains(hash) {
             2
         } else {
-            1
+            let key = family(s(&version["title"]));
+            if self.moving.contains(&key) {
+                2
+            } else if self.weak.contains(&key) {
+                0
+            } else {
+                1
+            }
         }
     }
+}
+
+// Resolve aliases again after reading the torrent payload. A queued offer
+// can outlive a failed attempt on another episode in the same pack.
+pub(crate) fn cooling(st: &Value, hash: &str, time: i64) -> bool {
+    let q = &st["_quality"];
+    entries(&q["rejected"]).any(|(_, history)| {
+        let attempt = &history["attempts"][hash];
+        let at = num(&attempt["at"]);
+        (0..STALL_COOLDOWN).contains(&(time - at))
+            && num(&q["available"][hash]) <= at
+            && s(&attempt["reason"]).starts_with("下载停滞")
+    })
 }
 
 pub(super) fn confirmed(q: &mut Value, job: &Value) {
@@ -352,7 +421,7 @@ pub(super) fn download_failed(
         json!({"tag":format!("upgrade-{}",id()),"at":now(),"progress":0,"speed":0,"state":"等待下载器确认"}),
     );
     st["_upgrades"][k] = next;
-    st["_quality"]["retry"][k] = json!(now() + 30);
+    st["_quality"]["retry"][k] = json!(now() + 5);
     // A lost response must only lead to polling this tag, never another add.
     work.checkpoint(st)?;
     match qb.add(&st["_upgrades"][k], None, false) {
@@ -419,6 +488,44 @@ pub(super) fn discard_standby(st: &mut Value, k: &str) {
 
 const SLOW_RATE: i64 = 16 * 1024;
 const SLOW_WINDOW: i64 = 600;
+
+// An empty online swarm gets a short two-sample trial under contention.
+// Unknown availability, partial files and downloads with no backlog retain
+// their ordinary grace periods.
+pub(super) fn window_for(t: &Value, configured: i64, waiting: bool) -> i64 {
+    let normal = stall_window(t, configured);
+    if waiting
+        && t["state"] == "stalledDL"
+        && t["num_seeds"] == 0
+        && t["availability"].as_f64() == Some(0.)
+        && t["progress"].as_f64() == Some(0.)
+        && t["downloaded"] == 0
+        && t["completed"] == 0
+    {
+        normal.min(45)
+    } else {
+        normal
+    }
+}
+
+pub(super) fn next_poll(j: &Value, time: i64) -> i64 {
+    if j["_stopping"] == true {
+        return time + 3;
+    }
+    if j["_xl"].is_null() {
+        let w = &j["_watch"];
+        if w["since"].is_number() && num(&w["window"]) > 0 {
+            return (num(&w["since"]) + num(&w["window"])).clamp(time + 2, time + 30);
+        }
+        if j["progress"].as_f64() == Some(0.)
+            && num(&j["speed"]) == 0
+            && (0..120).contains(&(time - num(&j["at"])))
+        {
+            return time + 5;
+        }
+    }
+    time + 30
+}
 
 pub(super) fn stall_window(t: &Value, configured: i64) -> i64 {
     if t["progress"].as_f64() == Some(0.) && t["num_seeds"] == 0 {
@@ -501,6 +608,12 @@ pub(super) fn park(st: &mut Value, k: &str) {
     st["_quality"]["retry"][k] = json!(until);
 }
 
+pub(super) fn waiting(st: &Value, time: i64) -> bool {
+    let q = &st["_quality"];
+    entries(&q["later"])
+        .any(|(id, v)| v == true && st["_upgrades"][id].is_null() && num(&q["retry"][id]) <= time)
+}
+
 // A stop request is durable before
 // sending it, and no replacement may start until the original has stopped.
 pub(super) fn stalled(
@@ -510,8 +623,7 @@ pub(super) fn stalled(
     k: &str,
     t: &Value,
 ) -> Result<bool> {
-    let waiting =
-        entries(&st["_quality"]["later"]).any(|(id, v)| v == true && st["_upgrades"][id].is_null());
+    let waiting = waiting(st, now());
     let allow_xl = st["_quality"]["standby"][k].is_null();
     let j = &mut st["_upgrades"][k];
     let xl = j["_xl"].is_object();
@@ -524,6 +636,14 @@ pub(super) fn stalled(
     };
     if j["_stopping"] == true {
         if recovery::stopped(t) {
+            // A late piece can arrive between the stop request and its
+            // acknowledgement. Preserve it instead of rejecting the hash.
+            if !xl && j["_watch"]["point"].is_array() && j["_watch"]["point"] != recovery::point(t)
+            {
+                j["transferDetail"] = json!("暂停确认前进度已变化，保留断点");
+                park(st, k);
+                return Ok(false);
+            }
             return Ok(true);
         }
         if (!recovery::stalled(t)
@@ -545,7 +665,7 @@ pub(super) fn stalled(
     let window = if xl {
         configured
     } else {
-        stall_window(t, configured)
+        window_for(t, configured, waiting)
     };
     let slow_stop = if configured > 0 && waiting && (!xl || allow_xl && downloads::enabled()) {
         slow_due(j, t, now())
@@ -598,7 +718,7 @@ pub(super) fn stalled(
     let still_due = if slow_stop {
         slow_due(j, fresh, now())
     } else {
-        recovery::stalled(fresh) && (xl || stall_window(fresh, configured) <= window)
+        recovery::stalled(fresh) && (xl || window_for(fresh, configured, waiting) <= window)
     };
     if (!slow_stop && recovery::point(fresh) != recovery::point(t)) || !still_due {
         remove(j, "_watch");

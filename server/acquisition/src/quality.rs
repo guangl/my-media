@@ -14,6 +14,7 @@ use regex::Regex;
 use rustix::fs::statvfs;
 use serde_json::{Value, json};
 use std::{
+    cmp::Reverse,
     collections::HashSet,
     path::{Component, Path, PathBuf},
     sync::Mutex,
@@ -70,7 +71,7 @@ pub fn snapshot(st: &Value, out: &mut Value) {
     let mut upgrades: Vec<_> = entries(jobs).map(|(_, j)| public(j)).collect();
     for (k, title) in entries(&queue["manual"]).filter(|(k, _)| jobs[*k].is_null()) {
         let state = if queue["later"][k] == true {
-            "等待下载位"
+            waiting_label(queue, k)
         } else if queue["switch"][k].is_object() {
             "换源重试"
         } else {
@@ -83,7 +84,7 @@ pub fn snapshot(st: &Value, out: &mut Value) {
     let rechecking: HashSet<&str> = rows(&queue["recheck"]).iter().map(s).collect();
     for (k, _) in entries(&queue["later"]) {
         if rechecking.contains(k.as_str()) && jobs[k].is_null() && queue["manual"][k].is_null() {
-            upgrades.push(json!({"movieId":k,"title":queue["titles"][k],"at":0,"tag":format!("queued-{k}"),"state":"等待下载位","progress":0,"speed":0,"version":{"title":""}}));
+            upgrades.push(json!({"movieId":k,"title":queue["titles"][k],"at":0,"tag":format!("queued-{k}"),"state":waiting_label(queue,k),"progress":0,"speed":0,"version":{"title":""}}));
         }
     }
     upgrades.extend(
@@ -227,13 +228,42 @@ fn waiting(st: &Value) -> Vec<&str> {
     order
 }
 
+fn selection_due(job: &Value, retry: &Value) -> bool {
+    job["_xl"].is_null()
+        && job["_selectFeature"].is_object()
+        && job["_manual"] != true
+        && job["_parkedUntil"].is_null()
+        && num(retry) <= num(&job["at"])
+}
+
+fn deadline_due(job: &Value, time: i64) -> bool {
+    let watch = &job["_watch"];
+    watch["since"].is_number()
+        && num(&watch["window"]) > 0
+        && num(&watch["since"]).saturating_add(num(&watch["window"])) <= time
+}
+
 fn due_job<'a>(jobs: &'a Value, q: &Value, open: usize, time: i64) -> Option<&'a str> {
     entries(jobs)
         .filter(|(k, job)| {
             num(&q["retry"][*k]) <= time
                 && (job["_parkedUntil"].is_null() || open > 0 && num(&job["_parkedUntil"]) <= time)
         })
-        .min_by_key(|(k, job)| (job["_stopping"] != true, num(&q["retry"][*k])))
+        .min_by_key(|(k, job)| {
+            let retry = &q["retry"][*k];
+            let starting = selection_due(job, retry)
+                || job["_xl"].is_null()
+                    && !job["_watch"].is_object()
+                    && job["progress"].as_f64() == Some(0.)
+                    && num(&job["speed"]) == 0
+                    && (0..60).contains(&(time - num(&job["at"])));
+            (
+                job["_stopping"] != true,
+                !deadline_due(job, time),
+                !starting,
+                num(retry),
+            )
+        })
         .map(|(k, _)| k.as_str())
 }
 
@@ -633,7 +663,18 @@ fn lossless(v: &Value) -> bool {
         .any(|word| matches!(word, "FLAC" | "TRUEHD" | "ALAC"))
 }
 
+fn priority(v: &Value, activity: i64) -> (bool, i64, bool, bool, bool) {
+    (
+        activity != 0,
+        num(&v["height"]),
+        v["medium"] == "BDRemux",
+        v["medium"] == "蓝光",
+        activity == 2 || num(&v["seeders"]) > 0,
+    )
+}
+
 fn best_version<'a>(options: &'a [Value], current: &Value) -> Option<&'a Value> {
+    let time = now();
     options
         .iter()
         .filter(|v| {
@@ -645,11 +686,8 @@ fn best_version<'a>(options: &'a [Value], current: &Value) -> Option<&'a Value> 
         })
         .max_by_key(|v| {
             (
-                v["_activity"] != 0,
-                num(&v["height"]),
-                v["medium"] == "BDRemux",
-                v["medium"] == "蓝光",
-                v["_activity"] == 2 || num(&v["seeders"]) > 0,
+                num(&v["_retryAt"]) <= time,
+                priority(v, v["_activity"].as_i64().unwrap_or(1)),
                 !s(&v["subtitles"]).is_empty(),
                 num(&v["seeders"]).min(10),
                 num(&v["_published"]),
@@ -924,7 +962,7 @@ fn versions(
     let mut options = vec![];
     let mut records = vec![];
     let until = now() + 900;
-    let availability = failover::Availability::new(st, k, now());
+    let availability = failover::Availability::for_work(st, k, now(), &item["ref"]);
     for r in list {
         let linked = r["_linked"] == true;
         let anime = linked || show["kind"] == "anime";
@@ -1002,6 +1040,7 @@ fn versions(
         records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"season":season,"episode":episode,"episodeFile":r["episodeFile"]})));
         if automatic {
             version["_activity"] = json!(rank);
+            version["_retryAt"] = json!(availability.retry_at(&digest));
             version["_published"] = r["published"].clone();
         }
         version["choice"] = json!(choice);
@@ -1077,7 +1116,23 @@ fn fresh(choices: &[Value]) -> bool {
         .is_some_and(|choice| num(&choice["until"]) > now())
 }
 
+fn cool(st: &mut Value, k: &str, until: i64) {
+    let q = &mut st["_quality"];
+    q["later"][k] = json!(true);
+    q["retry"][k] = json!(until);
+    q["explanation"][k] = json!(failover::COOLING);
+}
+
+fn waiting_label(q: &Value, k: &str) -> &'static str {
+    if q["explanation"][k] == failover::COOLING && num(&q["retry"][k]) > now() {
+        failover::COOLING
+    } else {
+        "等待下载位"
+    }
+}
+
 enum Check {
+    Cooling(i64),
     Ready(Vec<Value>),
     Unmatched(Vec<String>, String),
     Replaced,
@@ -1106,15 +1161,28 @@ fn inspect(service: &Acquisition, st: &Value, item: &Value) -> Result<Check> {
         unresolved,
     } = versions(service, st, item, show, &current, &prior, true);
     let mut choices = Vec::new();
+    let mut retry = i64::MAX;
+    let mut seen = HashSet::new();
     while let Some(best) = best_version(&options, &current) {
+        if num(&best["_retryAt"]) > now() {
+            retry = retry.min(num(&best["_retryAt"]));
+            let key = best["choice"].clone();
+            options.retain(|v| v["choice"] != key);
+            continue;
+        }
         let key = s(&best["choice"]).to_owned();
-        if let Some((_, record)) = records.iter().find(|(id, _)| id == &key) {
+        if let Some((_, record)) = records.iter().find(|(id, _)| id == &key)
+            && failover::Availability::digest(record).is_none_or(|hash| seen.insert(hash))
+        {
             choices.push(record.clone());
         }
         if choices.len() == 4 {
             break;
         }
         options.retain(|v| v["choice"] != key);
+    }
+    if choices.is_empty() && retry != i64::MAX {
+        return Ok(Check::Cooling(retry));
     }
     if choices.is_empty() {
         let (errors, detail) = checked_sources(
@@ -1244,7 +1312,12 @@ impl Acquisition {
             st["_quality"]["retry"][k] = json!(now() + 60);
         } else {
             match result {
+                Ok(Check::Cooling(until)) => {
+                    self.quality_ready.lock().unwrap().remove(k);
+                    cool(&mut st, k, until);
+                }
                 Ok(Check::Ready(choices)) => {
+                    remove(&mut st["_quality"]["explanation"], k);
                     st["_quality"]["later"][k] = json!(true);
                     let mut offers = self.quality_ready.lock().unwrap();
                     offers.retain(|id, v| fresh(v) && st["_quality"]["later"][id] == true);
@@ -1276,14 +1349,22 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
     if vacancies(&st["_upgrades"]) == 0 || !scheduled(st, k) || st["_quality"]["later"][k] != true {
         return Ok(json!({}));
     }
-    let Some(choices) = service.quality_ready.lock().unwrap().remove(k) else {
+    let Some(mut choices) = service.quality_ready.lock().unwrap().remove(k) else {
         return Ok(json!({}));
     };
     if !fresh(&choices) || choices[0]["movie"] != *item {
         return Ok(json!({}));
     }
     let (path, _, _) = target(item)?;
+    // Re-rank cached offers using activity received since the review.
+    let availability = failover::Availability::for_work(st, k, now(), &item["ref"]);
+    choices.sort_by_key(|v| {
+        let hash = failover::Availability::digest(v).unwrap_or_default();
+        let rank = availability.rank(&st["_quality"]["rejected"][k], &v["version"], &hash);
+        Reverse(priority(&v["version"], rank))
+    });
     let mut occupied = false;
+    let mut cooling = false;
     for choice in choices {
         reserve_space(
             path.parent().unwrap(),
@@ -1297,6 +1378,7 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
             st,
             &json!({"op":"download","choice":key,"_movie":item}),
         ) {
+            Err(failover::COOLING) => cooling = true,
             Err(downloads::IN_FLIGHT) => occupied = true,
             Err(downloads::DUPLICATE) => continue,
             Err("下载器拒绝任务") => {
@@ -1306,6 +1388,9 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
             Err(e) => return Err(e),
             Ok(_) => return Ok(json!({"waiting":true})),
         }
+    }
+    if cooling {
+        return Err(failover::COOLING);
     }
     if occupied {
         return Err(downloads::IN_FLIGHT);
@@ -1350,7 +1435,10 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     let k = s(&item["itemId"]);
     let op = s(&b["op"]);
     let (path, prior, mut show) = target(item)?;
-    let current = probe(&path)?;
+    // A receipt poll only needs the catalogue binding and file identity.
+    // Probe at review, on a possible size regression, and before verification.
+    let polling = op == "advance" && st["_upgrades"][k].is_object();
+    let current = if polling { Value::Null } else { probe(&path)? };
     let n = s(&item["episode"]).parse::<i64>().unwrap_or(1);
     let revision = rows(&st["_revisions"][k])
         .last()
@@ -1391,6 +1479,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         }
 
         let mut duplicate = false;
+        let mut cooling = false;
         while let Some(best) = best_version(&options, &current) {
             if vacancies(&st["_upgrades"]) == 0 {
                 st["_quality"]["later"][k] = json!(true);
@@ -1411,13 +1500,17 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
                     work.seal(st)?;
                     return Ok(failover::reject(st, k, "下载失败，qBittorrent 拒绝任务"));
                 }
-                Err(downloads::DUPLICATE) => {
+                Err(e @ (downloads::DUPLICATE | failover::COOLING)) => {
+                    cooling |= e == failover::COOLING;
                     duplicate = true;
                     options.retain(|v| v["choice"] != choice)
                 }
                 Err(e) => return Err(e),
                 Ok(_) => return Ok(json!({"waiting":true})),
             }
+        }
+        if cooling {
+            return Err(failover::COOLING);
         }
         let explanation = if duplicate {
             "下载器已有相同版本或清单已失效".to_owned()
@@ -1579,9 +1672,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     }
     if automatic && let Some(task) = t.as_ref() {
         if matches!(s(&task["state"]), "downloading" | "forcedDL" | "stalledDL")
-            && num(&j["version"]["height"]) > num(&current["height"])
             && num(&j["version"]["size"]) > 0
-            && num(&j["version"]["size"]) < num(&current["size"])
+            && num(&j["version"]["size"]) < num(&prior[2])
+            && num(&j["version"]["height"]) > num(&probe(&path)?["height"])
         {
             work.seal(st)?;
             return Ok(failover::reject(st, k, "核验未通过，预估总码率低于原版"));
@@ -1633,6 +1726,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         }
         return failover::download_failed(work, st, k, "下载停滞，已暂停该版本");
     }
+    if automatic && st["_upgrades"][k]["_parkedUntil"].is_number() {
+        return Ok(json!({"waiting":true}));
+    }
     if automatic
         && let Some(t) = t.as_ref()
         && downloads::selection::ready(&j, t)
@@ -1642,6 +1738,27 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
                 st["_upgrades"][k] = j.clone();
                 work.checkpoint(st)?;
                 qb.action("start", t)?;
+                // Sample the newly started receipt before yielding to more
+                // admissions. A delayed qB acknowledgement gets a fast poll.
+                let job = &mut st["_upgrades"][k];
+                if let Ok(tasks) = qb.tasks()
+                    && let Ok(Some(started)) = downloads::task(&tasks, job)
+                    && recovery::stalled(started)
+                    && qb.online()
+                {
+                    let window = failover::window_for(
+                        started,
+                        recovery::seconds("QB_STALL_SECONDS"),
+                        failover::waiting(st, now()),
+                    );
+                    let job = &mut st["_upgrades"][k];
+                    recovery::observe(job, started, window, now());
+                    if job["_watch"].is_object() {
+                        job["_watch"]["window"] = json!(window);
+                    }
+                }
+                st["_quality"]["retry"][k] = json!(now() + 3);
+                return Ok(json!({"waiting":true}));
             }
             Err(downloads::selection::INVALID) => {
                 cleanup::enqueue(st, k, true);
@@ -1655,18 +1772,14 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     }
     if j["state"] != "待核验" {
         if automatic {
-            let delay = if st["_upgrades"][k]["_stopping"] == true {
-                3
-            } else {
-                30
-            };
-            st["_quality"]["retry"][k] = json!(now() + delay);
+            st["_quality"]["retry"][k] = json!(failover::next_poll(&st["_upgrades"][k], now()));
             // An asynchronous pause acknowledgement is due before ordinary polls.
             let waiting = plan(st, &json!({}))?["itemId"].is_null();
             return Ok(json!({"waiting":waiting}));
         }
         return Err("下载尚未完成");
     }
+    let current = if polling { probe(&path)? } else { current };
     if j["_linkedBgm"].is_number() {
         let link = &j["_linkedTarget"];
         let changed = if link.is_null() {
@@ -1794,6 +1907,8 @@ fn transfer_plan(service: &Acquisition, st: &Value, plan: Value) -> Value {
     let job = &st["_upgrades"][s(&plan["itemId"])];
     if plan["due"] != true
         && job["_stopping"] != true
+        && !deadline_due(job, now())
+        && !selection_due(job, &st["_quality"]["retry"][s(&plan["itemId"])])
         && job["_parkedUntil"].is_null()
         && st["live"] == true
         && vacancies(&st["_upgrades"]) > 0
@@ -1932,6 +2047,10 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             }
             match outcome {
                 Ok(v) => Ok(v),
+                Err(failover::COOLING) if st["_upgrades"][k].is_null() => {
+                    cool(st, k, now() + 300);
+                    Ok(json!({"waiting":true}))
+                }
                 Err(RESERVED | downloads::IN_FLIGHT) if st["_upgrades"][k].is_null() => {
                     st["_quality"]["later"][k] = json!(true);
                     st["_quality"]["retry"][k] = json!(now() + 300);
