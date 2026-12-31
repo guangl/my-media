@@ -1,3 +1,4 @@
+import csv
 import json
 
 from playwright.sync_api import expect
@@ -86,14 +87,39 @@ def probe_and_versions(ui: Scenario):
     ui.click("提交深检")
     ui.check("Error")
     assert json.loads(ui.posts[-1][1])["delay"] == 60
+    due = "2026-11-20T00:00:00Z"
+    result = dict(status="done", due=due, stale=False, findings=[])
     results = [
-        dict(id="a", stale=True),
-        dict(id="b", status="done", findings=[dict(kind="音轨", at=0, offsetMs=140)] * 500),
+        dict(result, id="a", path="/剧/旧.mkv", stale=True, findings=[dict(kind="冻结", at=10)]),
+        dict(result, id="b", path="/剧/ABC.mkv", findings=[dict(kind="音轨", at=0, offsetMs=140)] * 500),
+        dict(result, id="c", path="/剧/正常.mkv"),
+        dict(result, id="d", path="/剧/失败.mkv", status="failed"),
+        dict(result, id="e", path='/剧/abc,"新".mkv',
+             findings=[dict(kind="黑屏", at=1), dict(kind="静音", at=2)]),
     ]
     plan = dict(revision=2, cron="0 3 * * *", rate=1, mibPerSecond=20)
     ui.mount("DeepChecks", props, http={base: results, base + "/schedule": plan})
     ui.click("全片深检")
-    ui.check("文件已变化", "延后140 毫秒", "仅保留前 500 个时间点")
+    ui.check("文件已变化", "延后140 毫秒", "仅保留前 500 个时间点", "待排查 4 个")
+    ui.click("展开其余 497 个片段")
+    ui.click("收起片段")
+    search = page.get_by_role("textbox", name="按文件路径搜索")
+    search.fill("正常")
+    export = page.get_by_role("button", name="导出异常 CSV")
+    expect(export).to_be_disabled()
+    search.fill("ABC")
+    ui.check("符合筛选 2 个")
+    ui.select("深检结果", "可疑片段 · 黑屏")
+    ui.check("符合筛选 1 个")
+    expect(page.get_by_text("静音 2.0 秒")).to_have_count(0)
+    with page.expect_download() as download:
+        export.click()
+    assert download.value.suggested_filename == "片屿-近期深检异常.csv"
+    with download.value.path().open(encoding="utf-8-sig", newline="") as data:
+        assert list(csv.reader(data))[1:] == [['/剧/abc,"新".mkv', "已检查", due, "黑屏", "1.0 秒", ""]]
+    search.fill("无匹配")
+    ui.check("没有符合筛选条件的深检记录")
+    expect(export).to_be_disabled()
     cpu = page.get_by_role("slider", name="调节深检 CPU 上限")
     precise = page.get_by_label("每项深检 CPU 上限（%）")
     expect(cpu).to_have_value("100")
