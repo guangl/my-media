@@ -79,6 +79,9 @@ def catalog_filters(ui: Scenario):
     assert [entry["path"] for entry in change["refreshIdentities"]] == ["demo.mkv", "second.mkv"]
     assert not box.is_checked()
 
+    combined_filters(ui, props, rpc, path)
+    saved_filters(ui, props, rpc, path)
+
     for tasks in ([], [dict(status="failed", reason="媒体目录离线")]):
         ui.mount("LibraryView", props, dict(rpc, manageTask=dict(id="scan"), listTasks=dict(tasks=tasks)))
         page.get_by_role("button", name="更多操作").click()
@@ -88,6 +91,127 @@ def catalog_filters(ui: Scenario):
             expect(page.get_by_role("alert").filter(has_text="媒体目录离线")).to_be_visible()
         else:
             page.wait_for_function("requests.filter(([k])=>k==='catalog').length>=2")
+
+
+def combined_filters(ui: Scenario, props, rpc, path):
+    page = ui.page
+    ui.mount("LibraryView", props, rpc, {path: [dict(caption="track"), dict(caption="hard")]})
+    box = page.locator('[data-item-id="a"] input')
+    box.check()
+    ui.click("组合筛选")
+    ui.select("观看状态", "未观看")
+    ui.select("分辨率", "4K 及以上")
+    assert box.is_checked() and not ui.calls("catalog")[-1]["criteria"]
+    ui.click("应用筛选")
+    expect(box).not_to_be_checked()
+    filters = [dict(key="watch", value="new"), dict(key="resolution", value="4k")]
+    assert ui.calls("catalog")[-1]["criteria"] == filters
+    page.get_by_role("button", name="常用筛选", exact=True).click()
+    ui.check("未观看 · 4K 及以上")
+    page.get_by_label("筛选名称").fill("周末电影")
+    ui.click("保存")
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="移除条件“未观看”").click()
+    assert ui.calls("catalog")[-1]["criteria"] == filters[1:]
+    ui.click("组合筛选")
+    ui.click("重置条件")
+    ui.click("应用筛选")
+    expect(page.get_by_role("group", name="已应用的组合筛选")).to_have_count(0)
+    page.get_by_role("button", name="常用筛选", exact=True).click()
+    page.get_by_role("button", name="应用“周末电影”").click()
+    ui.click("片库盘点")
+    ui.check("筛选范围 · 未观看 · 4K 及以上")
+    ui.click("开始盘点")
+    page.get_by_role("button", name="导出 CSV").wait_for()
+    assert [r["criteria"] for r in ui.calls("catalog") if r.get("displayOnly")] == [filters]
+    page.get_by_label("关闭盘点").click()
+    page.get_by_role("button", name="常用筛选", exact=True).click()
+    page.get_by_role("button", name="删除“周末电影”").click()
+    ui.click("确认删除")
+    ui.check("已删除常用筛选。")
+
+
+def saved_filters(ui: Scenario, props, rpc, path):
+    page = ui.page
+    http = {path: [dict(caption="track"), dict(caption="hard")]}
+    ui.mount("LibraryView", props, rpc, http)
+    search = page.get_by_role("textbox", name="查找", exact=True)
+    open_filters = page.get_by_role("button", name="常用筛选", exact=True)
+    dialog = page.get_by_role("dialog", name="常用筛选")
+    name = dialog.get_by_label("筛选名称")
+    box = page.locator('[data-item-id="a"] input')
+    ui.select("中文字幕", "可切换中文")
+    ui.select("排序方式", "文件最大")
+    box.check()
+    search.fill("  星河  ")
+    open_filters.click()
+    ui.check("「星河」 · 可切换中文 · 文件最大")
+    name.fill("  大文件  ")
+    assert box.is_checked() and all(request["query"] == "" for request in ui.calls("catalog"))
+    ui.click("保存并查询")
+    dialog.wait_for(state="detached")
+    expect(search).to_have_value("星河")
+    expect(box).not_to_be_checked()
+    assert ui.calls("catalog")[-1]["query"] == "星河"
+
+    # Scope presets to the library view, including after a full reload.
+    ui.reload()
+    ui.mount("LibraryView", dict(props, files=False), rpc, http)
+    open_filters.click()
+    expect(dialog.get_by_text("大文件", exact=True)).to_have_count(0)
+    page.keyboard.press("Escape")
+    dialog.wait_for(state="detached")
+    ui.select("作品范围", "缺集")
+    open_filters.click()
+    name.fill("未齐")
+    ui.click("保存")
+    ui.check("已保存当前筛选。")
+    page.keyboard.press("Escape")
+    dialog.wait_for(state="detached")
+    ui.select("作品范围", "全部作品")
+    open_filters.click()
+    dialog.get_by_role("button", name="应用“未齐”").click()
+    expect(page.get_by_role("combobox", name="作品范围")).to_have_value("缺集")
+
+    ui.mount("LibraryView", props, rpc, http)
+    search.fill("草稿")
+    box.check()
+    open_filters.click()
+    name.fill("大文件")
+    expect(dialog.get_by_role("alert")).to_contain_text("已有同名筛选")
+    dialog.get_by_role("button", name="应用“大文件”").click()
+    expect(search).to_have_value("星河")
+    expect(box).not_to_be_checked()
+    request = ui.calls("catalog")[-1]
+    assert (request["sort"], request["criteria"]) == ("size_desc", [dict(key="chinese", value="track")])
+    open_filters.click()
+    delete = dialog.get_by_role("button", name="删除“大文件”")
+    delete.click()
+    ui.click("取消")
+    delete.click()
+    ui.click("确认删除")
+    expect(delete).to_have_count(0)
+    ui.check("已删除常用筛选。")
+
+    # A preset created elsewhere while this dialog was open must survive.
+    key = "mymedia:filters:v1:a:anime:文件"
+    entry = dict(name="共享", query="其他条件", caption="", missingOnly=False, sort="added_desc")
+    page.evaluate("([key, value]) => localStorage.setItem(key, JSON.stringify([value]))", [key, entry])
+    name.fill("共享")
+    ui.click("保存")
+    expect(dialog.get_by_role("alert")).to_contain_text("已有同名筛选")
+    assert page.evaluate("key => JSON.parse(localStorage.getItem(key))", key) == [entry]
+    name.fill("离线")
+    page.evaluate("""() => {
+      window.originalSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+    }""")
+    try:
+        ui.click("保存")
+        expect(dialog.get_by_role("alert")).to_contain_text("未能更新常用筛选")
+    finally:
+        page.evaluate("() => { Storage.prototype.setItem = window.originalSet; delete window.originalSet; }")
+        page.evaluate("key => localStorage.removeItem(key)", key)
 
 
 def scan_rules(ui: Scenario):

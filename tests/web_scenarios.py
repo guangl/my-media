@@ -5,7 +5,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from web_views import catalog, files, media, overview, setup, tasks
+from web_views import catalog, files, inventory, media, overview, setup, tasks
 from web_views.harness import Scenario
 
 CASES = (
@@ -16,6 +16,7 @@ CASES = (
     catalog.catalog_edit,
     catalog.catalog_detail_actions,
     catalog.catalog_filters,
+    inventory.catalog_inventory,
     catalog.catalog_specials,
     catalog.files_and_reloads,
     files.pending_file_operation,

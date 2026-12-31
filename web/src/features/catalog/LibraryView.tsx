@@ -1,5 +1,6 @@
 import { EmptyState } from "../ui/EmptyState";
 import { postJson } from "../../api/management";
+import { Inventory } from "./inventory/Inventory";
 import { CatalogFilters } from "./CatalogFilters";
 import { useCatalogSelection } from "./useCatalogSelection";
 import type { CatalogPosition } from "./useCatalogSelection";
@@ -79,6 +80,7 @@ export function LibraryView({
     lib.kind === "movie" &&
     !catalog.query &&
     !catalog.caption &&
+    !catalog.active.length &&
     !!sets.query.data?.groups.some((g) => !g.hidden && !g.id.startsWith("av:"));
   const merged = !!(canMerge && (sets.mergeOverride ?? sets.query.data?.collapsed));
   const wall = useMemo(
@@ -142,6 +144,26 @@ export function LibraryView({
             </h2>
           )}
           <Group gap={6}>
+            {!local && (
+              <Inventory
+                key={JSON.stringify(key)}
+                library={lib}
+                selection={selection}
+                query={catalog.query}
+                criteria={catalog.criteria}
+                literalSearch={first?.literalSearch}
+                context={[
+                  work?.title,
+                  work && season && (season === "0" ? "特别篇" : "第 " + season + " 季"),
+                  grouped && catalog.missingOnly && "缺集作品",
+                  ...catalog.active.map(({ label }) => label),
+                  catalog.captionChoices.find((item) => item.value === catalog.caption)?.label,
+                  catalog.query && "“" + catalog.query + "”",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
+            )}
             {canMerge && (
               <Button
                 variant="subtle"
@@ -180,7 +202,6 @@ export function LibraryView({
         <CatalogFilters
           catalog={catalog}
           table={table}
-          work={!!work}
           local={local}
           scanTip={scanTip}
           busy={busy}

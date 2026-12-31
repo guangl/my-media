@@ -36,9 +36,15 @@ window.mount = (name, props, replies) => {
       api.watchTasks = (_, { signal }) => taskStream(reply, signal);
       continue;
     }
-    api[method] = async (input) => {
+    api[method] = async (input, options) => {
       window.requests.push([method, input]);
       if (reply === null) throw new Error("服务不可用");
+      if (method === "catalog" && input.displayOnly && reply.holdInventory) {
+        await new Promise((resolve) => {
+          options.signal.addEventListener("abort", resolve, { once: true });
+        });
+        window.requests.push(["inventoryAborted", input]);
+      }
       return reply;
     };
   }

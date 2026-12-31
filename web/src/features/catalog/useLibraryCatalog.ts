@@ -3,6 +3,9 @@ import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { readJson } from "../../api/management";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+import { activeCriteria } from "./criteria/model";
+import type { Criteria } from "./criteria/model";
+import { captions, filterScope } from "./savedFilters/model";
 import { mergeCatalogPages } from "./catalogRowsState";
 
 const emptyPage: CatalogItem[] = [];
@@ -14,6 +17,8 @@ export function useLibraryCatalog(
   files: boolean,
 ) {
   const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<Criteria>({});
+  const active = activeCriteria(filters);
   const [caption, setCaption] = useState("");
   const [missingOnly, setMissingOnly] = useState(false);
   const episodic = ["anime", "series", "documentary"].includes(lib.kind);
@@ -21,7 +26,24 @@ export function useLibraryCatalog(
   const grouped = view === "works" && !work;
   const [order, setOrder] = useState("");
   const sort = order || (work ? "episode_asc" : "pinyin_asc");
-  const key = [lib.id, view, work?.workKey, season, grouped && missingOnly, query, sort, caption];
+  const key = [
+    lib.id,
+    view,
+    work?.workKey,
+    season,
+    grouped && missingOnly,
+    query,
+    sort,
+    caption,
+    filters,
+  ];
+  const criteria = [
+    ...(grouped && missingOnly ? [{ key: "gaps", value: "yes" }] : []),
+    ...(caption ? [{ key: "chinese", value: caption }] : []),
+    ...(work ? [{ key: "workKey", value: work.workKey }] : []),
+    ...(work && season ? [{ key: "season", value: season }] : []),
+    ...active.map(({ key, value }) => ({ key, value })),
+  ];
   const data = useInfiniteQuery({
     queryKey: ["catalog", ...key],
     initialPageParam: "",
@@ -34,12 +56,7 @@ export function useLibraryCatalog(
           query,
           searchGroup: grouped ? "series" : "",
           sort: grouped ? "" : sort,
-          criteria: [
-            ...(grouped && missingOnly ? [{ key: "gaps", value: "yes" }] : []),
-            ...(caption ? [{ key: "chinese", value: caption }] : []),
-            ...(work ? [{ key: "workKey", value: work.workKey }] : []),
-            ...(work && season ? [{ key: "season", value: season }] : []),
-          ],
+          criteria,
         },
         { signal },
       ),
@@ -65,12 +82,7 @@ export function useLibraryCatalog(
     },
   });
   const available = options.data;
-  const captionChoices = [
-    { value: "track", label: "可切换中文" },
-    { value: "hard", label: "仅中文硬字幕" },
-    { value: "no", label: "缺中文字幕" },
-    { value: "unknown", label: "尚未检出中文" },
-  ].filter(
+  const captionChoices = captions.filter(
     ({ value }) =>
       value === caption ||
       options.isError ||
@@ -83,6 +95,11 @@ export function useLibraryCatalog(
   );
   return {
     items,
+    criteria,
+    filters,
+    active,
+    setFilters,
+    filterScope: filterScope(lib, grouped, !!work),
     view,
     grouped,
     first,
