@@ -1,7 +1,8 @@
 use super::super::Item;
 use super::{changed, failed};
 use crate::infrastructure::db::{Result, invalid};
-use media_organizer_core::naming;
+use media_organizer_core::{identify::identify, naming};
+use metadata_providers::av::filename::{preserved, private_flat_stem, private_organized_stem};
 
 use std::{
     fs,
@@ -16,6 +17,26 @@ pub(crate) fn validate_template(naming: &str) -> Result<()> {
     naming::validate_template(naming).map_err(invalid)
 }
 
+// The scanner preserves an existing series across a move. Recognize both
+// watermark removal and its undo, using the same title parser as the scanner.
+pub(in crate::ingestion::files) fn watermark_titles(
+    old: &Path,
+    new: &Path,
+) -> Option<(String, String)> {
+    let from = old.file_stem()?.to_str()?;
+    let to = new.file_stem()?.to_str()?;
+    let cleans = |a: &str, b: &str| {
+        a.contains('@') && (private_flat_stem(a) == b || private_organized_stem(a) == b)
+    };
+    if from == to || !(cleans(from, to) || cleans(to, from)) {
+        return None;
+    }
+    Some((
+        identify(old, old.parent()?, "movie").0,
+        identify(new, new.parent()?, "movie").0,
+    ))
+}
+
 pub(in crate::ingestion::files) fn destination(
     item: &Item,
     dir: &Path,
@@ -23,7 +44,7 @@ pub(in crate::ingestion::files) fn destination(
 ) -> Result<PathBuf> {
     let release = release(item, intake)?;
     let relative = naming::library_destination(release, intake, item.preserve_stem, |incoming| {
-        metadata_providers::av::filename::preserved(&item.path, incoming)
+        preserved(&item.path, incoming)
     })
     .map_err(invalid)?;
     Ok(dir.join(relative))

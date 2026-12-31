@@ -2,8 +2,11 @@ use super::{
     Action, Item, Plan,
     deep::cpu_pause,
     disk::{
-        apply, check_plan, companions::extracted, intake, naming::destination, plan,
-        retire_delivery, validate_template,
+        apply, check_plan,
+        companions::extracted,
+        intake,
+        naming::{destination, watermark_titles},
+        plan, retire_delivery, validate_template,
     },
     duplicates::hash_contents,
     space::exclusive,
@@ -464,6 +467,40 @@ fn arrival(root: &Path, name: &str) -> Item {
     let mut item = film(root, name);
     item.naming = "{flat}{title}".into();
     item
+}
+
+#[test]
+fn private_domain_cleanup_matches_manual_moves_and_carries_subtitles() {
+    in_library(|root| {
+        let name = "4k688.com@MIDA-886.mp4";
+        let source = root.join(name);
+        let target = root.join("MIDA-886.mp4");
+        fs::write(&source, "video").unwrap();
+        fs::write(source.with_extension("zh.srt"), "subtitle").unwrap();
+        let movie = || {
+            let mut item = arrival(root, name);
+            item.preserve_stem = true;
+            item.episode.clear();
+            item.season.clear();
+            item
+        };
+        for files in [
+            intake(vec![movie()], 0).unwrap(),
+            plan(vec![movie()], Action::Move, 0, &Default::default()).unwrap(),
+        ] {
+            let targets: HashSet<_> = files.into_iter().map(|f| f.target.unwrap()).collect();
+            assert_eq!(
+                targets,
+                HashSet::from([target.clone(), target.with_extension("zh.srt")])
+            );
+        }
+        let (before, after) = watermark_titles(&source, &target).unwrap();
+        assert_eq!(before, "4k688 com@MIDA-886");
+        assert_eq!(after, "MIDA-886");
+        assert_eq!(watermark_titles(&target, &source), Some((after, before)));
+        assert!(watermark_titles(&source, &root.join("Other.mp4")).is_none());
+        assert!(watermark_titles(&source, &source).is_none());
+    });
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::{
 };
 use diesel::{
     sql_query,
-    sql_types::{Array, Bool, Text},
+    sql_types::{Array, Bool, Nullable, Text},
 };
 use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
 pub(crate) use media_organizer_core::disk::Action;
@@ -591,6 +591,8 @@ async fn run(
                 .and_then(|root| crate::metadata::tmdb_hint(&old, root))
                 .unwrap_or("");
             let new = result.path.to_string_lossy().into_owned();
+            let (old_title, new_title) =
+                disk::naming::watermark_titles(&f.path, &result.path).unzip();
             let root = plan
                 .roots
                 .iter()
@@ -614,6 +616,8 @@ async fn run(
                // exact file version, preserving pauses, cancellations and digests.
                sql_query("WITH moved AS (
                   UPDATE mymedia.catalog_item SET root=$3,revision=revision+1,claim=NULL,fingerprint=$4,
+                    series=CASE WHEN provider='av' AND series=$7 AND NOT ('series'=ANY(locked))
+                                THEN $8 ELSE series END,
                     meta_tmdb_hint=coalesce(nullif($5,''),meta_tmdb_hint)
                   WHERE library_id=$1::uuid AND path=$2 RETURNING id,fingerprint
                 ), identified AS (
@@ -626,7 +630,8 @@ async fn run(
                 FROM moved m WHERE j.item_id=m.id AND j.version=$6")
                 .bind::<Text,_>(id).bind::<Text,_>(&new).bind::<Text,_>(root)
                 .bind::<Text,_>(format!("{}:{}",result.stamp,fp.rsplit(':').next().unwrap_or("0")))
-                .bind::<Text,_>(hint).bind::<Text,_>(&fp).execute(conn).await?;
+                .bind::<Text,_>(hint).bind::<Text,_>(&fp)
+                .bind::<Nullable<Text>,_>(old_title).bind::<Nullable<Text>,_>(new_title).execute(conn).await?;
                Ok(())
             }).await.map_err(offline)?;
         }
