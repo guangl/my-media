@@ -9,14 +9,14 @@ struct PlaylistEditor: View {
   @Binding private var changed: Bool
   private let finish: ((Playlist?) -> Void)?
   #if os(macOS)
-    @State private var lookup: [String: Clip] = [:]
-    @State private var loading = true
     @State private var deleting = false
     @State private var selecting = false
-    @State private var adding = false
   #endif
+  @State private var lookup: [String: Clip] = [:]
+  @State private var loading = true
+  @State private var adding = false
+  @State private var order = PlaylistOrder()
   @State private var draft: Playlist
-  @State var clips: [Clip] = []
   @State private var marked = Set<String>()
   @Environment(\.dismiss) private var dismiss
 
@@ -38,10 +38,11 @@ struct PlaylistEditor: View {
 
   var body: some View {
     #if os(macOS)
-      desktop
+      desktop.task { await load() }
     #else
       NavigationStack {
         fields.navigationTitle(title)
+          .navigationBarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
             ToolbarItem(placement: .automatic) { EditButton() }
@@ -50,6 +51,80 @@ struct PlaylistEditor: View {
             }
           }
       }.frame(minWidth: 300, minHeight: 380).mediaPanelTheme()
+        .task { await load() }
+        .mediaSheet(isPresented: $adding) {
+          NavigationStack {
+            search.navigationTitle("添加影片")
+              .navigationBarTitleDisplayMode(.inline)
+              .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                  Button("完成") { adding = false }
+                }
+              }
+          }
+        }
+    #endif
+  }
+
+  private func load() async {
+    let loaded = await store.available(original.items)
+    guard !Task.isCancelled else { return }
+    let remaining = Set(draft.items)
+    lookup.merge(
+      loaded.lazy.filter { remaining.contains($0.id) }.map { ($0.id, $0) },
+      uniquingKeysWith: { first, _ in first })
+    loading = false
+  }
+
+  private var search: some View {
+    PlaylistSearch(store: store, included: Set(draft.items)) { clip in
+      if draft.addPlayable(clip) { lookup[clip.id] = clip }
+    }
+  }
+
+  private var orderMenu: some View {
+    Menu {
+      Section {
+        Button("按片名和季集排序", systemImage: "textformat.abc") {
+          order.apply(.title, to: &draft, clips: lookup)
+        }
+        Button("未看优先", systemImage: "eye.slash") {
+          order.apply(.unwatched, to: &draft, clips: lookup)
+        }
+      } header: {
+        Text(loading ? "正在加载影片…" : "仅调整已加载的影片")
+      }.disabled(loading || lookup.count < 2)
+      Button("反转顺序", systemImage: "arrow.up.arrow.down") {
+        order.apply(.reverse, to: &draft, clips: lookup)
+      }
+      Divider()
+      Button("撤销上次排序", systemImage: "arrow.uturn.backward") {
+        order.undo(in: &draft)
+      }.disabled(order.previous == nil)
+      if original.items.count > 1 {
+        Button("恢复原有影片顺序", systemImage: "arrow.counterclockwise") {
+          order.apply(.original(original.items), to: &draft, clips: lookup)
+        }.disabled(original.items == draft.items)
+      }
+    } label: {
+      Label("整理顺序", systemImage: "arrow.up.arrow.down")
+    }
+    .fixedSize()
+    #if os(macOS)
+      .menuStyle(.borderlessButton).menuIndicator(.hidden).help("整理顺序")
+    #endif
+  }
+
+  private func move(_ indices: IndexSet, _ target: Int) {
+    order.change(&draft) { $0.items.move(fromOffsets: indices, toOffset: target) }
+  }
+
+  private func remove(_ ids: Set<String>) {
+    draft.removeItems(ids)
+    marked.subtract(ids)
+    lookup = lookup.filter { !ids.contains($0.key) }
+    #if os(macOS)
+      if draft.items.isEmpty { selecting = false }
     #endif
   }
 
@@ -119,6 +194,7 @@ extension PlaylistEditor {
             Button("移除所选（\(marked.count)）", role: .destructive) { remove(marked) }
               .buttonStyle(MediaButtonStyle(.inline))
           }
+          if draft.items.count > 1 && !adding && !selecting { orderMenu }
           if !draft.items.isEmpty && !adding {
             Button(selecting ? "取消选择" : "选择") {
               selecting.toggle()
@@ -134,10 +210,7 @@ extension PlaylistEditor {
         }.padding(.horizontal, 24).frame(height: 38)
         Divider().padding(.horizontal, 24)
         if adding {
-          PlaylistSearch(store: store, included: Set(draft.items)) { clip in
-            lookup[clip.id] = clip
-            draft = draft.appending([clip.id])
-          }
+          search
         } else if draft.items.isEmpty {
           MediaEmptyState(
             "暂无影片", systemImage: "film", description: Text("点击“添加影片”搜索媒体库。"))
@@ -146,7 +219,7 @@ extension PlaylistEditor {
             ForEach(draft.items, id: \.self) { id in
               itemRow(id, clip: lookup[id])
                 .listRowSeparator(.hidden)
-            }.onMove { draft.items.move(fromOffsets: $0, toOffset: $1) }
+            }.onMove(perform: move)
           }.listStyle(.plain).scrollContentBackground(.hidden).padding(.horizontal, 12)
         }
         if !original.title.isEmpty {
@@ -171,12 +244,6 @@ extension PlaylistEditor {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .onChange(of: draft) { changed = draft != original }
-      .task {
-        let loaded = await store.available(original.items)
-        guard !Task.isCancelled else { return }
-        lookup.merge(loaded.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        loading = false
-      }
       .confirmationDialog(
         "删除播放列表“\(original.title)”？", isPresented: $deleting, titleVisibility: .visible
       ) {
@@ -246,10 +313,12 @@ extension PlaylistEditor {
         }
         Spacer(minLength: 0)
         Menu {
-          Button("上移", systemImage: "arrow.up") { draft.shift(id, by: -1) }.disabled(
-            id == draft.items.first)
-          Button("下移", systemImage: "arrow.down") { draft.shift(id, by: 1) }.disabled(
-            id == draft.items.last)
+          Button("上移", systemImage: "arrow.up") {
+            order.change(&draft) { $0.shift(id, by: -1) }
+          }.disabled(id == draft.items.first)
+          Button("下移", systemImage: "arrow.down") {
+            order.change(&draft) { $0.shift(id, by: 1) }
+          }.disabled(id == draft.items.last)
           Button("设为封面", systemImage: "photo") { draft.coverID = id }.disabled(clip == nil)
         } label: {
           Image(systemName: "ellipsis").frame(width: 24, height: 28)
@@ -259,13 +328,6 @@ extension PlaylistEditor {
           .buttonStyle(MediaCardButtonStyle()).labelStyle(.iconOnly).foregroundStyle(.secondary)
           .help("从播放列表移除")
       }.padding(.vertical, 7).contentShape(Rectangle())
-    }
-
-    private func remove(_ ids: Set<String>) {
-      var removed = ids
-      draft.removeSelection(&removed, clips: &clips)
-      marked.subtract(ids)
-      if draft.items.isEmpty { selecting = false }
     }
   #endif
 
@@ -278,29 +340,48 @@ extension PlaylistEditor {
           lengthWarning
           Toggle("置顶播放列表", isOn: $draft.pinned).toggleStyle(MediaSwitchStyle())
           Picker("封面", selection: $draft.coverID) {
-            Text("第一项").tag("")
-            ForEach(clips, id: \.id) { Text($0.display).tag($0.id) }
+            Text("跟随第一项").tag("")
+            ForEach(draft.items, id: \.self) { id in
+              if let clip = lookup[id] {
+                Text(clip.display).tag(id)
+              } else if id == draft.coverID {
+                Text(loading ? "正在加载…" : "影片不可用").tag(id)
+              }
+            }
+          }
+        }
+        Section {
+          HStack {
+            Button("添加影片", systemImage: "plus") { adding = true }
+              .buttonStyle(MediaButtonStyle(.inline))
+            Spacer()
+            if draft.items.count > 1 { orderMenu }
           }
         }
         if !draft.items.isEmpty {
           Section("拖动排序，点选后批量移除") {
             ForEach(draft.items, id: \.self) { id in
               Toggle(isOn: $marked.mediaChecked([id])) {
-                Text(clips.first(where: { $0.id == id })?.display ?? id)
-                  .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                  if let item = lookup[id] {
+                    Text(item.series.isEmpty ? item.display : item.series).lineLimit(2)
+                    Text(draft.subtitle(item)).font(.caption).foregroundStyle(.secondary)
+                  } else {
+                    Text(loading ? "正在加载…" : "影片不可用").foregroundStyle(.secondary)
+                    if !loading {
+                      Text(id).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                  }
+                }.frame(maxWidth: .infinity, alignment: .leading)
               }.toggleStyle(MediaCheckboxStyle())
-            }.onMove { indices, target in draft.items.move(fromOffsets: indices, toOffset: target) }
+            }.onMove(perform: move)
             if !marked.isEmpty {
               Button("移除所选（\(marked.count)）", role: .destructive) {
-                draft.removeSelection(&marked, clips: &clips)
+                remove(marked)
               }.buttonStyle(MediaButtonStyle(.inline))
             }
           }
         }
-      }.task {
-        let loaded = await store.available(draft.items)
-        let remaining = Set(draft.items)
-        clips = loaded.filter { remaining.contains($0.id) }
       }
     }
   #endif

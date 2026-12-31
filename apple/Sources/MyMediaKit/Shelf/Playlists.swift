@@ -7,11 +7,23 @@ extension Playlist {
     items.swapAt(index, index + step)
   }
 
+  @discardableResult mutating func addPlayable(_ clip: Clip) -> Bool {
+    guard clip.playable, !clip.id.isEmpty, items.count < Self.itemLimit,
+      !items.contains(clip.id)
+    else { return false }
+    items.append(clip.id)
+    return true
+  }
+
+  mutating func removeItems(_ ids: Set<String>) {
+    items.removeAll { ids.contains($0) }
+    if ids.contains(currentID) { currentID = "" }
+    if ids.contains(coverID) { coverID = "" }
+  }
+
   mutating func removeSelection(_ marked: inout Set<String>, clips: inout [Clip]) {
-    items.removeAll { marked.contains($0) }
+    removeItems(marked)
     clips.removeAll { marked.contains($0.id) }
-    if marked.contains(currentID) { currentID = "" }
-    if marked.contains(coverID) { coverID = "" }
     marked = []
   }
 
@@ -21,10 +33,13 @@ extension Playlist {
     list.items = ids
     return list
   }
+
+  static var itemLimit: Int { 5000 }
+
   var valid: Bool {
     !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !title.contains("\0") && !summary.contains("\0") && title.utf8.count <= 300
-      && summary.utf8.count <= 6000 && items.count <= 5000
+      && summary.utf8.count <= 6000 && items.count <= Self.itemLimit
   }
   func appending(_ ids: [String]) -> Self {
     var copy = self
