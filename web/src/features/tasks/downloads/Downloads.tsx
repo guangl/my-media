@@ -14,12 +14,16 @@ import { SearchField } from "../../ui/SearchField";
 import {
   actions,
   downloadFilters,
+  downloadOrders,
   downloadRows,
   downloadTimes,
+  downloadTypes,
+  progressJob,
   scanProgress,
   transferProgress,
+  transferSummary,
 } from "./model";
-import type { Download, DownloadGroup } from "./model";
+import type { Download, DownloadGroup, DownloadOrder, DownloadType } from "./model";
 import "./downloads.css";
 
 const pageSize = 20;
@@ -40,11 +44,9 @@ function DownloadRow({
   run: () => void;
 }) {
   const { job, title, group, status, detail, action } = row;
-  const upgradeId = row.type !== "画质升级" ? job?.movieId : undefined;
-  const progress =
-    job && group !== "已结束" && !job.tag?.startsWith("result-")
-      ? transferProgress(job)
-      : undefined;
+  const upgradeId = row.source !== "upgrades" ? job?.movieId : undefined;
+  const transfer = progressJob(row);
+  const progress = transfer && transferProgress(transfer);
   return (
     <article className="downloadRow" data-group={group} aria-label={title}>
       <div className="downloadInfo">
@@ -69,7 +71,7 @@ function DownloadRow({
           <small>{progress.label}</small>
           <Progress
             value={progress.value}
-            aria-label={title + (row.type === "画质升级" ? " 画质升级进度" : " 下载进度")}
+            aria-label={title + (row.source === "upgrades" ? " 画质升级进度" : " 下载进度")}
             animated={["待核验", "核验中", "正在替换"].includes(status)}
           />
         </div>
@@ -169,6 +171,8 @@ export function Downloads() {
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState<DownloadGroup>("全部");
   const [status, setStatus] = useState("");
+  const [type, setType] = useState<DownloadType>("all");
+  const [order, setOrder] = useState<DownloadOrder>("default");
   const [start, setStart] = useState(0);
   const query = useQuery({ ...subscriptionOptions, refetchInterval: 10000 });
   const data = query.data;
@@ -186,8 +190,13 @@ export function Downloads() {
   });
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
   const text = searchText(search);
-  const matches = rows.filter((row) => searchText(row.title).includes(text));
-  const { groupOptions, statusOptions, selected } = downloadFilters(matches, group, status);
+  const filtered = !!search || group !== "全部" || !!status || type !== "all";
+  const typeOptions = useMemo(() => downloadTypes(rows, type), [rows, type]);
+  const { groupOptions, statusOptions, selected } = useMemo(() => {
+    const matches = text ? rows.filter((row) => searchText(row.title).includes(text)) : rows;
+    return downloadFilters(matches, group, status, type, order);
+  }, [rows, text, group, status, type, order]);
+  const summary = useMemo(() => transferSummary(selected), [selected]);
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
   function selectGroup(next: DownloadGroup) {
     setGroup(next);
@@ -241,7 +250,7 @@ export function Downloads() {
         {mutation.data && <Notice kind="success">{mutation.data}</Notice>}
         {data && (
           <>
-            <div className="downloadFilters">
+            <div className="downloadGroupBar">
               <div className="downloadStates" role="group" aria-label="任务分组">
                 {groupOptions.map(({ value, count, label }) => (
                   <button
@@ -255,6 +264,18 @@ export function Downloads() {
                   </button>
                 ))}
               </div>
+              {selected.length > 0 && (
+                <div className="downloadSummary" role="group" aria-label="筛选结果传输概况">
+                  <span>共 {selected.length} 项</span>
+                  <span>下载中 {summary.downloading}</span>
+                  <span data-stalled={summary.stalled > 0}>停滞 {summary.stalled}</span>
+                  <span>
+                    总速率 <strong>{summary.rate}</strong>
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="downloadFilters">
               <Select<DownloadGroup>
                 className="downloadGroupPicker"
                 aria-label="任务分组"
@@ -263,7 +284,6 @@ export function Downloads() {
                 onChange={(next) => next && selectGroup(next)}
               />
               <Select
-                className="downloadStatePicker"
                 aria-label="具体状态"
                 value={status}
                 data={statusOptions}
@@ -272,15 +292,49 @@ export function Downloads() {
                   setStart(0);
                 }}
               />
-              <SearchField
-                aria-label="搜索下载任务"
-                placeholder="搜索作品"
-                value={search}
+              <Select<DownloadType>
+                aria-label="任务类型"
+                value={type}
+                data={typeOptions}
                 onChange={(next) => {
-                  setSearch(next);
+                  setType(next ?? "all");
+                  setStatus("");
                   setStart(0);
                 }}
               />
+              <Select<DownloadOrder>
+                aria-label="下载排序"
+                value={order}
+                data={downloadOrders}
+                onChange={(next) => {
+                  setOrder(next ?? "default");
+                  setStart(0);
+                }}
+              />
+              <Group className="downloadSearch" wrap="nowrap" gap="xs">
+                <SearchField
+                  flex={1}
+                  aria-label="搜索下载任务"
+                  placeholder="搜索作品"
+                  value={search}
+                  onChange={(next) => {
+                    setSearch(next);
+                    setStart(0);
+                  }}
+                />
+                {filtered && (
+                  <Button
+                    variant="subtle"
+                    onClick={() => {
+                      setSearch("");
+                      setType("all");
+                      selectGroup("全部");
+                    }}
+                  >
+                    清除筛选
+                  </Button>
+                )}
+              </Group>
             </div>
             <div className="downloadList">
               {selected.slice(offset, offset + pageSize).map((row) => (

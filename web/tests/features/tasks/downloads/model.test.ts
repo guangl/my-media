@@ -1,11 +1,15 @@
 import { expect, it } from "vitest";
 import type { Item, Job } from "../../../../src/features/subscriptions/model";
+import type { DownloadOrder } from "../../../../src/features/tasks/downloads/model";
 import {
   downloadFilters,
   downloadRows,
   downloadTimes,
+  downloadTypes,
+  progressJob,
   scanProgress,
   transferProgress,
+  transferSummary,
 } from "../../../../src/features/tasks/downloads/model";
 
 const film: Item = {
@@ -331,4 +335,133 @@ it("画质复查区分没有资源和候选不达标，保留结束状态", () =
     });
     expect(row).toMatchObject({ group: "已结束", detail: comparison });
   }
+});
+
+it("按订阅类型筛选时更新分组和状态计数，不从标题推断类型或在选项中暴露作品", () => {
+  const rows = downloadRows({
+    items: [film, { ...film, id: "private", kind: "av", title: "DEMO-123" }],
+    jobs: { unknown: { ...job, key: "gone", title: "电影" } },
+    upgrades: [{ ...job, tag: "upgrade", state: "下载中", version: { title: "4K" } }],
+  });
+  expect(downloadTypes(rows, "all").map(({ label }) => label)).toEqual([
+    "全部类型",
+    "全部订阅",
+    "订阅 · 电影",
+    "订阅 · 私密视频",
+    "画质升级",
+  ]);
+  expect(downloadFilters(rows, "全部", "", "subscriptions").selected).toHaveLength(3);
+  const { groupOptions, statusOptions, selected } = downloadFilters(rows, "未提交", "", "movie");
+  expect(groupOptions.map(({ count }) => count)).toEqual([1, 0, 0, 1, 0, 0]);
+  expect(statusOptions.at(-1)?.label).toBe("未提交 1");
+  expect(selected.map(({ id }) => id)).toEqual([film.id]);
+  expect(downloadFilters(rows, "全部", "", "av").selected[0].title).toBe("私密视频");
+  expect(downloadTypes([], "av").map(({ value }) => value)).toEqual(["all", "av"]);
+});
+
+it("只把明确标记的升级归入月检或手动检查，分组仍可区分历史失败", () => {
+  const upgrade = { ...job, state: "下载失败", version: { title: "4K" } };
+  const rows = downloadRows({
+    items: [],
+    jobs: { other: { ...job, monthly: true } },
+    upgrades: [
+      { ...upgrade, tag: "result-scan", monthly: true },
+      { ...upgrade, tag: "result-manual", monthly: false },
+      { ...upgrade, tag: "result-legacy" },
+      { ...upgrade, tag: "active", state: "下载中" },
+    ],
+  });
+  expect(downloadTypes(rows, "all").map(({ value }) => value)).toEqual([
+    "all",
+    "subscriptions",
+    "upgrades",
+    "monthly",
+    "manual",
+  ]);
+  expect(downloadFilters(rows, "全部", "", "upgrades").selected).toHaveLength(4);
+  expect(downloadFilters(rows, "全部", "", "monthly").selected.map(({ id }) => id)).toEqual([
+    "result-scan",
+  ]);
+  expect(
+    downloadFilters(rows, "历史失败", "历史 · 下载失败", "manual").selected.map(({ id }) => id),
+  ).toEqual(["result-manual"]);
+  expect(downloadFilters(rows, "进行中", "", "manual").selected).toHaveLength(0);
+});
+
+it("跨分组合并排序，不修改默认顺序，缺少时间或进度的记录始终排在最后", () => {
+  const rows = downloadRows({
+    items: [{ ...film, id: "waiting" }],
+    jobs: {
+      a: { ...job, at: 20, speed: 20, progress: 0.6 },
+      b: { ...job, at: 30, speed: 10, progress: 0.2 },
+      c: { ...job, at: 10, speed: 20, progress: 0.4 },
+      invalid: { ...job, at: 5, speed: 100, progress: NaN },
+    },
+    upgrades: [
+      {
+        ...job,
+        tag: "result-old",
+        at: 40,
+        submittedAt: 1,
+        state: "已升级",
+        progress: 1,
+        speed: 40,
+        version: { title: "4K" },
+      },
+      { ...job, tag: "queued-m", at: 0, state: "排队检查", progress: 0, version: { title: "" } },
+    ],
+  });
+  const ids = (order: DownloadOrder) =>
+    downloadFilters(rows, "全部", "", "all", order).selected.map(({ id }) => id);
+  const tail = ["invalid", "queued-m", "waiting", "result-old"];
+  expect(ids("speed")).toEqual(["a", "c", "b", ...tail]);
+  expect(ids("progress")).toEqual(["a", "c", "b", ...tail]);
+  expect(ids("remaining")).toEqual(["b", "c", "a", ...tail]);
+  expect(ids("newest")).toEqual(["result-old", "b", "a", "c", "invalid", "queued-m", "waiting"]);
+  expect(ids("oldest")).toEqual(["invalid", "c", "a", "b", "result-old", "queued-m", "waiting"]);
+  expect(ids("default")).toEqual(["b", "a", "c", ...tail]);
+  expect(progressJob(rows[4])).toBeUndefined();
+});
+
+it("汇总整个筛选结果的传输速率，暂停、停滞、核验和历史任务的旧速率不计入", () => {
+  const transfer = { ...job, speed: 524288 };
+  const rows = downloadRows({
+    items: [],
+    jobs: {
+      active: transfer,
+      forced: { ...transfer, state: "forcedDL", speed: 1048576 },
+      stalled: { ...transfer, state: "stalledDL" },
+      stopped: { ...transfer, state: "stoppedDL" },
+      checking: { ...transfer, state: "checkingDL" },
+      finished: { ...transfer, progress: 1 },
+      delivered: { ...transfer, state: "完成" },
+    },
+    upgrades: [
+      { ...transfer, tag: "upgrade", state: "下载中", version: { title: "4K" } },
+      { ...transfer, tag: "result-old", state: "下载停滞，已暂停该版本", version: { title: "4K" } },
+    ],
+  });
+  expect(transferSummary(rows)).toEqual({ downloading: 3, stalled: 1, rate: "2.00 MiB/s" });
+  expect(
+    transferSummary(downloadFilters(rows, "进行中", "下载中", "subscriptions").selected),
+  ).toEqual({
+    downloading: 1,
+    stalled: 0,
+    rate: "512 KiB/s",
+  });
+  expect(transferSummary(downloadFilters(rows, "历史失败", "").selected)).toEqual({
+    downloading: 0,
+    stalled: 0,
+    rate: "0 B/s",
+  });
+  expect(transferProgress({ ...transfer, state: "pausedDL" })?.label).toBe("30.0%");
+});
+
+it("零速仍按实际状态计数，排除非数字和负速率，统计包含第二页", () => {
+  const jobs = Object.fromEntries(
+    Array.from({ length: 22 }, (_, n) => [n, { ...job, speed: [NaN, Infinity, -20, 0][n] ?? 2 }]),
+  );
+  const rows = downloadRows({ items: [], jobs });
+  expect(transferSummary(rows)).toEqual({ downloading: 22, stalled: 0, rate: "36 B/s" });
+  expect(transferSummary([])).toEqual({ downloading: 0, stalled: 0, rate: "0 B/s" });
 });

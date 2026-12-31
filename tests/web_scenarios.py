@@ -5,7 +5,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from web_views import catalog, files, inventory, media, overview, setup, tasks
+from web_views import acquisition, catalog, files, inventory, media, overview, setup, tasks
 from web_views.harness import Scenario
 
 CASES = (
@@ -23,6 +23,8 @@ CASES = (
     files.deletion_checks,
     media.harvest,
     media.video_search,
+    acquisition.subscription_pins,
+    acquisition.download_filters,
     setup.preferences,
     setup.connection_and_schedule,
     overview.server_states,
@@ -47,7 +49,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome", headless=True)
         try:
-            ui = Scenario(browser.new_page(), assets)
+            ui = Scenario(browser.new_context().new_page(), assets)
             for case in CASES:
                 case(ui)
                 assert not ui.errors, ui.errors

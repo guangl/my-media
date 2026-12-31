@@ -84,9 +84,28 @@
   font-size: 14px;
   color: var(--muted);
 }
+.downloadGroupBar,
+.downloadSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+.downloadSummary {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.downloadSummary [data-stalled="true"] {
+  color: var(--amber);
+}
+.downloadSummary strong {
+  color: var(--ink);
+}
 .downloadFilters {
   display: grid;
-  grid-template-columns: 1fr 190px clamp(200px, 22cqi, 270px);
+  grid-template-columns: 1fr 0.9fr 0.8fr 1.8fr;
   align-items: center;
   gap: 12px;
 }
@@ -122,7 +141,7 @@
 .downloadFilters .downloadGroupPicker {
   display: none;
 }
-.downloadFilters .downloadStatePicker input {
+.downloadFilters input {
   text-overflow: ellipsis;
 }
 @media (pointer: fine) {
@@ -139,10 +158,14 @@
     gap: 16px;
   }
   .downloadFilters {
-    grid-template-columns: minmax(130px, 160px) minmax(170px, 210px) minmax(180px, 1fr);
+    grid-template-columns: 0.9fr 1.2fr 1fr 0.8fr;
   }
-  .downloadFilters .downloadStates {
+  .downloadGroupBar:has(> .downloadStates:only-child),
+  .downloadStates {
     display: none;
+  }
+  .downloadSearch {
+    grid-column: 1 / -1;
   }
   .downloadFilters .downloadGroupPicker {
     display: block;
@@ -187,12 +210,15 @@
   .scanTotals {
     grid-template-columns: 1fr 1fr 1.4fr 1fr;
   }
+}
+@container (max-width: 650px) {
   .downloadFilters {
-    grid-template-columns: 2fr 3fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
-  .downloadFilters .searchField {
-    grid-column: 1 / -1;
+  .downloadSummary {
+    width: 100%;
+    column-gap: 8px;
   }
 }
 @container (max-width: 292px) {

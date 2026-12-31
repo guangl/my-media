@@ -8,7 +8,7 @@
 }
 .subFilters {
   display: grid;
-  grid-template-columns: 1fr minmax(150px, 18%) minmax(150px, 18%);
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(130px, 15%)) auto;
   gap: 12px;
   margin: 8px 0 20px;
 }
@@ -16,6 +16,31 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 16px;
+}
+.subCard {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 138px;
+}
+.subCard:focus-within {
+  content-visibility: visible;
+}
+.subCard .subPin {
+  position: absolute;
+  right: 3px;
+  top: 6px;
+  color: var(--muted);
+}
+.subCard .subPin:is(:hover, [data-pinned="true"]) {
+  color: var(--accent);
+}
+.subCard .subPin:hover {
+  background-color: var(--accent-soft);
+}
+.subCard:has(.subPin) .subInfo > .subMeta:first-child {
+  margin-right: 32px;
 }
 .subRow {
   --tone: var(--muted);
@@ -35,8 +60,6 @@ button.subRow {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   text-align: left;
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 108px;
 }
 .subRow[data-kind="anime"] {
   --poster: var(--green);
@@ -146,7 +169,7 @@ button.subRow[aria-pressed="true"] {
 button.subRow[aria-pressed="true"] {
   background: var(--accent-soft);
 }
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .subFilters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;

@@ -171,6 +171,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 本地语音识别 | [容器构建](deploy/Dockerfile)、[复用语言检测的首段编码](deploy/whisper-reuse.patch)、[AVX2 量化矩阵乘法与注意力计算](deploy/whisper/)、[数值一致性测试](tests/whisper.cpp)、[转写与断点恢复](server/app/src/subtitles/process/transcription) |
 | 构建与发布 | [检查和交付](.github/workflows/ci.yml)、[更新记录](deploy/release.py)、[标签校验测试](tests/test_release_notes.py) |
 | Web 片库管理 | [组合条件](web/src/features/catalog/criteria)、[常用筛选](web/src/features/catalog/savedFilters)、[盘点和 CSV 导出](web/src/features/catalog/inventory)、[筛选回归](tests/web_views/catalog.py)、[导出核对](tests/web_views/inventory.py)、[使用说明](docs/服务端管理.md#片库筛选与盘点) |
+| Web 订阅与排查 | [订阅置顶与排序](web/src/features/subscriptions/pins)、[下载筛选和速率汇总](web/src/features/tasks/downloads)、[日志时间范围与翻页](web/src/features/overview/events)、[订阅与下载回归](tests/web_views/acquisition.py)、[日志回归](tests/web_views/overview.py) |
 | Web 渲染与断流 | [Profiler 环境](web/tests/profile.mjs)、[浏览器验收](tests/profile_browser.py)、[万条片库对照](tests/catalog_load.py)、[日志与会话](tests/overview_browser.py) |
 | 发布核验 | [版本与更新日志](deploy/release-metadata.py)、[标签测试](tests/release_metadata.py)、[容器验收](tests/release.py) |
 | 资料目录与平铺整理 | [资料清单](server/app/src/library/storage)、[命名](server/app/src/ingestion/files/disk/naming.rs)、[关联文件](server/app/src/ingestion/files/disk/companions.rs)、[操作计划](server/app/src/ingestion/files/disk/planning.rs)、[执行前校验](server/organizer/core/src/disk/validation.rs)、[磁盘操作](server/app/src/ingestion/files/disk/mod.rs)、[管理说明](docs/服务端管理.md)、[迁移与撤销测试](tests/file_actions.py) |

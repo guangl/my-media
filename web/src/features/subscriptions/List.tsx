@@ -1,10 +1,13 @@
 import { EmptyState } from "../ui/EmptyState";
 import { memo, useCallback, useMemo, useState } from "react";
-import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
-import { Check, RotateCcw } from "lucide-react";
+import { ActionIcon, Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
+import { Check, Pin, RotateCcw } from "lucide-react";
+import { Notice } from "../ui/Notice";
 import { SearchField } from "../ui/SearchField";
 import type { Item } from "./model";
 import { filterItems, displayTitle, subscriptionFraction, subscriptionProgress } from "./model";
+import { orderSubscriptions } from "./pins/model";
+import { usePins } from "./pins/usePins";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
 
@@ -89,23 +92,43 @@ export const RowContent = memo(function RowContent({
 const SubscriptionRow = memo(function SubscriptionRow({
   item,
   selected,
+  pinned,
+  togglePin,
   activate,
 }: {
   item: Item;
   selected?: boolean;
+  pinned: boolean;
+  togglePin: (id: string) => void;
   activate: (id: string) => void;
 }) {
   return (
-    <UnstyledButton
-      type="button"
-      className="subRow"
-      data-kind={item.kind}
-      data-state={item.status}
-      aria-pressed={selected}
-      onClick={() => activate(item.id)}
-    >
-      <RowContent item={item} selecting={selected !== undefined} />
-    </UnstyledButton>
+    <div className="subCard">
+      <UnstyledButton
+        type="button"
+        className="subRow"
+        data-kind={item.kind}
+        data-state={item.status}
+        aria-pressed={selected}
+        onClick={() => activate(item.id)}
+      >
+        <RowContent item={item} selecting={selected !== undefined} />
+      </UnstyledButton>
+      {selected === undefined && (
+        <ActionIcon
+          className="subPin"
+          variant="transparent"
+          type="button"
+          size={44}
+          aria-label={(pinned ? "取消置顶 " : "置顶 ") + item.title}
+          title={pinned ? "取消置顶" : "在此浏览器置顶"}
+          data-pinned={pinned}
+          onClick={() => togglePin(item.id)}
+        >
+          <Pin size={17} fill={pinned ? "currentColor" : "none"} aria-hidden />
+        </ActionIcon>
+      )}
+    </div>
   );
 });
 
@@ -124,7 +147,6 @@ export function List({
   hasPeople: boolean;
   items: Item[];
   selecting: boolean;
-  summary?: boolean;
   closeSelection: () => void;
   open: (id: string) => void;
   toggle: (keys: string[], enabled: boolean) => void;
@@ -133,7 +155,14 @@ export function List({
   const [status, setStatus] = useState("");
   const [text, setText] = useState("");
   const [selected, setSelected] = useState(() => new Set<string>());
-  const rows = useMemo(() => filterItems(items, text, type, status), [items, text, type, status]);
+  const { pinned, togglePin, saveFailed } = usePins(items);
+  const [onlyPinned, setOnlyPinned] = useState(false);
+  const [order, setOrder] = useState("default");
+  const filtered = !!(text || type || status || onlyPinned);
+  const rows = useMemo(
+    () => orderSubscriptions(filterItems(items, text, type, status), pinned, onlyPinned, order),
+    [items, text, type, status, pinned, onlyPinned, order],
+  );
   const missing = items.filter((item) => item.enabled && item.status === "待补齐").length;
   const keys = selected.size ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [];
   const types = useMemo(
@@ -165,16 +194,16 @@ export function List({
         <Group gap="sm">
           <h2>作品订阅</h2>
           <span className="subCount" role="status">
-            {text || type || status ? rows.length + " / " : ""}
+            {filtered ? rows.length + " / " : ""}
             {items.length} 项
           </span>
         </Group>
-        {backfill && !selecting && missing > 0 && !text && !type && !status && (
+        {backfill && !selecting && missing > 0 && !filtered && (
           <Button variant="light" disabled={busy} onClick={backfill}>
             补齐全部（{missing}）
           </Button>
         )}
-        {(text || type || status) && (
+        {filtered && (
           <Button
             variant="subtle"
             leftSection={<RotateCcw size={15} aria-hidden />}
@@ -182,6 +211,7 @@ export function List({
               setText("");
               setType("");
               setStatus("");
+              setOnlyPinned(false);
             }}
           >
             清除筛选
@@ -209,7 +239,30 @@ export function List({
           data={states}
           onChange={(v) => setStatus(v || "")}
         />
+        <Select
+          aria-label="订阅排序"
+          value={order}
+          allowDeselect={false}
+          data={[
+            { value: "default", label: "默认排序" },
+            { value: "updated", label: "最近更新" },
+            { value: "oldest", label: "最早更新" },
+            { value: "title", label: "作品名称" },
+          ]}
+          onChange={(v) => setOrder(v ?? "default")}
+        />
+        <Button
+          variant={onlyPinned ? "light" : "default"}
+          leftSection={<Pin size={16} aria-hidden />}
+          aria-pressed={onlyPinned}
+          onClick={() => setOnlyPinned(!onlyPinned)}
+        >
+          只看置顶
+        </Button>
       </div>
+      {saveFailed && (
+        <Notice kind="warning">浏览器未能保存置顶更改，离开本页后更改可能丢失。</Notice>
+      )}
       {selecting && (
         <Group py="sm">
           <Checkbox
@@ -249,6 +302,8 @@ export function List({
           <SubscriptionRow
             key={r.id}
             item={r}
+            pinned={pinned.has(r.id)}
+            togglePin={togglePin}
             selected={selecting ? selected.has(r.id) : undefined}
             activate={selecting ? select : open}
           />
@@ -256,7 +311,13 @@ export function List({
       </div>
       {!rows.length && (
         <EmptyState>
-          {items.length ? "没有符合条件的订阅" : hasPeople ? "暂无作品订阅" : "暂无订阅"}
+          {onlyPinned && items.length && !items.some((r) => pinned.has(r.id))
+            ? "还没有置顶作品。返回全部订阅后，可点击卡片上的图钉置顶。"
+            : items.length
+              ? "没有符合条件的订阅"
+              : hasPeople
+                ? "暂无作品订阅"
+                : "暂无订阅"}
         </EmptyState>
       )}
     </div>
