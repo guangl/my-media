@@ -1,0 +1,45 @@
+.viewingResults {
+  max-height: min(38dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.viewingResults > button {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.viewingResults > button + button {
+  border-top: 1px solid var(--line);
+}
+.viewingResults > button:enabled:hover {
+  background: var(--accent-soft);
+}
+.viewingResults > button:focus-visible {
+  outline-offset: -3px;
+}
+.viewingResults > button:disabled {
+  color: var(--muted);
+  cursor: default;
+  background: var(--bg);
+}
+.viewingResults img {
+  width: 54px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.viewingResults small {
+  display: block;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.viewingResults svg {
+  color: var(--accent);
+}

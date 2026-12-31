@@ -950,9 +950,9 @@ body .mantine-Modal-header {
   background: var(--surface);
 }
 
-@media (min-width: 801px) and (max-width: 1060px) {
+@media (min-width: 801px) and (max-width: 1120px) {
   nav a {
-    padding: 10px 8px;
+    padding: 10px clamp(4px, 1vw - 4px, 8px);
     gap: 5px;
     white-space: nowrap;
   }

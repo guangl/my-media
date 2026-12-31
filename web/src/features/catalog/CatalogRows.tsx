@@ -1,5 +1,5 @@
 import { codecs } from "./mediaFacts";
-import { localArtwork } from "../common/artwork";
+import { catalogThumbnail, localArtwork } from "../common/artwork";
 import { info } from "../libraries/fields";
 import { Poster } from "../common/Poster";
 import { Checkbox, UnstyledButton } from "@mantine/core";
@@ -26,11 +26,8 @@ export function usesMoviePoster(item: CatalogItem, kind: string) {
 export function catalogImage(item: CatalogItem, kind: string) {
   const privateMovie = usesNumberedJacket(item);
   const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
-  const episode = !privateMovie && !!item.episode;
   const preferred = localArtwork(artwork);
-  // A series poster is not an episode still. Only fall back to an extracted frame.
-  const thumbnail = episode && !item.thumbnail.startsWith("/images/catalog/") ? "" : item.thumbnail;
-  const fallback = (!privateMovie && thumbnail) || "/art/" + kind + ".svg";
+  const fallback = catalogThumbnail(item) || "/art/" + kind + ".svg";
   return {
     referrerPolicy: "no-referrer" as const,
     src: preferred || fallback,

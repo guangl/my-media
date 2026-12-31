@@ -1,0 +1,38 @@
+.bookmarkFilters,
+.bookmarkRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.bookmarkRow {
+  grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr) auto;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.bookmarkRow > span {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bookmarkNote {
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+@container (max-width: 42rem) {
+  .bookmarkFilters,
+  .bookmarkRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .bookmarkRow {
+    padding-block: 12px 4px;
+  }
+  .bookmarkRow > :last-child {
+    justify-self: end;
+  }
+}

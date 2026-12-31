@@ -6,6 +6,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from web_views import catalog, files, media, overview, setup, tasks
+from web_views import viewing, viewing_history, viewing_bookmarks, viewing_favorites, viewing_playlists
 from web_views.harness import Scenario
 
 CASES = (
@@ -36,6 +37,11 @@ CASES = (
     tasks.queue_paging,
     media.snapshots,
     overview.diagnostics,
+    viewing.progress,
+    viewing_history.history,
+    viewing_bookmarks.bookmarks,
+    viewing_favorites.favorites,
+    viewing_playlists.playlists,
     setup.component_gallery,
 )
 

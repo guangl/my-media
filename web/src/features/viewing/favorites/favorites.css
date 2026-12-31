@@ -1,0 +1,42 @@
+.viewFavoriteRow,
+.viewFavoriteItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.viewFavoriteRow {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 14px 0;
+}
+.viewFavoriteRow + .viewFavoriteRow {
+  border-top: 1px solid var(--line);
+}
+.viewFavoriteRow > .viewFavoriteItem {
+  flex: 1 1 16rem;
+}
+.viewFavoriteItem {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.viewFavoriteRow > .mantine-Group-root {
+  margin-inline-start: auto;
+}
+.viewFavoriteItem a:hover {
+  text-decoration: underline;
+}
+.viewFavoriteImage {
+  flex: none;
+  width: 48px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: var(--control-radius);
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.viewFavoriteItem span.viewFavoriteImage {
+  height: 48px;
+  border-radius: 50%;
+}

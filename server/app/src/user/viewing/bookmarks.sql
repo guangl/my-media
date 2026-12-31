@@ -1,5 +1,6 @@
 SELECT b.id, b.item_id AS "itemId", b.start_seconds AS start, b.end_seconds AS end, b.name, b.note,
- b.revision, coalesce(nullif(c.meta_title,''),c.series) AS title
+ b.revision, coalesce(nullif(c.meta_title,''),c.series)
+   || CASE WHEN c.episode<>'' THEN ' S'||coalesce(nullif(c.season,''),'1')||'E'||c.episode ELSE '' END AS title
 FROM mymedia.bookmark b
 JOIN mymedia.catalog_item c ON c.id=b.item_id AND NOT c.removed
 WHERE NOT b.removed AND ($1='' OR mymedia.cut_key(c.library_id,c.path,c.manual_cut)=(

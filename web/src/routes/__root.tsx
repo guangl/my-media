@@ -6,6 +6,7 @@ import {
   Clapperboard,
   CalendarDays,
   ListChecks,
+  UserRound,
   Server,
   Settings,
 } from "lucide-react";
@@ -17,6 +18,7 @@ const links = [
   ["/catalog", "入库", Clapperboard],
   ["/subscriptions", "订阅", CalendarDays],
   ["/tasks", "任务", ListChecks],
+  ["/viewing", "我的", UserRound],
   ["/settings", "设置", Settings],
 ] as const;
 function Shell() {

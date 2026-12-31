@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { AppProviders, createQueryClient } from "../src/AppProviders";
 import {
   createMemoryHistory,
@@ -38,11 +39,19 @@ window.mount = (name, props, replies) => {
     }
     api[method] = async (input) => {
       window.requests.push([method, input]);
-      if (reply === null) throw new Error("服务不可用");
-      return reply;
+      // Model pagination, revisions and recovery without an external server.
+      const queue = reply?.$queue;
+      const result = queue ? (queue.length > 1 ? queue.shift() : queue[0]) : reply;
+      if (result === null) throw new Error("服务不可用");
+      if (result?.$error) {
+        const code = result.$error === "aborted" ? Code.Aborted : Code.FailedPrecondition;
+        throw new ConnectError("已变更", code);
+      }
+      return result;
     };
   }
   const client = createQueryClient();
+  window.recheckStatus = () => client.refetchQueries({ queryKey: ["system"] });
   const done = () => client.invalidateQueries();
   const position = (...values) => window.requests.push(["position", values]);
   const routeTree = createRootRoute({
