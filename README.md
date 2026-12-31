@@ -21,6 +21,8 @@
 
 各服务包含 Cargo 工作区、Dockerfile、Protobuf 契约和测试。订阅查询服务可单独构建。主服务通过内网子服务访问外部来源，负责[字幕翻译和导出](server/app/src/subtitles/process/resolve.rs)。七个服务的接口、数据边界与升级步骤见[服务间通信](docs/服务间通信.md)。[主服务](server/acquisition/README.md)管理订阅、下载、换源和交付，调用[无状态订阅模块](server/subscriptions/README.md)查询作品和匹配资源。[重试次数和字幕输出配置](docs/服务间通信.md#独立调用与重试)可按需开启。三个应用各自执行 `bash ci/verify.sh`，独立检查行、函数、分支和登记场景的 100% 门槛。
 
+其他 Rust 项目可以用 [Git 子模块和 Cargo 路径依赖](docs/服务间通信.md#外部-rust-项目)按需接入六个仓库的八个库。参见[依赖清单](tests/fixtures/rust_modules/Cargo.toml)和[调用示例](tests/fixtures/rust_modules/src/main.rs)。
+
 ## 从哪里开始
 
 | 我想… | 从这里开始 |

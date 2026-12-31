@@ -1,0 +1,19 @@
+[package]
+name = "media-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+exclude = ["vendor"]
+
+[dependencies]
+media-organizer-core = { path = "vendor/organizer/core" }
+media-probe-core = { path = "vendor/inspector/core" }
+metadata-core = { path = "vendor/metadata/core" }
+metadata-providers = { path = "vendor/metadata/providers" }
+mymedia-subscriptions = { path = "vendor/subscriptions" }
+serde_json = "1"
+subscription-core = { path = "vendor/subscriptions/core" }
+subtitle-core = { path = "vendor/subtitles/core" }
+translation-core = { path = "vendor/translation/core" }

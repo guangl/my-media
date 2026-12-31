@@ -103,6 +103,7 @@ jobs:
           cargo fmt --manifest-path metadata/Cargo.toml --all --check
           cargo clippy --locked --manifest-path metadata/Cargo.toml --workspace --all-targets -- -D warnings
           python3 metadata/tests/portable.py
+          CARGO_TARGET_DIR="$PWD/target" python3 ../tests/rust_modules.py
           cargo clippy --locked --workspace --all-targets -- -D warnings
       # The server-web job runs the host, subtitle and translation services
       # together in tests/subtitle_fallback.py.

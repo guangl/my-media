@@ -8,6 +8,8 @@ MyMedia is a self-hosted video library for one person on a trusted home network.
 
 **Keep the server private.** There is no login or pairing. Use loopback for development. HTTPS alone does not control access. See [Security](SECURITY.md).
 
+Use [Git submodules and Cargo path dependencies](docs/服务间通信.md#外部-rust-项目) to reuse individual libraries. See the [Cargo manifest](tests/fixtures/rust_modules/Cargo.toml) and [Rust example](tests/fixtures/rust_modules/src/main.rs).
+
 ## Run locally
 
 Prepare an empty, dedicated PostgreSQL database, FFmpeg with ffprobe, stable Rust, Node 24+ and Bun 1.4.5. From the repository root run
