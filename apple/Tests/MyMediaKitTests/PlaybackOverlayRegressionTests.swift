@@ -145,7 +145,10 @@
         try await test.click(660, 295)  // 本集结束后停止
         try #require(test.window.isVisible)
         test.model.finishPlayback()
-        try await test.settle()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while (test.window.isVisible || !test.model.paused) && ContinuousClock.now < deadline {
+          try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(!test.window.isVisible && test.model.paused)
       }
 
