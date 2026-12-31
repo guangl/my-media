@@ -1,9 +1,18 @@
 //! Scalar columns owned by each acquisition record. Unknown provider
 //! attributes stay in typed property rows, including explicit nulls.
+#[cfg(test)]
+#[path = "../../../../../tests/app/subscriptions/host/store/models/tests.rs"]
+mod tests;
+
 pub(super) struct Model {
     pub name: &'static str,
     pub columns: &'static [(&'static str, &'static str, &'static str)],
 }
+
+pub(super) fn model(name: &str) -> Option<&'static Model> {
+    MODELS.iter().find(|m| m.name == name)
+}
+
 pub(super) const MODELS: &[Model] = &[
     Model {
         name: "control",

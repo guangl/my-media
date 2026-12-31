@@ -1,12 +1,7 @@
 //! Explicit ownership of collections. Keys are independent of the display
 //! title and a list position is never used as a business identifier.
-use super::models::{MODELS, Model};
 use serde_json::Value;
 use uuid::Uuid;
-
-pub(super) fn model(name: &str) -> Option<&'static Model> {
-    MODELS.iter().find(|m| m.name == name)
-}
 
 pub(super) fn child(parent: &str, key: &str) -> Option<&'static str> {
     Some(match (parent, key) {

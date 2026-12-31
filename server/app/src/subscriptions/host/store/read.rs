@@ -1,6 +1,6 @@
 //! Rehydrate typed rows inside one snapshot before any worker is admitted.
-use super::layout::{ROOT, child, identity, model};
-use super::models::MODELS;
+use super::layout::{ROOT, child, identity};
+use super::models::{MODELS, model};
 use crate::infrastructure::db::{self, Conn, ValueRow};
 use diesel::{QueryResult, result::Error::RollbackTransaction as Invalid, sql_query};
 use diesel_async::RunQueryDsl;

@@ -1,6 +1,7 @@
 //! Compute a delta against the last published revision. Rows for siblings
 //! that did not change are never deleted or rewritten.
-use super::layout::{ROOT, child, identity, model, shape};
+use super::layout::{ROOT, child, identity, shape};
+use super::models::model;
 use crate::infrastructure::db::{self, Conn};
 use diesel::QueryResult;
 use diesel_async::RunQueryDsl;
