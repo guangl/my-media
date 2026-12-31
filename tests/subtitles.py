@@ -43,6 +43,9 @@ import wave
 from pathlib import Path
 
 args = sys.argv[1:]
+reset = args[:2] == ["-mc", "0"]
+if reset:
+    args = args[2:]
 model = Path(os.environ["MYMEDIA_WHISPER_MODEL"])
 assert model.read_bytes() == b"fixture-model"
 assert args[:3] == ["-m", str(model), "-t"] and args[3] in {"2", "3", "4"}
@@ -75,6 +78,15 @@ with wave.open(str(audio), "rb") as wav:
         sys.exit(0)
     assert seconds == 14
     assert any(wav.readframes(16000))
+# Only the retry without previous text may reach the translation fixture.
+if not reset:
+    output.with_suffix(".srt").write_text("".join(
+        f"{i+1}\n00:00:{2*i:02},000 --> 00:00:{2*i+2:02},000\nLooping speech\n\n"
+        for i in range(7)
+    ))
+    model.with_name("loop").touch()
+    sys.exit(0)
+assert model.with_name("loop").exists()
 output.with_suffix(".srt").write_text(
     "1\n00:00:01,250 --> 00:00:02,500\nFixture audio\n\n"
     "2\n00:00:04,000 --> 00:00:05,000\nSecond line\n"
@@ -293,6 +305,8 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp, T
             print("Local Whisper:", [r for r in requests if isinstance(r, list) and r not in (["Hello"], ["fail"])])
         else:
             print("Whisper CLI fixture verified WAV and translated cues")
+            assert (tools / "loop").exists()
+            assert not any("Looping speech" in r for r in requests)
             assert ["Fixture audio", "Second line"] in requests
             output = managed("Speech").read_text()
             assert output.count("翻译样例") == 2 and "00:00:01,250 --> 00:00:02,500" in output

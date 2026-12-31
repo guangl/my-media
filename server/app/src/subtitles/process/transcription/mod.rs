@@ -1,6 +1,6 @@
 //! Five-minute cores with context on each side. Persist only original, local
 //! timestamps. Retrying translation must not consume a partially translated track.
-use super::{ffmpeg_at, tool};
+use super::{ffmpeg_at, repetition, tool};
 use crate::{
     infrastructure::db,
     infrastructure::resources,
@@ -39,6 +39,7 @@ async fn recognize(
     model: &str,
     dir: &Path,
     part: Segment,
+    reset_context: bool,
 ) -> Work<Vec<u8>> {
     let temp = tempfile::tempdir_in(dir).map_err(|_| "无法创建转写临时目录")?;
     let wav = temp.path().join("audio.wav");
@@ -63,7 +64,11 @@ async fn recognize(
     {
         return Err("无法提取转写音轨");
     }
-    let mut child = tool("whisper-cli")
+    let mut command = tool("whisper-cli");
+    if reset_context {
+        command.args(["-mc", "0"]);
+    }
+    let mut child = command
         .args([
             "-m",
             model,
@@ -112,6 +117,57 @@ async fn recognize(
     providers::local(&temp.path().join("transcript.srt")).await
 }
 
+// Validate the actual core after assigning the overlapping context. A failed
+// attempt must not change even the previous segment's last crossing cue.
+fn append_checked(part: Segment, data: &[u8], cues: &mut Vec<Cue>) -> Work<()> {
+    let chunk = part.parse_whisper(data)?;
+    let before = cues.len();
+    let last = cues.last().cloned();
+    part.append(cues, chunk);
+    let (prefix, incoming) = cues.split_at(before);
+    if repetition::detected(prefix, incoming.iter().map(|c| (c, c.text.as_str()))) {
+        cues.truncate(before);
+        if let Some(last) = last {
+            cues[before - 1] = last;
+        }
+        return Err(repetition::SPEECH);
+    }
+    Ok(())
+}
+
+// A known looping checkpoint goes directly to independent decoding. A new
+// loop gets one retry, and neither rejected attempt can become a checkpoint.
+async fn checked_segment<F: Future<Output = Work<Vec<u8>>>>(
+    part: Segment,
+    cues: &mut Vec<Cue>,
+    cached: Option<Vec<u8>>,
+    mut run: impl FnMut(bool) -> F,
+) -> Work<(Vec<u8>, bool)> {
+    let mut reset = false;
+    if let Some(data) = cached {
+        match append_checked(part, &data, cues) {
+            Ok(()) => return Ok((data, false)),
+            Err(repetition::SPEECH) => reset = true,
+            Err(_) => {}
+        }
+    }
+    if !reset {
+        let data = run(false).await?;
+        match append_checked(part, &data, cues) {
+            Ok(()) => return Ok((data, true)),
+            Err(repetition::SPEECH) => {}
+            Err(reason) => return Err(reason),
+        }
+    }
+    let before = cues.len();
+    let data = run(true).await?;
+    append_checked(part, &data, cues)?;
+    if cues.len() == before {
+        return Err(repetition::SPEECH);
+    }
+    Ok((data, true))
+}
+
 async fn model_version(model: &str) -> Work<String> {
     fs::metadata(model)
         .await
@@ -139,29 +195,32 @@ async fn transcribe_segments(pool: &db::Db, task: &Task) -> Work<Vec<Cue>> {
     for start in (0..total).step_by(STEP as usize) {
         let part = Segment::new(start, total);
         let path = dir.join(format!("{start}.part"));
-        let (chunk, len) = if let Some(data) = checkpoint::read(&path).await
-            && let Ok(chunk) = part.parse_whisper(&data)
-        {
-            (chunk, data.len())
-        } else {
-            task.stage(pool, &format!("本地音轨转写 {}%", part.percent(0)))
-                .await?;
-            let data = recognize(pool, task, &model, &dir, part).await?;
-            let chunk = part.parse_whisper(&data).inspect_err(|reason| {
-                tracing::warn!(item_id = %task.item_id, start, length = part.length(), reason, "invalid Whisper segment");
-            })?;
-            let len = data.len();
+        let cached = checkpoint::read(&path).await;
+        let (model_path, directory) = (model.as_str(), dir.as_path());
+        let (data, fresh) = checked_segment(part, &mut cues, cached, |reset| async move {
+            let stage = if reset {
+                tracing::warn!(item_id = %task.item_id, start, "repeated Whisper output, retrying without text context");
+                "转写对白重复，关闭文本上下文重试该分段".to_owned()
+            } else {
+                format!("本地音轨转写 {}%", part.percent(0))
+            };
+            task.stage(pool, &stage).await?;
+            recognize(pool, task, model_path, directory, part, reset).await
+        })
+        .await
+        .inspect_err(|reason| {
+            tracing::warn!(item_id = %task.item_id, start, length = part.length(), reason, "invalid Whisper segment");
+        })?;
+        bytes += data.len();
+        transcription::check_size(bytes, cues.len())?;
+        if fresh {
             if model_version(&model).await? != version {
                 return Err("转写模型已更换");
             }
             task.stage(pool, "保存转写分段").await?;
             checkpoint::save(path, data).await?;
             task.segment_saved.notify_one();
-            (chunk, len)
-        };
-        bytes += len;
-        transcription::check_size(bytes, cues.len() + chunk.len())?;
-        part.append(&mut cues, chunk);
+        }
     }
     task.stage(pool, "本地音轨转写 100%").await?;
     transcription::finish(cues)

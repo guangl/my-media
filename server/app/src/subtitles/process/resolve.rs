@@ -2,7 +2,7 @@
 use super::{
     discover,
     local::{self, Track},
-    render, timing,
+    render, repetition, timing,
     transcription::transcribe,
     translation,
 };
@@ -63,6 +63,7 @@ struct LibrarySources<'a> {
     task: &'a Task,
     inspector: &'a mut timing::Inspector,
     export_selected: bool,
+    speech_loop: bool,
 }
 impl Sources for LibrarySources<'_> {
     fn inspector(&self) -> &Inspector {
@@ -91,7 +92,9 @@ impl Sources for LibrarySources<'_> {
     }
     async fn transcribe(&mut self) -> Work<Vec<Cue>> {
         self.task.stage(self.pool, "本地音轨转写").await?;
-        transcribe(self.pool, self.task).await
+        let result = transcribe(self.pool, self.task).await;
+        self.speech_loop = matches!(result, Err(repetition::SPEECH));
+        result
     }
 }
 
@@ -113,8 +116,14 @@ pub(super) async fn produce(
         task: t,
         inspector,
         export_selected: false,
+        speech_loop: false,
     };
-    let (mut track, source) = policy.resolve(&mut sources, translation_policy(t)).await?;
+    // Automatic resolution normally folds recognizer errors into a generic
+    // tool failure. Keep this actionable diagnosis for the job history.
+    let (mut track, source) = match policy.resolve(&mut sources, translation_policy(t)).await {
+        Err(_) if sources.speech_loop => return Err(repetition::SPEECH),
+        result => result?,
+    };
     let mut reviewed = false;
     if track.needs_translation(t.private_media(), || {
         library::private_auto_captions(&t.root)

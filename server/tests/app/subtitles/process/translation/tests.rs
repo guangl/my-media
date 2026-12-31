@@ -1,7 +1,7 @@
 use super::{
     Submit, batches,
     progress::{identity, suspend, take},
-    translation_client,
+    repetition, translation_client,
 };
 use crate::infrastructure::rpc::mymedia::translation::v1::{TranslateRequest, TranslateResponse};
 use crate::{
@@ -372,4 +372,73 @@ async fn yields_after_a_validated_batch_and_resumes_without_resubmitting_it() {
 async fn subtitle_translation_reuses_the_transport_between_jobs() {
     let (left, right) = tokio::join!(translation_client(), translation_client());
     assert!(std::ptr::eq(left.unwrap(), right.unwrap()));
+}
+
+struct LoopingTranslator {
+    calls: Vec<usize>,
+    recover: bool,
+}
+
+impl Submit for LoopingTranslator {
+    async fn submit(&mut self, _: &str, request: &Request) -> Work<Result<Reply, Failure>> {
+        self.calls.push(request.texts.len());
+        let translations = if self.recover && request.texts.len() < BATCH {
+            request
+                .texts
+                .iter()
+                .map(|n| format!("不同的译文{n}"))
+                .collect()
+        } else {
+            vec!["重复的翻译".to_owned(); request.texts.len()]
+        };
+        Ok(Ok(Reply {
+            translations,
+            proofread: true,
+            retryable: None,
+        }))
+    }
+}
+
+#[tokio::test]
+async fn repeated_translations_are_split_before_they_can_poison_context() {
+    let mut service = LoopingTranslator {
+        calls: Vec::new(),
+        recover: true,
+    };
+    let mut cues = synthetic(12);
+    for cue in &mut cues {
+        cue.start *= 3;
+        cue.end *= 3;
+    }
+    batches(&mut cues, "zh", None, true, &mut service)
+        .await
+        .unwrap();
+    assert_eq!(service.calls, [12, 6, 6]);
+    assert_eq!(cues[11].text, "不同的译文12");
+}
+
+#[tokio::test]
+async fn repeated_translation_cannot_cross_a_restored_prefix() {
+    let mut service = LoopingTranslator {
+        calls: Vec::new(),
+        recover: false,
+    };
+    let mut cues = synthetic(15);
+    for cue in &mut cues {
+        cue.start *= 3;
+        cue.end *= 3;
+    }
+    let key = blake3::hash(b"repeated-translation-prefix");
+    let mut prefix = cues[..12].to_vec();
+    for cue in &mut prefix[7..] {
+        cue.text = "重复的翻译".into();
+    }
+    suspend(key, &prefix, true);
+    let err = batches(&mut cues, "zh", Some(key), true, &mut service)
+        .await
+        .unwrap_err();
+    assert_eq!(err, repetition::TRANSLATION);
+    assert_eq!(service.calls, [3, 1]);
+    assert_eq!(cues[12].text, "13");
+    let _ = take(key);
 }

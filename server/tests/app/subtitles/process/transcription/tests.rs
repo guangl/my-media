@@ -1,4 +1,4 @@
-use super::{Segment, checkpoint, whisper_percent};
+use super::{Segment, checked_segment, checkpoint, repetition, whisper_percent};
 use crate::subtitles::Task;
 use serde_json::json;
 use std::{fs, os::unix::fs::symlink};
@@ -103,4 +103,93 @@ async fn only_reuses_intact_segments_in_their_original_slot() {
             .await
             .is_err()
     );
+}
+
+fn repeated_segment() -> Vec<u8> {
+    (0..7)
+        .map(|i| {
+            format!(
+                "{}\n00:00:{:02},000 --> 00:00:{:02},000\nlooping speech\n\n",
+                i + 1,
+                i * 3,
+                i * 3 + 3
+            )
+        })
+        .collect::<String>()
+        .into_bytes()
+}
+
+#[tokio::test]
+async fn rejects_looping_checkpoints_and_retries_only_the_failed_segment() {
+    let part = Segment::new(0, 60_000);
+    let clean = b"1\n00:00:01,000 --> 00:00:02,000\nRecovered speech\n";
+    for (cached, expected, fresh) in [
+        (None, vec![false, true], true),
+        (Some(repeated_segment()), vec![true], true),
+        (Some(clean.to_vec()), vec![], false),
+    ] {
+        let mut calls = Vec::new();
+        let mut cues = Vec::new();
+        let result = checked_segment(part, &mut cues, cached, |reset| {
+            calls.push(reset);
+            async move {
+                Ok(if reset {
+                    clean.to_vec()
+                } else {
+                    repeated_segment()
+                })
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, expected);
+        assert_eq!(result, (clean.to_vec(), fresh));
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].text, "Recovered speech");
+    }
+}
+
+#[tokio::test]
+async fn persistent_or_empty_retry_cannot_replace_dialogue_with_silence() {
+    for retry in [repeated_segment(), Vec::new()] {
+        let mut calls = 0;
+        let mut cues = Vec::new();
+        let result = checked_segment(Segment::new(0, 60_000), &mut cues, None, |reset| {
+            calls += 1;
+            std::future::ready(Ok(if reset {
+                retry.clone()
+            } else {
+                repeated_segment()
+            }))
+        })
+        .await;
+        assert_eq!(result.unwrap_err(), repetition::SPEECH);
+        assert_eq!(calls, 2);
+        assert!(cues.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn detects_a_loop_across_the_core_boundary_without_mutating_the_prefix() {
+    let mut cues: Vec<_> = (0..5)
+        .map(|i| Cue {
+            start: 285_000 + i * 3000,
+            end: 288_000 + i * 3000,
+            text: "Repeated speech".into(),
+        })
+        .collect();
+    let bad = b"1\n00:00:04,000 --> 00:00:06,000\nRepeated speech\n\n2\n00:00:07,000 --> 00:00:09,000\nRepeated speech\n";
+    let result = checked_segment(
+        Segment::new(300_000, 340_000),
+        &mut cues,
+        Some(bad.to_vec()),
+        |reset| async move {
+            assert!(reset);
+            Ok(bad.to_vec())
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err(), repetition::SPEECH);
+    assert_eq!(cues.len(), 5);
+    assert_eq!(cues.last().unwrap().end, 300_000);
 }

@@ -9,6 +9,7 @@ mod discover;
 mod local;
 mod publish;
 mod render;
+pub(super) mod repetition;
 mod resolve;
 mod review;
 #[cfg(test)]

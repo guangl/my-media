@@ -1,5 +1,6 @@
 //! A batch includes only dialogue and a small amount of adjacent context.
 //! Its timestamps and order remain authoritative on this server.
+use super::repetition;
 use crate::{
     infrastructure::db,
     infrastructure::translation_client::{
@@ -17,7 +18,7 @@ use subtitle_core::{
 };
 use tokio::sync::OnceCell;
 use tokio::time::{Duration, sleep};
-use translation_core::{Batch, Batches, NEXT, Rejection, Transport};
+use translation_core::{Batches, NEXT, Rejection, Transport};
 
 mod progress;
 #[cfg(test)]
@@ -148,7 +149,16 @@ async fn batches(
             ..Request::default()
         };
         let stage = format!("翻译和校对字幕 {end}/{total}");
-        let result = send(&request, key.is_some(), window, &stage, source).await;
+        let result = window
+            .submit(&mut Submission {
+                request: &request,
+                automatic: key.is_some(),
+                stage: &stage,
+                source,
+                accepted,
+                batch,
+            })
+            .await;
         previous = request.context.take().unwrap().previous;
         let reply = match result {
             Ok(Some(reply)) => reply,
@@ -177,28 +187,13 @@ async fn batches(
 
 // None asks the caller to bisect the unmodified batch. Children never start
 // their own immediate retry loop. A timed-out POST may already have succeeded.
-async fn send(
-    request: &Request,
-    automatic: bool,
-    window: Batch,
-    stage: &str,
-    source: &mut impl Submit,
-) -> Work<Option<Reply>> {
-    window
-        .submit(&mut Submission {
-            request,
-            automatic,
-            stage,
-            source,
-        })
-        .await
-}
-
 struct Submission<'a, S> {
     request: &'a Request,
     automatic: bool,
     stage: &'a str,
     source: &'a mut S,
+    accepted: &'a [Cue],
+    batch: &'a [Cue],
 }
 
 impl<S: Submit> Transport for Submission<'_, S> {
@@ -226,6 +221,18 @@ impl<S: Submit> Transport for Submission<'_, S> {
                         retry: false,
                     },
                 )?;
+                if repetition::detected(
+                    self.accepted,
+                    self.batch
+                        .iter()
+                        .zip(reply.translations.iter().map(String::as_str)),
+                ) {
+                    return Err(Rejection {
+                        error: repetition::TRANSLATION,
+                        split: reply.retryable != Some(false),
+                        retry: false,
+                    });
+                }
                 Ok(reply)
             }
             Err(failure) => {

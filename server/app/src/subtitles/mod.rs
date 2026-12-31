@@ -223,7 +223,15 @@ impl Task {
     }
 
     async fn reschedule(&self, pool: &db::Db, error: &str) -> Result<bool> {
-        let Some((busy, detail)) = providers::recovery(self.auto_fill, self.review, error) else {
+        let recovery = match error {
+            process::repetition::SPEECH | process::repetition::TRANSLATION
+                if self.auto_fill && !self.review =>
+            {
+                Some((false, format!("{error}，稍后自动查找其他字幕")))
+            }
+            _ => providers::recovery(self.auto_fill, self.review, error),
+        };
+        let Some((busy, detail)) = recovery else {
             return Ok(false);
         };
         // A pause, replacement or locale change during the last request wins.
