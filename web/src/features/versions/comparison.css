@@ -1,0 +1,58 @@
+.versionComparison {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.versionComparison summary {
+  width: 100%;
+}
+.versionComparison summary > svg {
+  color: var(--accent);
+}
+.versionComparison[open] summary {
+  margin-bottom: 8px;
+}
+.versionComparison table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--ink);
+}
+.versionComparison th,
+.versionComparison td {
+  padding: 8px clamp(4px, 1vw, 14px);
+  overflow-wrap: anywhere;
+  text-align: start;
+  border-bottom: 1px solid var(--line);
+}
+.versionComparison thead th {
+  vertical-align: top;
+}
+.versionComparison thead th:first-child {
+  width: 18%;
+}
+.versionComparison thead span {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.versionComparison tbody th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.versionComparison [data-changed] {
+  background: var(--accent-soft);
+}
+.versionComparison [data-changed] th {
+  color: var(--accent);
+  font-weight: 650;
+}
+@media (max-width: 580px) {
+  .versionComparison thead th:first-child {
+    width: 28%;
+  }
+  .versionComparison table {
+    font-size: 13px;
+  }
+}

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from web_views import catalog, episodes, files, media, overview, setup, tasks
+from web_views import catalog, episodes, files, media, overview, setup, tasks, versions
 from web_views.harness import Scenario
 
 CASES = (
@@ -30,6 +30,7 @@ CASES = (
     media.captions,
     media.probe_and_versions,
     episodes.episode_report,
+    versions.compare_versions,
     setup.validation,
     overview.playback,
     tasks.scan_tasks,
