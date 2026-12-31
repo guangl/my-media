@@ -817,7 +817,8 @@ fn automatic_search_distinguishes_source_failures_missing_upgrades_and_contentio
 
 #[test]
 fn automatic_upgrade_submits_and_publishes_a_measured_resolution_increase() {
-    with_media(|app, root, item| {
+    with_media(|app, root, mut item| {
+        item["resumeCount"] = json!(0);
         let mut st = app.read();
         st["live"] = json!(true);
         st["_quality"]["remaining"] = json!(["k"]);
@@ -4419,6 +4420,33 @@ fn publishes_and_restores_verified_alternate_cuts_through_the_transfer_worker() 
         let stage = root.join("stage").join(&tag);
         fs::create_dir(&stage).unwrap();
         fs::rename(root.join("new.mkv"), stage.join("Demo.2020.1080p.mkv")).unwrap();
+        // Simulate the host observing a newer resume point while FFmpeg was staging.
+        let changed = |state| {
+            Acquisition::persistent(
+                "".into(),
+                Some(state),
+                Box::new(|_, st| {
+                    if st["_switching"].is_object() {
+                        Err(crate::PROGRESS_CHANGED)
+                    } else {
+                        Ok(())
+                    }
+                }),
+                |_| Ok(false),
+                true,
+            )
+            .unwrap()
+            .0
+        };
+        let busy = changed(app.read());
+        with_provider(json!([]), json!([task(&tag, "stalledUP")]), || {
+            assert_eq!(
+                execute(&busy, &json!({"op":"advance","_movie":item})),
+                Err(crate::PROGRESS_CHANGED)
+            );
+            assert!(!busy.stopping());
+            assert_eq!(fs::read(&path).unwrap(), fs::read(&old).unwrap());
+        });
         with_provider(json!([]), json!([task(&tag, "stalledUP")]), || {
             let result = execute(app, &json!({"op":"advance","_movie":item})).unwrap();
             assert_eq!(result, json!({"changed":true,"reason":"已升级"}));
@@ -4428,12 +4456,82 @@ fn publishes_and_restores_verified_alternate_cuts_through_the_transfer_worker() 
         assert!(installed.get("_switching").is_none());
         assert_eq!(probe(&path).unwrap()["height"], 90);
         item["fingerprint"] = json!(fingerprint(&path));
+        item["resumePosition"] = json!(30.);
+        let restore = || json!({"op":"restore","_movie":item,"tag":tag});
+        assert!(execute(app, &restore()).is_err());
         item["resumePosition"] = json!(820.);
+        let busy = changed(app.read());
+        assert_eq!(
+            execute(&busy, &json!({"op":"restore","_movie":item,"tag":tag})),
+            Err(crate::PROGRESS_CHANGED)
+        );
+        assert!(!busy.stopping());
         assert_eq!(
             execute(app, &json!({"op":"restore","_movie":item,"tag":tag})).unwrap()["changed"],
             true
         );
         assert_eq!(fs::read(&path).unwrap(), fs::read(&old).unwrap());
         assert!(app.read().get("_switching").is_none());
+    });
+}
+
+#[test]
+fn same_length_checks_include_the_scene_at_the_current_resume_point() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let path = root.join("old");
+    let candidate = root.join("new");
+    let needs =
+        |duration, pos| subtitles::needs_mapping(&path, &candidate, duration, duration, pos);
+    assert!(!needs(3., None));
+    assert!(!subtitles::same_scene(&path, &candidate, 3., 1.));
+    assert!(!subtitles::same_scene(&path, &candidate, 50., 60.));
+    with_env(&[("TEST_MEDIA_PATH", root.to_str().unwrap())], || {
+        tool(&root, "ffmpeg", "exit 1");
+        assert!(needs(60., None));
+        assert!(!subtitles::same_scene(&path, &candidate, 60., 20.));
+        // Keep regular 10/50/90 percent probes identical but edit the resume scene.
+        tool(
+            &root,
+            "ffmpeg",
+            r#"case "$*" in
+            *"-ss 18 "*"/new "*) /bin/dd if=/dev/zero bs=16000 count=1 ;;
+            *) printf '%16000s' x ;;
+        esac"#,
+        );
+        assert!(!needs(60., None));
+        assert!(!needs(60., Some(0.)));
+        assert!(!needs(60., Some(25.)));
+        assert!(needs(60., Some(20.)));
+    });
+}
+
+#[test]
+fn recovers_a_failed_install_and_refuses_an_unrelated_revision_chain() {
+    with_media(|app, root, item| {
+        let mut st = app.read();
+        let path = root.join("movie/Demo.mkv");
+        let id = identity(&path).unwrap();
+        record(&mut st, "k", &id, id.clone(), "untracked", None);
+        st["_revisions"]["k"] = json!([{"current":[1,2,3,4]},{"original":[5,6,7,8]}]);
+        record(&mut st, "k", &id, id.clone(), "unrelated", None);
+        assert_eq!(st["_revisions"]["k"][0]["current"], json!([1, 2, 3, 4]));
+        st["_quality"]["recent"] = json!([{"movieId":"k","state":"已保留原版"}]);
+        assert_eq!(
+            run(app, &mut st, &item, "status", "").unwrap()["reason"],
+            "已保留原版"
+        );
+        st["live"] = json!(true);
+        st["_quality"]["remaining"] = json!(["k"]);
+        st["_switching"] = json!({"itemId":"k","path":path,"prior":id,"next":[0,1,2,3]});
+        app.commit(&st).unwrap();
+        let req = json!({"op":"advance","_movie":{"itemId":"k"}});
+        assert!(execute(app, &req).is_err());
+        assert!(app.read().get("_switching").is_none());
+        assert!(!app.stopping());
+        st["_switching"]["prior"] = json!([1, 2, 3, 4]);
+        app.commit(&st).unwrap();
+        assert!(execute(app, &req).is_err());
+        assert!(app.stopping());
     });
 }

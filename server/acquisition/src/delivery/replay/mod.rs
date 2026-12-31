@@ -40,7 +40,11 @@ pub(super) fn bind(file: &File, job: &Value, source: &Value) -> Result<()> {
 }
 
 pub(super) fn confirm(job: &Value, src: &Value, path: &Path) -> Result<Value> {
-    let target = identity(path)?;
+    verify_target(job, src, path, identity(path)?)
+}
+
+// Check the same inode on both sides of the extended-attribute read.
+pub(super) fn verify_target(job: &Value, src: &Value, path: &Path, target: Value) -> Result<Value> {
     let expected = stamp(job, src, &target).ok_or(CONFLICT)?;
     let mut data = [0; 384];
     let n = getxattr(path, KEY, &mut data[..]).map_err(|_| CONFLICT)?;

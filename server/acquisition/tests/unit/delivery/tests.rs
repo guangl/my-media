@@ -203,8 +203,16 @@ fn other_libraries_scan_title_variants_and_reject_unrelated_entries() {
         let series = json!({"kind":"series","title":"Ocean","season":1,"ref":"tmdb:123"});
         write(&base.join("series/Ocean (2019)/Ocean S01E02.mkv"), 1);
         write(&base.join("series/Other/Ocean S01E03.mkv"), 1);
+        write(&base.join("series/Ocean/Ocean S01E04.mkv"), 1);
         let have = inventory(&series).unwrap();
+        assert!(have.contains(&4));
         assert!(!have.contains(&3));
+        let movie = json!({"kind":"movie","title":"Ocean","year":2025,"ref":"tmdb:123"});
+        write(&base.join("movie/Other/Ocean.2025.mkv"), 1);
+        write(&base.join("movie/Ocean (2019)/Ocean.2019.mkv"), 1);
+        assert!(inventory(&movie).unwrap().is_empty());
+        write(&base.join("movie/Ocean (2025)/Ocean.2025.mkv"), 1);
+        assert_eq!(inventory(&movie).unwrap(), BTreeSet::from([1]));
     })
 }
 
@@ -575,7 +583,7 @@ fn anime_upgrades_and_rollback_require_exact_receipts_and_no_competing_copy() {
         write(&duplicate, 1);
         assert_eq!(install(&show, &job, &old, None), Err(CONFLICT));
         fs::remove_file(&duplicate).unwrap();
-        for field in ["identity", "path"] {
+        for field in ["identity", "path", "device"] {
             let mut wrong = old.clone();
             wrong[field] = Value::Null;
             assert_eq!(install(&show, &job, &wrong, None), Err(CONFLICT));
@@ -609,6 +617,11 @@ esac"#
         assert_eq!(install(&show, &job, &old, None), Err(CONFLICT));
         assert_eq!(fs::metadata(dest).unwrap().len(), 400);
         tool(base, "ffmpeg", "printf '%16000s' x");
+        let dangling = dest.with_file_name(".tag.bak");
+        symlink("missing-file", &dangling).unwrap();
+        assert_eq!(install(&show, &job, &old, None), Err(CONFLICT));
+        assert!(dangling.is_symlink());
+        fs::remove_file(&dangling).unwrap();
         let receipt = install(&show, &job, &old, None).unwrap();
         assert_eq!(fs::metadata(dest).unwrap().len(), 600);
         assert_eq!(fs::metadata(s(&receipt["backup"])).unwrap().len(), 400);
@@ -980,8 +993,38 @@ fn replay_confirms_only_the_original_transfer_and_its_unchanged_companions() {
         let receipt = install(&show, &job, &Value::Null, None).unwrap();
         assert_eq!(install(&show, &job, &Value::Null, None).unwrap(), receipt);
         let published = Path::new(s(&receipt["_copies"][0][2]));
+        fs::remove_file(s(&receipt["path"])).unwrap();
+        let replayed = install(&show, &job, &Value::Null, None).unwrap();
+        assert_eq!(replayed["_copies"][0], receipt["_copies"][0]);
         fs::write(published, "手工修订").unwrap();
         assert_eq!(install(&show, &job, &Value::Null, None), Err(CONFLICT));
         assert_eq!(fs::read_to_string(published).unwrap(), "手工修订");
+    });
+}
+
+#[test]
+fn rejects_incomplete_delivery_bindings_and_a_replaced_destination() {
+    sandbox(|base| {
+        let path = base.join("copy");
+        let file = File::create(&path).unwrap();
+        file.set_len(50).unwrap();
+        let id = identity(&path).unwrap();
+        let job = json!({"tag":"delivery","key":"season","n":1,"url":"fixture"});
+        for (field, value) in [
+            ("tag", "".to_owned()),
+            ("tag", "x".repeat(97)),
+            ("url", "".to_owned()),
+            ("key", "".to_owned()),
+        ] {
+            let mut invalid = job.clone();
+            invalid[field] = json!(value);
+            assert_eq!(super::replay::confirm(&invalid, &id, &path), Err(CONFLICT));
+        }
+        super::replay::bind(&file, &job, &id).unwrap();
+        file.set_len(999).unwrap();
+        assert_eq!(
+            super::replay::verify_target(&job, &id, &path, id.clone()),
+            Err(CONFLICT)
+        );
     });
 }

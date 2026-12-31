@@ -166,6 +166,16 @@ fn real_mkv_migrates_cues_and_recovers_both_sides_of_publish() {
     item["resumePosition"] = json!(820.);
     let reverse = compare(&old, &backup, &probe(&old).unwrap(), &a, &item).unwrap();
     assert_eq!(reverse.mapped, Some(750.));
+    let current = probe(&old).unwrap();
+    let staged = reverse
+        .stage(&old, &backup, &current, &a, &json!({}))
+        .unwrap();
+    assert_eq!(fs::read(staged.path()).unwrap(), fs::read(&backup).unwrap());
+    item["resumePosition"] = json!(0.);
+    assert_eq!(
+        compare(&old, &backup, &current, &a, &item).unwrap().mapped,
+        Some(0.)
+    );
     fs::write(old.with_extension("zh.srt"), "手工字幕").unwrap();
     assert!(compare(&old, &backup, &probe(&old).unwrap(), &a, &item).is_err());
 }
@@ -227,6 +237,10 @@ fn rejects_unverifiable_cut_inputs_before_staging() {
         compare(&file, &backup.with_extension("avi"), &info, &info, &item),
         Err(CAPTIONS)
     ));
+    assert!(matches!(
+        compare(&file, &backup, &info, &json!({"attachmentCount":1}), &item),
+        Err(CAPTIONS)
+    ));
     let subs = tmp.path().join("Subs");
     fs::create_dir(&subs).unwrap();
     fs::write(subs.join("other.srt"), "unrelated").unwrap();
@@ -244,4 +258,144 @@ fn rejects_unverifiable_cut_inputs_before_staging() {
     ] {
         assert_eq!(parse(bad), Err(CAPTIONS));
     }
+}
+
+#[test]
+fn rejects_silent_repetitions_splices_and_scrambled_time() {
+    let flat = vec![500; 4000];
+    assert_eq!(
+        Audio::new(&flat, &flat).unwrap().locate(3000),
+        Err(UNMAPPED)
+    );
+    let a = signal(60);
+    let mut b = a.clone();
+    b[13 * 400..13 * 400 + 40].iter_mut().for_each(|v| *v = !*v);
+    assert_eq!(Audio::new(&a, &b).unwrap().locate(12500), Err(UNMAPPED));
+    let same = Audio::new(&a, &a).unwrap();
+    assert_eq!(
+        super::verify_samples(&Audio::new(&a, &a[..16000]).unwrap(), 60000),
+        Err(UNMAPPED)
+    );
+    assert_eq!(super::verify_samples(&same, 18000), Err(UNMAPPED));
+    let swapped = [&a[8000..16000], &a[..8000], &a[16000..]].concat();
+    assert_eq!(
+        super::verify_samples(&Audio::new(&a, &swapped).unwrap(), 60000),
+        Err(UNMAPPED)
+    );
+    assert_eq!(
+        super::verify_samples(&Audio::new(&a, &a[..8000]).unwrap(), 60000),
+        Err(UNMAPPED)
+    );
+    let make = |pairs: &[(i64, i64)]| {
+        pairs
+            .iter()
+            .map(|&(start, end)| super::Cue {
+                start: start * 1000,
+                end: end * 1000,
+                text: "字".into(),
+            })
+            .collect::<Vec<_>>()
+    };
+    for pairs in [
+        &[(22, 23), (29, 30), (51, 52)][..],
+        &[(2, 3), (22, 23), (31, 32)],
+        &[(2, 3), (52, 53)],
+    ] {
+        assert_eq!(retime(&mut make(pairs), &same, 60000), Err(CAPTIONS));
+    }
+    let check = |to: &[i16], pairs: &[(i64, i64)]| {
+        assert_eq!(
+            retime(&mut make(pairs), &Audio::new(&a, to).unwrap(), 60000),
+            Err(CAPTIONS)
+        );
+    };
+    check(&swapped, &[(2, 3), (22, 23), (55, 56)]);
+    check(
+        &[&a[..12000], &a[13600..]].concat(),
+        &[(2, 3), (25, 38), (55, 56)],
+    );
+    let mut backwards = a.clone();
+    let (x, y) = backwards.split_at_mut(12000);
+    x[10000..11600].swap_with_slice(&mut y[..1600]);
+    check(&backwards, &[(2, 3), (27, 32), (55, 56)]);
+}
+
+#[test]
+fn rejects_malformed_text_mistimed_tracks_and_changed_remux_streams() {
+    let line = |t| super::Cue {
+        start: t,
+        end: t + 900,
+        text: "海岸".to_owned(),
+    };
+    assert_eq!(stamp("00:00:xx,000"), Err(CAPTIONS));
+    assert_eq!(super::parse_bytes(vec![0xff]), Err(CAPTIONS));
+    let mut many = (0..5001).map(|i| line(i * 1000)).collect::<Vec<_>>();
+    let mut bytes = vec![];
+    super::write_track(&mut bytes, &many).unwrap();
+    assert_eq!(super::parse_bytes(bytes), Err(CAPTIONS));
+    many.truncate(3);
+    for change in ["overlap", "language"] {
+        let mut list = vec![line(0), line(1000), line(2000)];
+        if change == "overlap" {
+            list[1].start = 500
+        } else {
+            for c in &mut list {
+                c.text = "no".into()
+            }
+        }
+        let mut buf = vec![];
+        super::write_track(&mut buf, &list).unwrap();
+        assert_eq!(super::parse_bytes(buf), Err(CAPTIONS));
+    }
+    let mut slice = &mut [0u8; 1][..];
+    assert_eq!(
+        super::write_track(&mut slice, &many).map_err(super::subtitle_io),
+        Err(CAPTIONS)
+    );
+    let mut wrong = line(0);
+    wrong.text = "其他".into();
+    let mut ends = line(0);
+    ends.end += 81;
+    for other in [vec![], vec![line(90)], vec![wrong], vec![ends]] {
+        assert_eq!(super::verify_track(&[line(0)], other), Err(CAPTIONS));
+    }
+    let actual = json!({"duration":60,"width":640});
+    for (before, after) in [(22000, 24000), (24000, 22000)] {
+        assert_eq!(
+            super::check_duration(&actual, &actual, before, after),
+            Err(UNMAPPED)
+        );
+    }
+    let edit = super::Edit {
+        cues: vec![line(0)],
+        mapped: None,
+        carry: true,
+    };
+    for (output, track) in [
+        (actual.clone(), vec![]),
+        (json!({"duration":70}), vec![line(0)]),
+        (json!({"duration":60,"width":720}), vec![line(0)]),
+    ] {
+        assert_eq!(edit.verify_remux(&actual, &output, track), Err(CAPTIONS));
+    }
+}
+
+#[test]
+fn restoring_after_rename_requires_matching_target_and_backup() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("film.mkv");
+    let backup = temp.path().join(".quality-t.replaced");
+    fs::write(&path, b"old").unwrap();
+    let mut st = json!({"history":{},"_revisions":{"id":[{"tag":"t"}]},"_switching":{
+        "itemId":"id","tag":"t","path":path,"prior":[1,2,4,5],"next":[1,6,7,8],"restoring":true}});
+    assert_eq!(recover(&mut st), Err(UNMAPPED));
+    st["_switching"]["next"] = identity(&path).unwrap();
+    fs::write(&backup, b"changed").unwrap();
+    assert_eq!(recover(&mut st), Err(UNMAPPED));
+    fs::write(&backup, b"good").unwrap();
+    st["_switching"]["prior"] = identity(&backup).unwrap();
+    recover(&mut st).unwrap();
+    assert_eq!(st["_revisions"]["id"], json!([]));
+    super::mark(&mut st, "id");
+    assert_eq!(st["_revisions"]["id"], json!([]));
 }

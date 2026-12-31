@@ -1860,13 +1860,13 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         let updated = actual["duration"].as_f64().unwrap_or_default();
         let edit = if automatic
             && item.get("resumeCount").is_some()
-            && ((duration - updated).abs() > 0.25
-                || (duration >= 10.
-                    && (subtitles::synchronize(&path, &src, duration, updated).is_err()
-                        || item["resumePosition"].as_f64().is_some_and(|pos| {
-                            pos > 0. && !subtitles::same_scene(&path, &src, duration, pos)
-                        }))))
-        {
+            && subtitles::needs_mapping(
+                &path,
+                &src,
+                duration,
+                updated,
+                item["resumePosition"].as_f64(),
+            ) {
             let edit = timeline::compare(&path, &src, &current, &actual, item)?;
             actual["_verifiedEdit"] = json!(true);
             Some(edit)

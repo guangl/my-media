@@ -1,5 +1,18 @@
 {
   "service": [
+    "discovery::tests::blank_anime_search_supplies_the_calendar_only_for_anime",
+    "downloads::tests::task_retry_after_pause_reuses_the_owned_download",
+    "scheduler::tests::completed_archive_is_verified_before_the_only_receipt_is_written",
+    "delivery::tests::rejects_incomplete_delivery_bindings_and_a_replaced_destination",
+    "quality::tests::recovers_a_failed_install_and_refuses_an_unrelated_revision_chain",
+    "quality::tests::same_length_checks_include_the_scene_at_the_current_resume_point",
+    "quality::timeline::tests::rejects_malformed_text_mistimed_tracks_and_changed_remux_streams",
+    "quality::timeline::tests::rejects_silent_repetitions_splices_and_scrambled_time",
+    "quality::timeline::tests::restoring_after_rename_requires_matching_target_and_backup",
+    "snapshot::episodes::tests::limits_backfill_and_job_ownership_across_mixed_seasons",
+    "snapshot::episodes::tests::rejects_ambiguous_legacy_manifests_and_mismatched_owners",
+    "snapshot::tests::compact_details_select_a_single_owner_and_hide_nested_receipt_devices",
+    "state::tests::stale_progress_is_a_definite_rollback_and_does_not_stop_the_writer",
     "snapshot::episodes::tests::distinguishes_outages_air_dates_and_manual_backfill_eligibility",
     "snapshot::episodes::tests::projects_active_pack_and_newer_episode_states_without_promoting_downloads",
     "quality::timeline::tests::rejects_unverifiable_cut_inputs_before_staging",

@@ -96,3 +96,41 @@ fn projects_active_pack_and_newer_episode_states_without_promoting_downloads() {
         assert_eq!(result["acquired"], 0);
     }
 }
+
+#[test]
+fn limits_backfill_and_job_ownership_across_mixed_seasons() {
+    let mut st = json!({"live":true,"shows":{"a":{"kind":"anime","enabled":true,"total":3}},
+     "status":{"a":{"at":10,"aired":[1,2],"errors":["请求超时"],"gaps":[1],
+         "decisions":[{"accepted":true,"at":0},{"accepted":true,"at":11}]}},
+     "jobs":{"a":{"kind":"anime","key":"a","n":3,"tag":"a","at":3,"state":"完成","_pack":{}},
+             "b":{"kind":"anime","key":"a","n":3,"tag":"b","at":1,"state":"完成"},
+             "c":{"kind":"series","key":"a","n":1,"tag":"c","state":"完成"},
+             "d":{"kind":"anime","key":"another","n":2,"tag":"d","state":"完成"}}});
+    let d = detail(&st, "a");
+    assert_eq!(d["canBackfill"], false);
+    assert_eq!(d["episodes"][0]["status"], "来源暂不可用");
+    assert_eq!(d["episodes"][1]["status"], "等待合格资源");
+    assert_eq!(d["episodes"][2]["tag"], "a");
+    assert!(d["discoveryDelay"].is_null());
+    st["status"]["a"]["aired"] = json!([]);
+    assert_eq!(detail(&st, "a")["episodes"][1]["status"], "来源暂不可用");
+    st["shows"]["a"]["kind"] = json!("series");
+    assert_eq!(detail(&st, "a")["episodes"][0]["tag"], "c");
+    st["shows"]["a"]["enabled"] = json!(false);
+    assert_eq!(detail(&st, "a")["canBackfill"], false);
+}
+
+#[test]
+fn rejects_ambiguous_legacy_manifests_and_mismatched_owners() {
+    let mut st = json!({"shows":{"a":{"kind":"anime"}},"history":{"a":{"1":{"identity":[2,3,4],"path":"item","url":"fixture"}}}});
+    let job = json!({"key":"a","tag":"t","kind":"anime","state":"完成","n":1,"url":"fixture","path":"item",
+        "_copies":[["src",[],"other",[1,2,3,4]],["src",[],"item",[]],["src",[],"item",[1,2,3,4]],["src",[],"item",[5,2,3,4]]]});
+    assert_eq!(crate::snapshot::receipt(&st, "t", &job), None);
+    let mut wrong = job.clone();
+    wrong["kind"] = json!("movie");
+    assert_eq!(crate::snapshot::receipt(&st, "t", &wrong), None);
+    st["shows"]["a"]["kind"] = json!("series");
+    assert_eq!(crate::snapshot::receipt(&st, "t", &job), None);
+    st["shows"]["a"]["kind"] = json!("unknown");
+    assert_eq!(crate::snapshot::receipt(&st, "t", &job), None);
+}

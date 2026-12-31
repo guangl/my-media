@@ -11,7 +11,12 @@ use crate::{
 };
 use media_organizer_core::disk::delivery as disk;
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::Path, process::Command};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+    process::Command,
+};
 use tempfile::Builder;
 
 mod audio;
@@ -113,6 +118,9 @@ fn captions(path: &Path, info: &Value) -> Result<Vec<Cue>> {
             .args(["-map", "0:s:0", "-c:s", "copy", "-f", "srt", "pipe:1"]),
         120,
     )?;
+    parse_bytes(bytes)
+}
+fn parse_bytes(bytes: Vec<u8>) -> Result<Vec<Cue>> {
     parse(
         &String::from_utf8(bytes)
             .map_err(|_| CAPTIONS)?
@@ -166,7 +174,7 @@ fn retime(track: &mut [Cue], audio: &Audio<'_>, duration: i64) -> Result<()> {
     for cue in track {
         let a = audio.locate(cue.start)?;
         let b = audio.locate(cue.end)?;
-        if a < last || (b - a).abs_diff(cue.end - cue.start) > 80 || b <= a {
+        if a < last || b <= a || (b - a).abs_diff(cue.end - cue.start) > 80 {
             return Err(CAPTIONS);
         }
         cue.start = a;
@@ -206,14 +214,7 @@ pub(super) fn compare(
     let old_pcm = decode(old)?;
     let new_pcm = decode(src)?;
     let audio = Audio::new(&old_pcm, &new_pcm)?;
-    let duration = (current["duration"].as_f64().ok_or(UNMAPPED)? * 1000.) as i64;
-    if (old_pcm.len() as i64 * 5 / 2).abs_diff(duration) > 1000
-        || (new_pcm.len() as i64 * 5 / 2)
-            .abs_diff((actual["duration"].as_f64().ok_or(UNMAPPED)? * 1000.) as i64)
-            > 1000
-    {
-        return Err(UNMAPPED);
-    }
+    let duration = check_duration(current, actual, old_pcm.len(), new_pcm.len())?;
     retime(&mut cues, &audio, duration)?;
     let mapped = match item["resumePosition"].as_f64() {
         None => None,
@@ -223,14 +224,40 @@ pub(super) fn compare(
     let carry = num(&actual["subtitleCount"]) == 0;
     if !carry {
         let other = captions(src, actual)?;
-        if other.len() != cues.len()
-            || cues.iter().zip(other).any(|(a, b)| {
-                a.text != b.text || a.start.abs_diff(b.start) > 80 || a.end.abs_diff(b.end) > 80
-            })
-        {
-            return Err(CAPTIONS);
-        }
+        verify_track(&cues, other)?;
     }
+    verify_samples(&audio, duration)?;
+    Ok(Edit {
+        cues,
+        mapped,
+        carry,
+    })
+}
+
+fn check_duration(current: &Value, actual: &Value, old_len: usize, new_len: usize) -> Result<i64> {
+    let duration = (current["duration"].as_f64().ok_or(UNMAPPED)? * 1000.) as i64;
+    if (old_len as i64 * 5 / 2).abs_diff(duration) > 1000
+        || (new_len as i64 * 5 / 2)
+            .abs_diff((actual["duration"].as_f64().ok_or(UNMAPPED)? * 1000.) as i64)
+            > 1000
+    {
+        return Err(UNMAPPED);
+    }
+    Ok(duration)
+}
+
+fn verify_track(cues: &[Cue], other: Vec<Cue>) -> Result<()> {
+    if other.len() != cues.len()
+        || cues.iter().zip(other).any(|(a, b)| {
+            a.text != b.text || a.start.abs_diff(b.start) > 80 || a.end.abs_diff(b.end) > 80
+        })
+    {
+        return Err(CAPTIONS);
+    }
+    Ok(())
+}
+
+fn verify_samples(audio: &Audio<'_>, duration: i64) -> Result<()> {
     let mut last = 0;
     let mut found = 0;
     let mut samples = 0;
@@ -247,14 +274,47 @@ pub(super) fn compare(
     if found < 3 || found * 10 < samples * 9 {
         return Err(UNMAPPED);
     }
-    Ok(Edit {
-        cues,
-        mapped,
-        carry,
-    })
+    Ok(())
+}
+
+fn write_track(text: &mut dyn Write, cues: &[Cue]) -> io::Result<()> {
+    for (i, c) in cues.iter().enumerate() {
+        writeln!(
+            text,
+            "{}\n{} --> {}\n{}\n",
+            i + 1,
+            clock(c.start),
+            clock(c.end),
+            c.text
+        )?;
+    }
+    Ok(())
+}
+
+fn subtitle_io(_: io::Error) -> &'static str {
+    CAPTIONS
 }
 
 impl Edit {
+    fn verify_remux(&self, actual: &Value, output: &Value, track: Vec<Cue>) -> Result<()> {
+        if track != self.cues
+            || !subtitles::same_timing(actual, output)
+            || [
+                "width",
+                "height",
+                "codec",
+                "audioCount",
+                "languages",
+                "channels",
+            ]
+            .iter()
+            .any(|k| output[*k] != actual[*k])
+        {
+            return Err(CAPTIONS);
+        }
+        Ok(())
+    }
+
     pub(super) fn stage(
         &self,
         old: &Path,
@@ -269,18 +329,8 @@ impl Edit {
         let mut text = Builder::new()
             .suffix(".srt")
             .tempfile()
-            .map_err(|_| CAPTIONS)?;
-        for (i, c) in self.cues.iter().enumerate() {
-            writeln!(
-                text,
-                "{}\n{} --> {}\n{}\n",
-                i + 1,
-                clock(c.start),
-                clock(c.end),
-                c.text
-            )
-            .map_err(|_| CAPTIONS)?;
-        }
+            .map_err(subtitle_io)?;
+        write_track(&mut text, &self.cues).map_err(subtitle_io)?;
         let tmp = disk::temporary(old)?;
         subtitles::remux(
             Command::new("ffmpeg")
@@ -306,21 +356,7 @@ impl Edit {
             "matroska",
         )?;
         let mut output = probe(tmp.path())?;
-        if captions(tmp.path(), &output)? != self.cues
-            || !subtitles::same_timing(actual, &output)
-            || [
-                "width",
-                "height",
-                "codec",
-                "audioCount",
-                "languages",
-                "channels",
-            ]
-            .iter()
-            .any(|k| output[*k] != actual[*k])
-        {
-            return Err(CAPTIONS);
-        }
+        self.verify_remux(actual, &output, captions(tmp.path(), &output)?)?;
         output["_verifiedEdit"] = json!(true);
         safe(current, &output, job, true)?;
         disk::sync_stage(&tmp)?;

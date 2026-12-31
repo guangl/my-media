@@ -66,6 +66,19 @@ pub(crate) fn synchronize(old: &Path, src: &Path, duration: f64, updated: f64) -
     }
     same_audio(old, src, duration)
 }
+pub(super) fn needs_mapping(
+    old: &Path,
+    src: &Path,
+    duration: f64,
+    updated: f64,
+    position: Option<f64>,
+) -> bool {
+    (duration - updated).abs() > 0.25
+        || (duration >= 10.
+            && (synchronize(old, src, duration, updated).is_err()
+                || position.is_some_and(|pos| pos > 0. && !same_scene(old, src, duration, pos))))
+}
+
 // A short change at the resume point can fall between the three regular probes.
 pub(super) fn same_scene(old: &Path, src: &Path, duration: f64, position: f64) -> bool {
     if !(0.0..duration).contains(&position) || duration < 4. {

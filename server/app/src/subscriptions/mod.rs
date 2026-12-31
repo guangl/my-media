@@ -233,11 +233,11 @@ fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
     jobs
 }
 
-pub(crate) async fn retry_caption(
+pub(crate) async fn caption_retry_target(
     pool: &Db,
     owner: &Arc<Acquisition>,
     payload: &Value,
-) -> Option<()> {
+) -> Option<(String, String)> {
     let tag = payload["tag"].as_str()?;
     let key = payload["key"].as_str()?;
     let mut state = execute(
@@ -259,9 +259,7 @@ pub(crate) async fn retry_caption(
     }
     annotate(pool, None, &mut state, &proofs).await;
     let id = state["jobs"][tag]["playableId"].as_str()?;
-    crate::tasks::background::retry_caption(pool, id, &job.prefix)
-        .await
-        .ok()
+    Some((id.to_owned(), job.prefix))
 }
 
 pub(crate) async fn annotate(

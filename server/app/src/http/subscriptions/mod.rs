@@ -2,7 +2,7 @@ use crate::{
     infrastructure::{accepts_gzip, db::Database},
     library::prefetch,
     subscriptions,
-    tasks::subscription_prefetch,
+    tasks::{background, subscription_prefetch},
 };
 use axum::{
     Json, Router,
@@ -139,9 +139,11 @@ async fn relay(
     scrub(&mut payload);
     if action == "retrySubtitle" {
         if let Some(pool) = database.configured()
-            && subscriptions::retry_caption(pool, owner, &payload)
+            && let Some((item, prefix)) =
+                subscriptions::caption_retry_target(pool, owner, &payload).await
+            && background::retry_caption(pool, &item, &prefix)
                 .await
-                .is_some()
+                .is_ok()
         {
             return (
                 [("cache-control", "no-store")],

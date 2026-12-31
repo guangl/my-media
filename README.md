@@ -102,6 +102,8 @@
 
 [端到端测试用例](docs/V1端到端测试.md)按 V1 编号列出操作、预期结果和实机补验项。[跨模块测试](tests/journeys.py)使用合成视频、真实服务和 Chrome，覆盖建库、纠错、播放、下载、文件移动和重启后的个人记录。可用 `python3 tests/containers.py --browser --suite journeys` 单独复测，依赖见[构建与验证](#构建与验证)。
 
+[v1.1.0 隔离验收](docs/v1.1.0验收.md)提供[跨剪辑样本生成](tests/m4/samples.py)、[字幕和音频对齐检查](tests/m4/alignment.py)及[离线下载器故障演练](tests/m4/downloader.py)的复跑步骤。
+
 [主服务数据库回归](tests/host_regressions.py)使用独立的 PostgreSQL 测试库验证暂停订阅的本地盘点、下载器离线重试、订阅预取、交付凭据、字幕发布、评分更新、头像缓存和人物身份。测试使用本机模拟服务和 FFmpeg 生成的媒体，验证媒体检测失败重试、文件替换、翻译权限撤销和按编号及季号删除关联订阅。运行 `python3 tests/containers.py --suite host_regressions` 可单独检查这些场景。
 
 运行 `python3 tests/test_module_boundaries.py` 检查服务端顶层模块、Web 功能目录及其内部文件之间的循环引用，以及 Apple 各编译目标的依赖方向。完整验证会在启动各端测试前执行这项检查。

@@ -769,12 +769,8 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
     let present = inventory(show)?.contains(&n);
     let mut backup = String::new();
     let mut upgrade = None;
-    if dest.exists()
-        && old.is_null()
-        && kind != "av"
-        && prepared.is_none()
-        && show["enabled"] == true
-    {
+    let replayable = old.is_null() && kind != "av" && prepared.is_none() && show["enabled"] == true;
+    if dest.exists() && replayable {
         return replay::receipt(j, &source, &dest, &library, &plan.subtitles);
     }
     if present || dest.exists() {
@@ -818,7 +814,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
     let mut staged = vec![];
     let mut copies = vec![];
     for (f, path) in plan.subtitles {
-        if path.exists() && old.is_null() && kind != "av" && show["enabled"] == true {
+        if path.exists() && replayable {
             let original = identity(f)?;
             let published = replay::confirm(j, &original, &path)?;
             copies.push(json!([f, original, path, published]));
