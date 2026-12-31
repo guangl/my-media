@@ -40,6 +40,7 @@ pub(crate) fn xunlei_load(st: &Value) -> usize {
         .flat_map(|section| entries(&st[section]))
         .filter(|(_, j)| {
             j["_xl"].is_object()
+                && j["_parkedUntil"].is_null()
                 && active(j)
                 && !matches!(s(&j["state"]), "待核验" | "已暂停" | "暂停")
         })
@@ -410,6 +411,15 @@ impl Qb {
         }
         if job.get("movieId").is_none() && rejected(st, key, num(&job["n"]), url, Some(&hash)) {
             return Err(DUPLICATE);
+        }
+        if let Some((owner, _)) =
+            entries(&st["_quality"]["standby"]).find(|(_, old)| old["_expected"] == hash)
+        {
+            return Err(if job["movieId"].is_string() && owner != key {
+                IN_FLIGHT
+            } else {
+                DUPLICATE
+            });
         }
         let selected = &job["_selectFeature"]["episodeFile"];
         if selected.is_object() && selected["digest"] != hash {

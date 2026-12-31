@@ -3816,19 +3816,20 @@ echo '{retry}' >&2; exit 0"#
 
 #[test]
 fn quality_transfer_thresholds_and_low_rate_samples_are_bounded() {
-    let mut t = json!({"progress":0.0,"num_seeds":0,"downloaded":100});
+    let mut t = json!({"progress":0.0,"num_seeds":0,"downloaded":100,"state":"stalledDL"});
     assert_eq!(failover::stall_window(&t, 900), 180);
     t["progress"] = json!(0.4);
     assert_eq!(failover::stall_window(&t, 900), 300);
     assert_eq!(failover::stall_window(&t, 30), 30);
     assert_eq!(failover::stall_window(&t, 0), 0);
     let mut j = json!({});
-    for i in 0..=6 {
+    for i in 0..=3 {
         t["downloaded"] = json!(i * 1000);
-        assert_eq!(failover::slow_due(&mut j, &t, 1000 + 100 * i), i == 6);
+        t["dlspeed"] = json!(0);
+        assert_eq!(failover::slow_due(&mut j, &t, 1000 + 100 * i), i == 3);
     }
     t["downloaded"] = json!(100_000_000);
-    assert!(!failover::slow_due(&mut j, &t, 1610));
+    assert!(!failover::slow_due(&mut j, &t, 1310));
     assert!(!failover::slow_due(&mut j, &t, 2300));
 }
 
@@ -3976,4 +3977,203 @@ fn transfer_plan_prioritizes_stop_acknowledgements_while_another_writer_is_busy(
         plan(&mut st, &json!({"transfers":true})).unwrap()["itemId"],
         "older"
     );
+}
+
+#[test]
+fn swarm_evidence_is_scoped_to_the_torrent_and_fades_with_time() {
+    let hash = "a".repeat(40);
+    let magnet = json!({"url":format!("magnet:?xt=urn:btih:{hash}")});
+    let mikan = json!({"url":format!("https://mikanani.me/Download/20261231/{hash}.torrent")});
+    for hint in [magnet, mikan, json!({"episodeFile":{"digest":hash}})] {
+        assert_eq!(
+            failover::Availability::digest(&hint).as_deref(),
+            Some(hash.as_str())
+        );
+    }
+    assert!(
+        failover::Availability::digest(
+            &json!({"url":format!("https://elsewhere.invalid/{hash}.torrent")})
+        )
+        .is_none()
+    );
+    let mut st = json!({});
+    let t = now();
+    st["_quality"]["rejected"]["other"]["attempts"][&hash] =
+        json!({"at":t,"reason":"下载停滞，已暂停该版本"});
+    let fresh = failover::Availability::new(&st, "k", t);
+    let blank = Value::Null;
+    assert_eq!(fresh.rank(&blank, &blank, &hash), 0);
+    assert_eq!(fresh.rank(&blank, &blank, ""), 1);
+    assert_eq!(fresh.rank(&blank, &json!({"seeders":3}), "b"), 2);
+    assert_eq!(
+        failover::Availability::new(&st, "k", t + 86400).rank(&blank, &blank, &hash),
+        1
+    );
+    failover::confirmed(&mut st["_quality"], &json!({"_expected":"b".repeat(40)}));
+    assert_eq!(
+        failover::Availability::new(&st, "k", now()).rank(&blank, &blank, &"b".repeat(40)),
+        2
+    );
+    let current = json!({"height":720,"duration":60});
+    let choices = [
+        json!({"height":2160,"_activity":0}),
+        json!({"height":1080,"_activity":1}),
+        json!({"height":1080,"_activity":2}),
+        json!({"height":2160,"seeders":0}),
+    ];
+    assert_eq!(best_version(&choices, &current).unwrap()["_activity"], 2);
+    let zero = describe(
+        &json!({"title":"Demo 1080p","seeders":"0"}),
+        &current,
+        "Demo",
+    );
+    assert_eq!(zero["seeders"], 0);
+}
+
+#[test]
+fn early_stall_needs_a_confirmed_empty_swarm_and_an_online_downloader() {
+    let mut t = json!({"progress":0.,"num_seeds":0,"state":"stalledDL","availability":0.0});
+    assert_eq!(failover::stall_window(&t, 900), 90);
+    assert_eq!(failover::stall_window(&t, 30), 30);
+    t["availability"] = json!(-1);
+    assert_eq!(failover::stall_window(&t, 900), 180);
+    t["availability"] = json!(0.5);
+    assert_eq!(failover::stall_window(&t, 900), 180);
+    t["num_seeds"] = json!(1);
+    assert_eq!(failover::stall_window(&t, 900), 300);
+}
+
+#[test]
+fn bursts_do_not_mask_persistent_low_goodput_or_evict_a_healthy_job() {
+    let mut job = json!({});
+    let mut task =
+        json!({"state":"downloading","progress":0.1,"downloaded":0,"completed":0,"dlspeed":10});
+    for i in 0..=5 {
+        task["downloaded"] = json!(i * 10_000_000);
+        task["completed"] = json!(i * 20000);
+        task["dlspeed"] = json!(if i == 3 { 200_000 } else { 25 });
+        assert_eq!(failover::slow_due(&mut job, &task, 1000 + i * 60), i == 5);
+    }
+    task["completed"] = json!(20_000_000);
+    assert!(!failover::slow_due(&mut job, &task, 1305));
+    task["progress"] = json!(0.97);
+    assert!(!failover::slow_due(&mut job, &task, 1310));
+    assert!(job["_slowWatch"].is_null());
+    let mut xl = json!({"_xl":{"id":"x"},"version":{"size":500_000_000}});
+    let data = json!({"state":"downloading","progress":0.2,"dlspeed":10});
+    for i in 0..=10 {
+        assert_eq!(failover::slow_due(&mut xl, &data, 1000 + i * 60), i == 10);
+    }
+    let mut coarse = json!({"_xl":{"id":"x"},"version":{"size":5_000_000_000_i64}});
+    for i in 0..=10 {
+        assert!(!failover::slow_due(&mut coarse, &data, 1000 + i * 60));
+    }
+}
+
+#[test]
+fn slow_transfer_parks_before_switching_and_keeps_a_resumable_fallback() {
+    with_media(|app, _, item| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["later"]["next"] = json!(true);
+        let mut t = task("upgrade-1", "downloading");
+        merge(
+            &mut t,
+            json!({"dlspeed":120,"downloaded":45000,"completed":32000,"progress":0.03}),
+        );
+        let mut j = job(&item);
+        merge(
+            &mut j,
+            json!({"_expected":t["hash"],"_slowWatch":{"kind":"completed","since":now()-350,"last":now(),"bytes":20000}}),
+        );
+        st["_upgrades"]["k"] = j;
+        with_http(
+            move |req| match req.url().path() {
+                "/api/v2/torrents/info" => reply(json!([t])),
+                "/api/v2/transfer/info" => reply(json!({"connection_status":"connected"})),
+                "/api/v2/torrents/stop" => {
+                    t["state"] = json!("stoppedDL");
+                    reply(json!({}))
+                }
+                other => panic!("{other}"),
+            },
+            || run(app, &mut st, &item, "advance", "").unwrap(),
+        );
+        assert!(st["_upgrades"]["k"].is_null());
+        assert_eq!(st["_quality"]["standby"]["k"]["progress"], 0.03);
+        assert!(st["_quality"]["manual"]["k"].is_string());
+        assert!(st["_quality"]["cleanup"].is_null());
+        let hash = s(&st["_quality"]["standby"]["k"]["_expected"]);
+        assert_eq!(
+            failover::Availability::new(&st, "k", now()).rank(&Value::Null, &Value::Null, hash),
+            -1
+        );
+        let mut recovered = st.clone();
+        super::unmatched(&mut recovered, "k", vec![], "none".into());
+        assert_eq!(recovered["_upgrades"]["k"]["tag"], "upgrade-1");
+        assert!(recovered["_upgrades"]["k"]["_parkedUntil"].is_number());
+        assert!(recovered["_quality"]["standby"]["k"].is_null());
+        assert_eq!(vacancies(&recovered["_upgrades"]), 10);
+        assert!(recovered["_quality"]["cleanup"].is_null());
+        recovered["_upgrades"]["k"]["progress"] = json!(0.98);
+        assert!(!failover::seek_alternate(&mut recovered, "k"));
+    });
+}
+
+#[test]
+fn slow_xunlei_handoff_keeps_the_partial_until_the_qb_result_is_verified() {
+    with_media(|app, root, item| {
+        let mount = root.join("xl");
+        fs::create_dir_all(mount.join(REJECTED)).unwrap();
+        fs::write(mount.join(".media-subscriptions-root"), "").unwrap();
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_quality"]["later"]["waiting"] = json!(true);
+        let mut j = xunlei_upgrade(&item);
+        j["version"]["size"] = json!(500_000_000);
+        j["_slowWatch"] =
+            json!({"kind":"percent","since":now()-620,"last":now(),"bytes":100_000_000});
+        let url = j["url"].clone();
+        st["_upgrades"]["k"] = j;
+        let mut status = "running";
+        with_env(
+            &[
+                ("XUNLEI_STAGE", mount.to_str().unwrap()),
+                ("XUNLEI_API_KEY", "test"),
+            ],
+            || {
+                with_http(
+                    move |req| match req.url().path() {
+                        "/v1/tasks/t" => reply(
+                            json!({"id":"t","destination_id":"dir","url":url,"status":status,"progress":20,"speed_bytes_per_second":if status=="running" {45} else {0}}),
+                        ),
+                        "/v1/device" => reply(json!({"logged_in":true,"online":true})),
+                        "/v1/tasks/t/pause" => {
+                            status = "paused";
+                            reply(json!({"operation":{"status":"confirmed"}}))
+                        }
+                        "/api/v2/torrents/info" => reply(json!([])),
+                        "/api/v2/transfer/info" => reply(json!({"connection_status":"connected"})),
+                        "/api/v2/torrents/add" => {
+                            assert_eq!(status, "paused");
+                            raw("Ok.")
+                        }
+                        other => panic!("{other}"),
+                    },
+                    || run(app, &mut st, &item, "advance", "").unwrap(),
+                );
+            },
+        );
+        assert_eq!(public(&st["_upgrades"]["k"])["downloader"], "qBittorrent");
+        assert_eq!(st["_quality"]["standby"]["k"]["tag"], REJECTED);
+        assert!(st["_quality"]["cleanup"][REJECTED].is_null());
+        let mut failed = st.clone();
+        finish(&mut failed, "k", "下载失败", false);
+        assert_eq!(failed["_upgrades"]["k"]["tag"], REJECTED);
+        assert_eq!(failed["_upgrades"]["k"]["progress"], 0.2);
+        assert_eq!(vacancies(&failed["_upgrades"]), 10);
+        finish(&mut st, "k", "已升级", true);
+        assert!(st["_quality"]["standby"]["k"].is_null());
+        assert_eq!(st["_quality"]["cleanup"][REJECTED]["partial"], true);
+    });
 }

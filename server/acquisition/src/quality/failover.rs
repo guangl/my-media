@@ -7,7 +7,7 @@ use crate::{
     entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
 use serde_json::{Value, json};
-use std::{thread, time::Duration};
+use std::{collections::HashSet, thread, time::Duration};
 use unicode_normalization::UnicodeNormalization;
 
 fn name(title: &str) -> String {
@@ -19,6 +19,89 @@ fn name(title: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
         .to_lowercase()
+}
+
+// Indexers do not always supply a swarm count. Reuse local evidence for
+// the exact torrent across episode jobs, never for a whole release group.
+pub(super) struct Availability {
+    stalled: HashSet<String>,
+    recent: HashSet<String>,
+    standby: Option<String>,
+}
+
+impl Availability {
+    pub(super) fn new(st: &Value, k: &str, time: i64) -> Self {
+        let q = &st["_quality"];
+        let mut stalled = HashSet::new();
+        let mut recent = HashSet::new();
+        for (_, history) in entries(&q["rejected"]) {
+            for (hash, attempt) in entries(&history["attempts"]) {
+                if s(&attempt["reason"]).starts_with("下载停滞")
+                    && (0..86400).contains(&(time - num(&attempt["at"])))
+                {
+                    stalled.insert(hash.clone());
+                }
+            }
+        }
+        for (hash, at) in entries(&q["available"]) {
+            if (0..21600).contains(&(time - num(at))) {
+                recent.insert(hash.clone());
+            }
+        }
+        let standby = downloads::digest(s(&q["standby"][k]["_expected"]));
+        Self {
+            stalled,
+            recent,
+            standby,
+        }
+    }
+
+    // A URL is only a ranking hint. The submitted manifest is still
+    // independently hashed and checked against the downloader receipts.
+    pub(super) fn digest(release: &Value) -> Option<String> {
+        let url = s(&release["url"]);
+        downloads::digest(s(&release["episodeFile"]["digest"]))
+            .or_else(|| downloads::magnet(url))
+            .or_else(|| {
+                let path = url.strip_prefix("https://mikanani.me/Download/")?;
+                let (date, file) = path.split_once('/')?;
+                if date.is_empty() || !date.bytes().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+                downloads::digest(file.strip_suffix(".torrent")?)
+            })
+    }
+
+    pub(super) fn rank(&self, history: &Value, version: &Value, hash: &str) -> i64 {
+        if self.standby.as_deref() == Some(hash) {
+            return -1;
+        }
+        if self.stalled.contains(hash)
+            || entries(&history["attempts"]).any(|(id, attempt)| {
+                s(&attempt["reason"]).starts_with("下载停滞")
+                    && num(&history["cooldown"][id]) > now()
+                    && !s(&history["versions"][id]).is_empty()
+                    && history["versions"][id] == name(s(&version["title"]))
+            })
+        {
+            return 0;
+        }
+        if num(&version["seeders"]) > 0 || self.recent.contains(hash) {
+            2
+        } else {
+            1
+        }
+    }
+}
+
+pub(super) fn confirmed(q: &mut Value, job: &Value) {
+    if let Some(hash) = downloads::digest(s(&job["_expected"])) {
+        let time = now();
+        if let Some(rows) = q["available"].as_object_mut() {
+            rows.retain(|_, at| (0..21600).contains(&(time - num(at))));
+        }
+        q["available"][hash] = json!(time);
+    }
 }
 
 pub(super) fn retryable(reason: &str) -> bool {
@@ -110,6 +193,9 @@ pub(super) fn reject(st: &mut Value, k: &str, reason: &str) -> Value {
         return finish(st, k, reason, false);
     }
     if count >= 2 {
+        if restore(st, k) {
+            return json!({"waiting":true});
+        }
         return finish(st, k, &format!("{reason}，已换源两次"), false);
     }
     q["switch"][k] = json!({"count":count+1,"reason":reason,"release":release,"submittedAt":job["at"],"downloader":engine(&job)});
@@ -250,7 +336,16 @@ pub(super) fn download_failed(
             st["_quality"]["retry"][k] = json!(now() + 30);
             return Ok(json!({"waiting":true}));
         }
-        cleanup::abandon(st, k);
+        if job["_slowStop"] == true && job["progress"].as_f64().is_some_and(|p| p > 0.) {
+            // Preserve Xunlei's original partial until qB actually succeeds.
+            work.seal(st)?;
+            park(st, k);
+            if !seek_alternate(st, k) {
+                return Ok(json!({"waiting":true}));
+            }
+        } else {
+            cleanup::abandon(st, k);
+        }
     }
     merge(
         &mut next,
@@ -269,44 +364,127 @@ pub(super) fn download_failed(
     }
 }
 
+// Keep one confirmed, resumable partial while a different release is
+// reviewed. It is not a live download and must never be selected as its own
+// replacement, even when the source uses an alias URL.
+pub(super) fn seek_alternate(st: &mut Value, k: &str) -> bool {
+    let job = &st["_upgrades"][k];
+    if !job["_parkedUntil"].is_number()
+        || !job["progress"].as_f64().is_some_and(|p| p > 0. && p < 0.8)
+        || downloads::digest(s(&job["_expected"])).is_none()
+        || !st["_quality"]["standby"][k].is_null()
+        || num(&job["_searches"]) >= 2
+    {
+        return false;
+    }
+    let mut saved = job.clone();
+    saved["_searches"] = json!(num(&saved["_searches"]) + 1);
+    remove(&mut st["_upgrades"], k);
+    let q = &mut st["_quality"];
+    q["manual"][k] = saved["title"].clone();
+    q["standby"][k] = saved;
+    for field in ["later", "retry"] {
+        remove(&mut q[field], k);
+    }
+    true
+}
+
+pub(super) fn restore(st: &mut Value, k: &str) -> bool {
+    let q = &mut st["_quality"];
+    if !q["standby"][k].is_object() {
+        return false;
+    }
+    let mut job = q["standby"][k].take();
+    remove(&mut q["standby"], k);
+    for field in ["later", "switch", "errors", "explanation"] {
+        remove(&mut q[field], k);
+    }
+    job["transferDetail"] = json!("没有可用的替代版本，保留原断点，稍后续传");
+    q["retry"][k] = job["_parkedUntil"].clone();
+    q["manual"][k] = job["title"].clone();
+    st["_upgrades"][k] = job;
+    true
+}
+
+pub(super) fn discard_standby(st: &mut Value, k: &str) {
+    if st["_quality"]["standby"][k].is_object() {
+        let saved = st["_quality"]["standby"][k].take();
+        remove(&mut st["_quality"]["standby"], k);
+        let current = st["_upgrades"][k].take();
+        st["_upgrades"][k] = saved;
+        cleanup::abandon(st, k);
+        st["_upgrades"][k] = current;
+    }
+}
+
 const SLOW_RATE: i64 = 16 * 1024;
 const SLOW_WINDOW: i64 = 600;
 
 pub(super) fn stall_window(t: &Value, configured: i64) -> i64 {
     if t["progress"].as_f64() == Some(0.) && t["num_seeds"] == 0 {
+        // A known empty swarm can be released sooner. Unknown availability
+        // (including qB's -1 sentinel) retains the normal grace period.
+        if t["availability"].as_f64() == Some(0.) && t["state"] == "stalledDL" {
+            return configured.min(90);
+        }
         configured.min(180)
     } else {
         configured.min(300)
     }
 }
 
-fn slow(t: &Value) -> bool {
-    matches!(s(&t["state"]), "downloading" | "stalledDL" | "forcedDL")
-        && t["progress"]
-            .as_f64()
-            .is_some_and(|p| (0.0..0.95).contains(&p))
-        && t["downloaded"].is_i64()
-        && (0..SLOW_RATE).contains(&num(&t["dlspeed"]))
+// A rate spike is not a window of sustained progress. Prefer completed
+// bytes over wire traffic; Xunlei may only supply whole percentages.
+fn measurement(job: &Value, t: &Value) -> Option<(&'static str, i64, i64)> {
+    let p = t["progress"].as_f64()?;
+    let xl = job["_xl"].is_object();
+    if !matches!(s(&t["state"]), "downloading" | "stalledDL" | "forcedDL")
+        || !(0.0..if xl { 0.5 } else { 0.95 }).contains(&p)
+        || !t["dlspeed"].is_i64()
+        || num(&t["dlspeed"]) < 0
+    {
+        return None;
+    }
+    for field in ["completed", "downloaded"] {
+        if let Some(n) = t[field].as_i64().filter(|n| *n >= 0) {
+            return Some((field, n, 0));
+        }
+    }
+    let size = num(&job["version"]["size"]);
+    (xl && size > 0).then_some(("percent", (size as f64 * p) as i64, size / 100 + 1))
 }
 
-// Measure useful bytes over a whole window. One slow poll or a short burst
-// of network overhead cannot evict a healthy transfer.
 pub(super) fn slow_due(job: &mut Value, t: &Value, time: i64) -> bool {
+    let Some((kind, bytes, rounding)) = measurement(job, t) else {
+        remove(job, "_slowWatch");
+        return false;
+    };
+    let window = if job["_xl"].is_object() {
+        // Very large files need a longer observation before one percent
+        // can establish that the upper bound is actually below the limit.
+        SLOW_WINDOW.max(rounding / SLOW_RATE + 1)
+    } else {
+        300
+    };
     let watch = &mut job["_slowWatch"];
-    let bytes = num(&t["downloaded"]);
     let elapsed = time - num(&watch["since"]);
     let delta = bytes - num(&watch["bytes"]);
-    if watch.is_null()
+    let progressed = delta.saturating_add(rounding);
+    if watch["kind"] != kind
         || !(0..=120).contains(&(time - num(&watch["last"])))
         || elapsed < 0
         || delta < 0
-        || elapsed >= SLOW_WINDOW && delta >= elapsed.saturating_mul(SLOW_RATE)
+        || elapsed >= window && progressed >= elapsed.saturating_mul(SLOW_RATE)
     {
-        *watch = json!({"since":time,"last":time,"bytes":bytes});
+        *watch = json!({"kind":kind,"since":time,"last":time,"bytes":bytes});
         return false;
     }
     watch["last"] = json!(time);
-    elapsed >= SLOW_WINDOW
+    if elapsed < window {
+        return false;
+    }
+    watch["rate"] = json!(progressed / elapsed);
+    num(&t["dlspeed"]) < SLOW_RATE
 }
 
 pub(super) fn park(st: &mut Value, k: &str) {
@@ -334,6 +512,7 @@ pub(super) fn stalled(
 ) -> Result<bool> {
     let waiting =
         entries(&st["_quality"]["later"]).any(|(id, v)| v == true && st["_upgrades"][id].is_null());
+    let allow_xl = st["_quality"]["standby"][k].is_null();
     let j = &mut st["_upgrades"][k];
     let xl = j["_xl"].is_object();
     let measured;
@@ -347,7 +526,10 @@ pub(super) fn stalled(
         if recovery::stopped(t) {
             return Ok(true);
         }
-        if (!recovery::stalled(t) && !(j["_slowStop"] == true && slow(t)))
+        if (!recovery::stalled(t)
+            && !(j["_slowStop"] == true
+                && measurement(j, t).is_some()
+                && num(&t["dlspeed"]) < SLOW_RATE))
             || j["_watch"]["point"] != recovery::point(t)
         {
             remove(j, "_slowStop");
@@ -365,7 +547,7 @@ pub(super) fn stalled(
     } else {
         stall_window(t, configured)
     };
-    let slow_stop = if configured > 0 && waiting && !xl && slow(t) {
+    let slow_stop = if configured > 0 && waiting && (!xl || allow_xl && downloads::enabled()) {
         slow_due(j, t, now())
     } else {
         remove(j, "_slowWatch");
@@ -378,8 +560,28 @@ pub(super) fn stalled(
         }
         return Ok(false);
     }
-    if !slow_stop && !recovery::observe(j, t, window, now()) {
-        return Ok(false);
+    if !slow_stop {
+        // Do not retroactively apply the short empty-swarm deadline to
+        // time spent connected to a seed or with unknown availability.
+        if num(&j["_watch"]["window"]) > window {
+            remove(j, "_watch");
+        }
+        let due = recovery::observe(j, t, window, now());
+        if j["_watch"].is_object() {
+            j["_watch"]["window"] = json!(window);
+        }
+        if !due {
+            return Ok(false);
+        }
+    }
+    if xl && slow_stop {
+        let (other, tasks) = Qb::poll();
+        if !other.can_take_over(j)
+            || !other.online()
+            || downloads::contains_hash(&tasks, s(&j["_expected"]))
+        {
+            return Ok(false);
+        }
     }
     let tasks;
     let observed;
@@ -394,11 +596,11 @@ pub(super) fn stalled(
         fresh
     };
     let still_due = if slow_stop {
-        slow(fresh)
+        slow_due(j, fresh, now())
     } else {
         recovery::stalled(fresh) && (xl || stall_window(fresh, configured) <= window)
     };
-    if recovery::point(fresh) != recovery::point(t) || !still_due {
+    if (!slow_stop && recovery::point(fresh) != recovery::point(t)) || !still_due {
         remove(j, "_watch");
         return Ok(false);
     }
@@ -407,8 +609,10 @@ pub(super) fn stalled(
         j["_slowStop"] = json!(true);
         j["_watch"]["point"] = recovery::point(fresh);
         format!(
-            "qBittorrent · 持续低速 10 分钟，进度 {percent:.2}%，速度 {} B/s",
-            num(&fresh["dlspeed"])
+            "{} · 持续低速 {} 秒，进度 {percent:.2}%，平均速度不超过 {} B/s",
+            engine(j),
+            now() - num(&j["_slowWatch"]["since"]),
+            num(&j["_slowWatch"]["rate"])
         )
     } else {
         format!(
@@ -420,6 +624,9 @@ pub(super) fn stalled(
         if let Some(n) = fresh[field].as_u64() {
             detail.push_str(&format!("，{label} {n}"));
         }
+    }
+    if !xl && let Some(n) = fresh["availability"].as_f64().filter(|n| *n >= 0.) {
+        detail.push_str(&format!("，可用度 {n:.3}"));
     }
     j["transferDetail"] = json!(detail);
     j["_stopping"] = json!(true);

@@ -297,6 +297,18 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
 }
 fn finish(st: &mut Value, k: &str, reason: &str, changed: bool) -> Value {
     let job = st["_upgrades"][k].clone();
+    if !changed
+        && (reason.starts_with("下载")
+            || reason.starts_with("核验未通过")
+            || reason == "资源检查失败")
+        && failover::restore(st, k)
+    {
+        return json!({"waiting":true});
+    }
+    failover::discard_standby(st, k);
+    if changed {
+        failover::confirmed(&mut st["_quality"], &job);
+    }
     remove(&mut st["_upgrades"], k);
     let q = &mut st["_quality"];
     if q["rejected"][k].is_object() {
@@ -504,7 +516,10 @@ fn describe(r: &Value, current: &Value, source: &str) -> Value {
             .join(" / ")
     };
     let size = num(&r["size"]);
-    json!({"title":title,"source":source,"size":size,"seeders":r["seeders"],"height":releases::height(title),"bitrate":(size as f64*8./current["duration"].as_f64().unwrap_or(1.)).round()as i64,
+    let seeds = r["seeders"]
+        .as_u64()
+        .or_else(|| s(&r["seeders"]).trim().parse::<u32>().ok().map(u64::from));
+    json!({"title":title,"source":source,"size":size,"seeders":seeds,"height":releases::height(title),"bitrate":(size as f64*8./current["duration"].as_f64().unwrap_or(1.)).round()as i64,
         "medium":pick(&[("BDRemux","(?i)remux"),("蓝光","(?i)blu.?ray|bdrip|蓝光"),("WEB-DL","(?i)web.?dl"),("WEBRip","(?i)webrip")]),
         "codec":pick(&[("HEVC","(?i)hevc|[hx].?265"),("AVC","(?i)avc|[hx].?264"),("AV1","(?i)av1")]),
         "color":pick(&[("杜比视界","(?i)dolby.?vision|DV"),("HDR","(?i)HDR|HLG"),("SDR","(?i)SDR")]),
@@ -602,6 +617,7 @@ fn record(st: &mut Value, k: &str, prior: &Value, new: Value, tag: &str, restore
             }
         }
     }
+    failover::discard_standby(st, k);
     let mut revisions = rows(&st["_revisions"][k]).to_vec();
     if restore {
         revisions.pop();
@@ -629,12 +645,15 @@ fn best_version<'a>(options: &'a [Value], current: &Value) -> Option<&'a Value> 
         })
         .max_by_key(|v| {
             (
+                v["_activity"] != 0,
                 num(&v["height"]),
                 v["medium"] == "BDRemux",
                 v["medium"] == "蓝光",
+                v["_activity"] == 2 || num(&v["seeders"]) > 0,
                 !s(&v["subtitles"]).is_empty(),
+                num(&v["seeders"]).min(10),
+                num(&v["_published"]),
                 num(&v["bitrate"]),
-                num(&v["seeders"]),
             )
         })
 }
@@ -905,6 +924,7 @@ fn versions(
     let mut options = vec![];
     let mut records = vec![];
     let until = now() + 900;
+    let availability = failover::Availability::new(st, k, now());
     for r in list {
         let linked = r["_linked"] == true;
         let anime = linked || show["kind"] == "anime";
@@ -970,18 +990,20 @@ fn versions(
         if show["kind"] == "av" {
             version["title"] = json!(format!("私密视频 {}p", version["height"]));
         }
-        if failover::excluded(
-            history,
-            prior,
-            &item["ref"],
-            s(&version["title"]),
-            downloads::magnet(s(&r["url"])).as_deref().unwrap_or(""),
-        ) {
+        let digest = failover::Availability::digest(&r).unwrap_or_default();
+        let rank = availability.rank(history, &version, &digest);
+        if rank < 0
+            || failover::excluded(history, prior, &item["ref"], s(&version["title"]), &digest)
+        {
             excluded += 1;
             continue;
         }
         let choice = id();
         records.push((choice.clone(),json!({"until":until,"movie":item,"url":r["url"],"version":version,"english":matcher["_english"],"linked":linked,"season":season,"episode":episode,"episodeFile":r["episodeFile"]})));
+        if automatic {
+            version["_activity"] = json!(rank);
+            version["_published"] = r["published"].clone();
+        }
         version["choice"] = json!(choice);
         options.push(version);
         if !automatic && options.len() >= 150 {
@@ -1015,6 +1037,9 @@ fn checked_sources(
 }
 
 fn unmatched(st: &mut Value, k: &str, mut errors: Vec<String>, explanation: String) -> Value {
+    if failover::restore(st, k) {
+        return json!({"waiting":true});
+    }
     let previous = s(&st["_quality"]["switch"][k]["reason"]).to_owned();
     let reason = match (errors.is_empty(), previous.is_empty()) {
         (true, true) => "未找到更优版本".to_owned(),
@@ -1063,7 +1088,10 @@ fn inspect(service: &Acquisition, st: &Value, item: &Value) -> Result<Check> {
     let k = s(&item["itemId"]);
     let q = &st["_quality"];
     let history = &q["rejected"][k];
-    if q["switch"][k].is_object() && (history["original"] != prior || history["ref"] != item["ref"])
+    if q["standby"][k].is_object()
+        && (q["standby"][k]["original"] != prior || q["standby"][k]["ref"] != item["ref"])
+        || q["switch"][k].is_object()
+            && (history["original"] != prior || history["ref"] != item["ref"])
     {
         return Ok(Check::Replaced);
     }
@@ -1292,6 +1320,7 @@ fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> 
 }
 
 fn cancel(st: &mut Value, k: &str, cleanup_required: bool) {
+    failover::discard_standby(st, k);
     if st["_quality"]["rejected"][k].is_object() {
         remove(&mut st["_quality"]["rejected"][k], "retrySince");
     }
@@ -1433,8 +1462,15 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         if choice["movie"] != *item || num(&choice["until"]) <= now() {
             return Err("版本选择已失效，请重新搜索");
         }
+        let standby = &st["_quality"]["standby"][k];
+        if standby.is_object() && (standby["original"] != prior || standby["ref"] != item["ref"]) {
+            return Err("原电影已改变，请取消本次升级");
+        }
         let (qb, tasks) = Qb::poll();
         let mut job = json!({"movieId":k,"kind":show["kind"],"title":label(item),"n":n,"number":n,"version":choice["version"],"original":prior,"ref":item["ref"],"url":choice["url"],"english":choice["english"]});
+        if standby.is_object() {
+            job["previousTransfer"] = standby["transferDetail"].clone();
+        }
         if choice["linked"] == true {
             show = linked_anime(item).ok_or("番剧分集映射已变更")?;
             job["kind"] = json!("anime");
@@ -1500,6 +1536,13 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             return Ok(json!({"waiting":true}));
         }
         if let Some(task) = t.as_ref() {
+            if j["_xl"].is_object()
+                && recovery::stopped(task)
+                && downloads::xunlei_load(st) >= downloads::XUNLEI_SLOTS
+            {
+                st["_quality"]["retry"][k] = json!(now() + 60);
+                return Ok(json!({"waiting":true}));
+            }
             remove(&mut j, "_parkedUntil");
             if recovery::stopped(task) {
                 j["_resuming"] = json!(true);
@@ -1507,7 +1550,12 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
                 st["_upgrades"][k] = j;
                 st["_quality"]["retry"][k] = json!(now() + 30);
                 work.checkpoint(st)?;
-                if qb.action("start", task).is_err() {
+                let start = if st["_upgrades"][k]["_xl"].is_object() {
+                    xunlei::control(&mut st["_upgrades"][k], "startTask")
+                } else {
+                    qb.action("start", task)
+                };
+                if start.is_err() {
                     // A lost response is ambiguous. Poll the same receipt again.
                     st["_quality"]["retry"][k] = json!(now() + 60);
                 }
@@ -1575,7 +1623,12 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     {
         if !j["_xl"].is_object() && task["progress"].as_f64().is_some_and(|p| p > 0.) {
             work.seal(st)?;
+            let switch =
+                st["_upgrades"][k]["_slowStop"] == true || num(&st["_upgrades"][k]["_parks"]) > 0;
             failover::park(st, k);
+            if switch {
+                failover::seek_alternate(st, k);
+            }
             return Ok(json!({"waiting":true}));
         }
         return failover::download_failed(work, st, k, "下载停滞，已暂停该版本");
@@ -1822,6 +1875,12 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             Ok(finish(st, k, reason, false))
         }
         "upgrade" => {
+            // Explicitly rechecking an already parked receipt should not wait
+            // through the entire exponential backoff or lose its partial.
+            if st["_upgrades"][k]["_parkedUntil"].is_number() && !failover::seek_alternate(st, k) {
+                st["_upgrades"][k]["_parkedUntil"] = json!(now());
+                st["_quality"]["retry"][k] = json!(now());
+            }
             if st["_upgrades"][k].is_null() {
                 let q = &mut st["_quality"];
                 if rows(&q["failures"])
