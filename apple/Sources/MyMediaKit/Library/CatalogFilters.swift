@@ -54,41 +54,6 @@ struct CatalogRules: Codable, Hashable {
   }
 }
 
-struct LibraryLists: Codable, Equatable {
-  var current = CatalogRules()
-  var saved: [String: CatalogRules] = [:]
-
-  mutating func select(_ title: String) -> Bool {
-    guard let rules = saved[title] else { return false }
-    current = rules
-    return true
-  }
-
-  mutating func apply(_ rules: CatalogRules, title: String) -> Bool {
-    guard rules.valid, saved[title] == nil else { return false }
-    current = rules
-    if !title.isEmpty { saved[title] = rules }
-    return true
-  }
-
-  static func key(_ address: String, _ library: String) -> String {
-    "MyMedia.filters." + address + "/" + library
-  }
-
-  static func read(
-    _ key: String, from storage: UserDefaults = .standard
-  ) -> Self {
-    guard let data = storage.data(forKey: key),
-      let lists = try? JSONDecoder().decode(Self.self, from: data)
-    else { return Self() }
-    return lists
-  }
-
-  func write(_ key: String, to storage: UserDefaults = .standard) {
-    if let data = try? JSONEncoder().encode(self) { storage.set(data, forKey: key) }
-  }
-}
-
 enum FilterPanel: Hashable {
   case viewing, tracks, metadata
 
@@ -113,32 +78,33 @@ struct CatalogFilters: View {
   let searching: Bool
   @Environment(\.dismiss) private var dismiss
   @State private var draft: CatalogRules
-  @State private var name = ""
+  @State private var name: String
   @State private var panel: FilterPanel
+  @State private var editing: SmartList?
+  private let sidebarSaved: ((String) -> Void)?
 
-  init(lists: Binding<LibraryLists>, searching: Bool = false) {
+  init(
+    lists: Binding<LibraryLists>, searching: Bool = false, editing: SmartList? = nil,
+    sidebarSaved: ((String) -> Void)? = nil
+  ) {
+    let rules = editing?.rules ?? lists.wrappedValue.current
     self.searching = searching
+    self.sidebarSaved = sidebarSaved
     _lists = lists
-    _draft = State(initialValue: lists.wrappedValue.current)
-    _panel = State(initialValue: FilterPanel(lists.wrappedValue.current))
+    _editing = State(initialValue: editing)
+    _name = State(initialValue: editing?.id ?? "")
+    _draft = State(initialValue: rules)
+    _panel = State(initialValue: FilterPanel(rules))
   }
 
   var body: some View {
     NavigationStack {
       Form {
-        if !lists.saved.isEmpty {
-          Section("智能列表") {
-            ForEach(lists.saved.keys.sorted(), id: \.self) { key in
-              HStack {
-                Button(key) {
-                  if lists.select(key) { dismiss() }
-                }
-                Spacer()
-                Button("删除", systemImage: "trash", role: .destructive) {
-                  lists.saved.removeValue(forKey: key)
-                }.labelStyle(.iconOnly)
-              }.buttonStyle(MediaButtonStyle(.inline))
-            }
+        if !searching {
+          if editing != nil {
+            nameSection
+          } else if !lists.saved.isEmpty {
+            SmartListRows(lists: $lists, edit: edit)
           }
         }
         MediaChoiceGroup(
@@ -154,22 +120,15 @@ struct CatalogFilters: View {
         if !draft.valid && panel != .metadata {
           MediaNotice("请检查作品资料中的评分和年份，或缩短输入内容。", .error)
         }
-        if !searching {
-          Section("保存当前条件为智能列表") {
-            TextField("列表名称（可选）", text: $name).mediaField()
-            Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
-              .font(.caption)
-            if lists.saved[title] != nil { MediaNotice("名称已存在，请换一个名称。", .warning) }
-          }
-        }
+        if !searching && editing == nil { nameSection }
       }.formStyle(.grouped)
-        .navigationTitle(searching ? "筛选搜索结果" : "筛选与排序")
+        .id(editing?.id)
+        .navigationTitle(editing != nil ? "编辑智能列表" : searching ? "筛选搜索结果" : "筛选与排序")
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button(title.isEmpty ? "应用" : "保存并应用") {
-              if lists.apply(draft, title: title) { dismiss() }
-            }.disabled(!draft.valid || lists.saved[title] != nil)
+            Button(saveLabel, action: save)
+              .disabled(!draft.valid || lists.nameIssue(title, replacing: editing) != nil)
           }
         }
     }
@@ -179,6 +138,37 @@ struct CatalogFilters: View {
   }
 
   private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private var nameSection: some View {
+    Section(editing == nil ? "保存当前条件为智能列表" : "列表名称") {
+      TextField(editing == nil ? "列表名称（可选）" : "输入列表名称", text: $name).mediaField()
+      if let message = lists.nameIssue(title, replacing: editing) {
+        MediaNotice(message, .warning)
+      } else if editing == nil {
+        Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
+          .font(.caption)
+      }
+    }
+  }
+
+  private var saveLabel: String {
+    if sidebarSaved != nil { return "保存" }
+    return title.isEmpty && editing == nil ? "应用" : "保存并应用"
+  }
+
+  private func edit(_ list: SmartList) {
+    name = list.id
+    draft = list.rules
+    panel = FilterPanel(list.rules)
+    editing = list
+  }
+
+  private func save() {
+    guard lists.apply(draft, title: title, replacing: editing, activate: sidebarSaved == nil)
+    else { return }
+    dismiss()
+    sidebarSaved?(title)
+  }
 
   private func filterRow(_ title: String, key: String, options: [MediaOption<String>]) -> some View
   {

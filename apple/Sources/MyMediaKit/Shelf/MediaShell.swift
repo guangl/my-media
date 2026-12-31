@@ -242,16 +242,8 @@ extension MediaShell {
     case .smart(let library, let name):
       NavigationStack {
         if let source = libraries.first(where: { $0.id == library }) {
-          SavedFilters(address: client.address, library: library) { saved in
-            if let rules = saved[name] {
-              CatalogBrowser(
-                client: client, kind: source.kind,
-                query: CatalogQuery.desktopLibrary(library, kind: source.kind, rules: rules),
-                smartList: true
-              ).id(rules).mediaPage().navigationTitle(name)
-            } else {
-              MediaEmptyState("智能列表已移除", systemImage: "line.3.horizontal.decrease")
-            }
+          SmartListBrowser(client: client, library: library, kind: source.kind, name: name) {
+            route = .smart(library: library, name: $0)
           }
         }
       }
