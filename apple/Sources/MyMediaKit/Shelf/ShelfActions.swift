@@ -75,7 +75,9 @@ struct ShelfActions: View {
     }
     .mediaSheet(isPresented: $adding) {
       PlaylistDestination(
-        store: store, selection: PlaylistSelection(item: item, episodes: episodes), source: item)
+        store: store, selection: PlaylistSelection(item: item, episodes: episodes), source: item
+      )
+      .id(item.id)
     }
     if !compact && !store.message.isEmpty { ShelfSyncNotice(store: store) }
   }
@@ -128,7 +130,13 @@ struct PlaylistDestination: View {
   let store: ShelfStore
   let selection: PlaylistSelection
   let source: Clip?
-  @State private var complete: PlaylistSelection?
+  @State private var batches = [Scope: PlaylistBatch]()
+  @State private var selected: Set<String>?
+  private struct BatchLoad: Equatable {
+    var scope: Scope
+    var attempt: Int
+  }
+  @State private var retry = 0
   @State private var batchFailed = false
   enum Scope { case current, season, series }
   @Environment(\.dismiss) private var dismiss
@@ -147,11 +155,29 @@ struct PlaylistDestination: View {
     self.init(store: store, selection: PlaylistSelection(items: items))
   }
 
-  private var items: [String] {
+  private var batch: PlaylistBatch? {
+    if scope == .season, let source, let series = batches[.series] {
+      return series.season(source.season)
+    }
+    return batches[scope]
+  }
+
+  private var episodic: Bool {
+    guard let source else { return false }
+    return source.supportsEpisodes && !source.episode.isEmpty
+  }
+
+  private var loadingBatch: Bool {
+    scope != .current && episodic && batches[scope] == nil && batches[.series] == nil
+  }
+
+  private func items(in batch: PlaylistBatch?) -> [String] {
+    if let batch { return batch.items(selected) }
+    if loadingBatch { return [] }
     switch scope {
-    case .current: selection.current
-    case .season: (complete ?? selection).season
-    case .series: (complete ?? selection).series
+    case .current: return selection.current
+    case .season: return selection.season
+    case .series: return selection.series
     }
   }
 
@@ -159,57 +185,37 @@ struct PlaylistDestination: View {
 
   var scopeOptions: [(Scope, String)] {
     var options: [(Scope, String)] = [(.current, "本集")]
-    if selection.season.count > selection.current.count { options.append((.season, "本季")) }
+    if episodic || selection.season.count > selection.current.count {
+      options.append((.season, "本季"))
+    }
     options.append((.series, "整部作品"))
     return options
   }
 
   var body: some View {
+    let batch = batch
+    let items = items(in: batch)
     NavigationStack {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
-          if selection.series.count > selection.current.count {
+          if episodic || selection.series.count > selection.current.count {
             MediaChoiceGroup("加入范围", selection: $scope, options: scopeOptions)
+              .onChange(of: scope) { selected = nil }
           }
-          if scope != .current && source?.supportsEpisodes == true && complete == nil {
+          if loadingBatch {
             if batchFailed {
-              MediaNotice("读取失败，请重新选择范围", .error)
+              MediaNotice("未能读取完整集数", .error) {
+                MediaRetry { retry += 1 }
+              }
             } else {
               MediaLoading("正在读取完整集数")
             }
+          } else if let batch, !batch.rows.isEmpty {
+            PlaylistBatchPicker(batch: batch, selected: $selected)
           } else if items.isEmpty {
-            MediaNotice("当前条目不可播放，无法加入播放列表。", .warning)
-          } else {
-            ForEach(store.data.playlists, id: \.id) { list in
-              Button {
-                submit(list)
-              } label: {
-                HStack {
-                  PlaylistRow(store: store, list: list)
-                  let included = Set(items).isSubset(of: list.items)
-                  Image(systemName: included ? "checkmark.circle.fill" : "plus.circle")
-                    .font(.title2).foregroundStyle(.tint)
-                    .accessibilityLabel(included ? "已加入" : "加入")
-                }
-              }.buttonStyle(MediaCardButtonStyle())
-            }
-            if creating || store.data.playlists.isEmpty {
-              HStack {
-                TextField("播放列表名称", text: $name).mediaField()
-                Button("创建并加入") {
-                  var list = Playlist.new()
-                  list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                  submit(list)
-                }.buttonStyle(MediaButtonStyle(.primary))
-                  .disabled(
-                    name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                      || name.utf8.count > 300)
-              }
-            } else {
-              Button("新建播放列表", systemImage: "plus") { creating = true }
-                .buttonStyle(MediaButtonStyle(.capsule))
-            }
+            MediaNotice("当前范围内没有可加入的播放条目。", .warning)
           }
+          if !items.isEmpty { destinations(items) }
         }.padding(Cinema.inset)
       }
       .disabled(saving)
@@ -228,16 +234,16 @@ struct PlaylistDestination: View {
         Button("好") { dismiss() }
       }
       .task { await store.sync() }
-      .task(id: scope != .current) {
-        guard scope != .current, complete == nil, let source, source.supportsEpisodes else {
-          return
-        }
+      .task(id: BatchLoad(scope: scope, attempt: retry)) {
+        guard loadingBatch, let source else { return }
+        let target = scope
         batchFailed = false
         do {
-          let rows = try await EpisodeSection.load(
-            client: store.client, library: source.libraryID, clip: source, compact: true
-          ).rows
-          complete = PlaylistSelection(item: source, episodes: rows)
+          let rows = try await EpisodeSection.index(
+            for: source, season: target == .season ? source.season : nil,
+            fetch: CatalogClient(store.client.address).fetch)
+          guard !Task.isCancelled, scope == target else { return }
+          batches[target] = PlaylistBatch(source: source, episodes: rows)
         } catch { if !Task.isCancelled { batchFailed = true } }
       }
     }.frame(minWidth: 300, minHeight: 340).mediaPanelTheme()
@@ -248,12 +254,48 @@ struct PlaylistDestination: View {
       #endif
   }
 
-  private func submit(_ list: Playlist) {
-    guard !saving else { return }
+  @ViewBuilder private func destinations(_ items: [String]) -> some View {
+    let ids = Set(items)
+    ForEach(store.data.playlists, id: \.id) { list in
+      let additions = ids.subtracting(list.items).count
+      Button {
+        submit(list, items: items)
+      } label: {
+        HStack {
+          PlaylistRow(store: store, list: list)
+          if additions > 0 && items.count > 1 {
+            Text("+\(additions)").monospacedDigit().foregroundStyle(.secondary)
+              .accessibilityLabel("新增 \(additions) 项")
+          }
+          Image(systemName: additions == 0 ? "checkmark.circle.fill" : "plus.circle")
+            .font(.title2).foregroundStyle(.tint)
+            .accessibilityLabel(additions == 0 ? "已加入" : "加入")
+        }
+      }.buttonStyle(MediaCardButtonStyle()).disabled(additions == 0)
+    }
+    if creating || store.data.playlists.isEmpty {
+      HStack {
+        TextField("播放列表名称", text: $name).mediaField()
+        Button("创建并加入") {
+          var list = Playlist.new()
+          list.title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+          submit(list, items: items)
+        }.buttonStyle(MediaButtonStyle(.primary))
+          .disabled(
+            name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || name.utf8.count > 300)
+      }
+    } else {
+      Button("新建播放列表", systemImage: "plus") { creating = true }
+        .buttonStyle(MediaButtonStyle(.capsule))
+    }
+  }
+
+  private func submit(_ list: Playlist, items: [String]) {
+    guard !saving, !items.isEmpty else { return }
     saving = true
-    let ids = items
     Task {
-      result = await store.addToPlaylist(list, items: ids)
+      result = await store.addToPlaylist(list, items: items)
       saving = false
     }
   }
