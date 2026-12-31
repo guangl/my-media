@@ -11,7 +11,8 @@ struct DownloadsView: View {
   private var focused: Bool { !showingAll && !selection.isEmpty }
   private var single: Bool { focused && selection.count == 1 }
   @State private var rows: [OfflineCopy] = []
-  @State private var search = ""
+  @State var query = DownloadQuery()
+  @State private var loading = true
   #if os(iOS)
     @State private var searching = false
     @FocusState private var searchFocused: Bool
@@ -23,6 +24,12 @@ struct DownloadsView: View {
   @State private var removing: OfflineCopy?
   @Environment(\.dismiss) private var dismiss
 
+  private var request: DownloadRequest {
+    DownloadRequest(
+      server: client.address, selection: focused ? selection : [], query: query, offset: offset,
+      revision: store.revision)
+  }
+
   var body: some View {
     NavigationStack {
       Group {
@@ -32,34 +39,25 @@ struct DownloadsView: View {
           phone
         #endif
       }
-      .overlay {
-        if rows.isEmpty && store.message.isEmpty && !focused {
-          if search.isEmpty {
-            MediaEmptyState(
-              "暂无下载", systemImage: "arrow.down.circle",
-              description: Text("在影片详情页点下载，即可在这里离线观看。"))
-          } else {
-            MediaEmptyState(
-              "没有匹配的下载", systemImage: "magnifyingglass",
-              description: Text("未找到与“\(search)”匹配的本机副本。"))
-          }
-        }
-      }
-      .onChange(of: search) { offset = 0 }
-      .task(id: [search, String(offset), String(store.revision), String(focused)]) {
+      .onChange(of: query) { offset = 0 }
+      .task(id: request) { [request] in
+        loading = true
         do {
-          let page = try store.rows(
-            client.address, search: search, offset: offset, lookAhead: true,
-            selection: focused ? selection : [])
-          let result = Self.visiblePage(page, at: offset)
+          let page = try await store.downloadPage(request)
+          guard request == self.request else { return }
+          let result = Self.visiblePage(page, at: request.offset)
           if result.offset != offset {
             offset = result.offset
             return
           }
           rows = result.rows
           more = result.more
+          loading = false
           if focused && rows.isEmpty && store.message.isEmpty { dismiss() }
+        } catch is CancellationError {
+          return
         } catch {
+          loading = false
           store.message = "无法读取本机下载"
         }
       }
@@ -92,16 +90,22 @@ struct DownloadsView: View {
 }
 
 extension DownloadsView {
+  @ViewBuilder private var emptyResults: some View {
+    if rows.isEmpty && store.message.isEmpty && !focused {
+      DownloadEmptyResults(query: $query, loading: loading)
+    }
+  }
+
   private var allDownloads: some View {
     Button("全部下载") {
       offset = 0
-      search = ""
+      query = DownloadQuery()
       showingAll = true
     }
   }
 
   private var sections: (pending: [OfflineCopy], available: [OfflineCopy]) {
-    let available = rows.filter { $0.clip?.id == $0.item && store.isDownloaded($0) }
+    let available = rows.filter { store.playableDownload($0) }
     let keys = Set(available.map(\.key))
     return (rows.filter { !keys.contains($0.key) }, available)
   }
@@ -111,16 +115,18 @@ extension DownloadsView {
       let (pending, available) = sections
       return VStack(spacing: 0) {
         if searching {
-          MediaSearchField("搜索下载", text: $search, focus: $searchFocused)
+          MediaSearchField("搜索下载", text: $query.search, focus: $searchFocused)
             .padding(.horizontal, 20).padding(.vertical, 8)
             .onAppear { searchFocused = true }
         }
+        if !focused { DownloadFilters(query: $query).padding(.horizontal, 20) }
         List {
           if !store.message.isEmpty { MediaNotice(store.message, .warning) }
           phoneSection("下载任务", items: pending, playable: false)
           phoneSection("已下载", items: available, playable: true)
           MediaPager(offset: $offset, more: more, pageSize: 50)
         }
+        .overlay { emptyResults }
         .listStyle(.plain)
         .scrollDismissesKeyboard(.immediately)
       }
@@ -140,7 +146,7 @@ extension DownloadsView {
               searching ? "结束搜索" : "搜索下载", systemImage: searching ? "checkmark" : "magnifyingglass"
             ) {
               searching.toggle()
-              if !searching { search = "" }
+              if !searching { query.search = "" }
             }
             Button("存储管理", systemImage: "internaldrive") { storage = true }
           }
@@ -183,7 +189,7 @@ extension DownloadsView {
     @ViewBuilder private var desktop: some View {
       if embedded {
         downloadContent.mediaPage().navigationTitle("下载")
-          .searchable(text: $search, placement: .toolbar, prompt: "搜索下载")
+          .searchable(text: $query.search, placement: .toolbar, prompt: "搜索下载")
       } else {
         VStack(spacing: 0) {
           HStack(spacing: 12) {
@@ -192,7 +198,7 @@ extension DownloadsView {
             if focused {
               allDownloads
             } else {
-              MediaSearchField("搜索下载", text: $search).frame(maxWidth: 180)
+              MediaSearchField("搜索下载", text: $query.search).frame(maxWidth: 180)
             }
             PanelCloseButton(title: "关闭下载") { dismiss() }
           }.padding(16)
@@ -203,6 +209,15 @@ extension DownloadsView {
     }
 
     private var downloadContent: some View {
+      VStack(spacing: 0) {
+        if !focused {
+          DownloadFilters(query: $query).padding(.horizontal, embedded ? 24 : 16).padding(.top, 8)
+        }
+        results.overlay { emptyResults }
+      }
+    }
+
+    private var results: some View {
       let (pending, available) = sections
       return ScrollView {
         LazyVStack(alignment: .leading, spacing: 18) {
@@ -230,7 +245,8 @@ extension DownloadsView {
                 } else if !row.queued && !store.running(row) {
                   MediaInlineState(
                     row.ready ? "本机文件不可用" : "已暂停",
-                    icon: row.ready ? "exclamationmark.circle" : "pause.circle", warning: row.ready)
+                    icon: row.ready ? "exclamationmark.circle" : "pause.circle",
+                    warning: row.ready)
                 }
                 controls(row)
               }.mediaCard()
@@ -320,17 +336,6 @@ extension DownloadsView {
     }
   #endif
 
-  struct Page {
-    let rows: [OfflineCopy]
-    let more: Bool
-    let offset: Int
-  }
-
-  static func visiblePage(_ page: [OfflineCopy], at offset: Int) -> Page {
-    let start = page.isEmpty ? max(0, offset - 50) : offset
-    return Page(rows: Array(page.prefix(50)), more: page.count > 50, offset: start)
-  }
-
   func removeCopy(_ row: OfflineCopy) {
     do { try store.remove(row) } catch { store.message = "请停止播放或暂停下载后再移除" }
   }
@@ -382,14 +387,5 @@ extension DownloadsView {
       Button(row.ready ? "移除" : "取消", role: .destructive) { removing = row }
         .disabled(store.running(row))
     }.buttonStyle(MediaButtonStyle(.inline))
-  }
-}
-
-extension OfflineCopy {
-  var downloadCaption: String {
-    let bytes = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
-    guard let clip, !clip.episode.isEmpty, !clip.series.isEmpty else { return bytes }
-    let episode = clip.season.isEmpty ? "第 \(clip.episode) 集" : "S\(clip.season) E\(clip.episode)"
-    return episode + " · " + bytes
   }
 }
