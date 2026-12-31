@@ -91,6 +91,7 @@ struct HomeCards: View {
   var library: String?
   var summaries: [String: WorkSummary] = [:]
   var groups: [MovieSet] = []
+  var estimates: [String: WatchTime] = [:]
   var leadingBanner = false
   var onDismiss: ((Clip) -> Void)?
   #if os(macOS)
@@ -138,7 +139,7 @@ struct HomeCards: View {
       let summary = ViewingChanges.shared.summary(store.client.address, clip, summaries[clip.id])
       let tile = HomeTile(
         item: clip, client: store.client, resume: resume,
-        arrival: arrival, seasonInfo: seasons[clip.id],
+        estimate: estimates[clip.id], arrival: arrival, seasonInfo: seasons[clip.id],
         libraryWork: library != nil,
         summary: summary,
         status: library == nil
@@ -191,6 +192,7 @@ struct HomeTile: View {
   let item: Clip
   let client: PlaybackClient
   let resume: Bool
+  var estimate: WatchTime?
   var arrival = false
   var seasonInfo: RecentSeason?
   var libraryWork = false
@@ -199,6 +201,7 @@ struct HomeTile: View {
   var saved = false
   var caption: String {
     if resume {
+      if let estimate { return estimate.label }
       let remaining = item.progress.duration - item.progress.position
       if remaining > 0 && remaining.isFinite {
         return "剩余 " + ceil(remaining / 60).formatted() + " 分钟"

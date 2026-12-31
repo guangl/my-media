@@ -49,10 +49,14 @@ struct ExpandedShelf: View {
   @State private var loading = true
 
   var body: some View {
-    ShelfPosterGrid(
-      row: row, store: store, items: row.visible(store.data, clips: clips, expanded: true),
-      loading: loading
-    )
+    let items = row.visible(store.data, clips: clips, expanded: true)
+    Group {
+      if row.id == .continuing {
+        ContinuingShelf(row: row, store: store, items: items, loading: loading)
+      } else {
+        ShelfPosterGrid(row: row, store: store, items: items, loading: loading)
+      }
+    }
     #if os(iOS)
       .modifier(ShelfPlaybackHost(client: store.client))
     #endif
