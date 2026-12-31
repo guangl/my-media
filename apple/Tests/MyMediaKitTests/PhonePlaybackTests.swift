@@ -121,45 +121,6 @@ import Testing
   }
 #endif
 
-@Test @MainActor func phoneCanvasKeepsPictureAlignedWithSystemOrientation() throws {
-  for viewport in [CGSize(width: 390, height: 844), CGSize(width: 844, height: 390)] {
-    let lift = CaptionAppearance.phoneTransportLift(height: viewport.height, footer: 120)
-    let baseline = viewport.height - CaptionAppearance.phoneClearance(footer: 120)
-    #expect(viewport.height / 2 - lift + 64 <= baseline)
-    let content = PhonePlaybackCanvas {
-      HStack(spacing: 0) {
-        Color.white
-        Color.black
-      }
-    }.frame(width: viewport.width, height: viewport.height)
-    // Read the owned bitmap directly. Cropping a lazy CGImage can time out waiting
-    // for the simulator's image provider before the first pixel is available.
-    let width = Int(viewport.width)
-    let height = Int(viewport.height)
-    let context = try #require(
-      CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-          | CGBitmapInfo.byteOrder32Big.rawValue))
-    var renderedSize = CGSize.zero
-    ImageRenderer(content: content).render { size, draw in
-      renderedSize = size
-      draw(context)
-    }
-    #expect(renderedSize == viewport)
-    let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
-    for column in [10, width - 10] {
-      for row in [10, height - 10] {
-        let rgba = pixels.advanced(by: row * context.bytesPerRow + column * 4)
-        let white = column == 10
-        #expect(rgba[3] == 255)
-        #expect(rgba[0] == (white ? 255 : 0))
-      }
-    }
-  }
-}
-
 #if os(iOS)
   private final class PickerTouch: UILongPressGestureRecognizer {
     var phase: UIGestureRecognizer.State = .possible

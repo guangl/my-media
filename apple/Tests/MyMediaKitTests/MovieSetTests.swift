@@ -226,3 +226,37 @@ private func numberedMovie(_ id: String) -> Clip {
   let clips = ["a2": movie("a2"), "c": movie("c")]
   #expect(group.queue(clips, current: movie("c2")).map(\.id) == ["a2", "c2"])
 }
+
+@Test func movieDetailsPreferTheEditedTitleAndFormatFileProperties() {
+  var clip = Clip()
+  clip.provider = "tmdb"
+  clip.series = "超辉夜姬!"
+  clip.path = "/media/电影/超辉夜姬！.mkv"
+  clip.title = "超时空辉夜姬！"
+  clip.technical = "matroska,webm · hevc / eac3 · 8523.2 秒 · 4k"
+  #expect(clip.detailWorkTitle == "超时空辉夜姬！")
+  #expect(clip.series == "超辉夜姬!")
+  #expect(clip.technicalSummary == "MKV · HEVC / EAC3 · 2:22:03 · 4K")
+  #expect(clip.technical.contains("8523.2 秒"))
+  clip.measuredSeconds = 3600
+  #expect(clip.technicalSummary == "MKV · HEVC / EAC3 · 1:00:00 · 4K")
+  clip.fields = [
+    .with {
+      $0.key = "title"
+      $0.value = "元数据片名"
+    }
+  ]
+  #expect(clip.detailWorkTitle == "元数据片名")
+  clip.provider = "av"
+  #expect(clip.detailWorkTitle == clip.series)
+}
+
+@Test func legacyFilePropertiesKeepWarningsAndHandleInvalidDurations() {
+  var clip = Clip()
+  clip.technical = "mp4 · h264 / aac · 65.9s · hdr10+ · 外挂字幕异常"
+  #expect(clip.technicalSummary == "MP4 · H264 / AAC · 0:01:05 · HDR10+ · 外挂字幕异常")
+  clip.technical = "flac · nan 秒 · 0 秒"
+  #expect(clip.technicalSummary == "FLAC")
+  clip.technical = "matroska,webm · av1 / opus"
+  #expect(clip.technicalSummary == "MATROSKA,WEBM · AV1 / OPUS")
+}

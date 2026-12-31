@@ -11,6 +11,7 @@ private let secondID = "00000000-1111-4222-8333-444444444444"
 private func film(_ code: String, _ credits: [(String, String)]) throws -> Clip {
   let names = credits.map { $0.1 }.joined(separator: "、")
   let data = try JSONEncoder().encode(credits.map { ["id": $0.0, "name": $0.1] })
+  let creditsJSON = try #require(String(data: data, encoding: .utf8))
   return Clip.with {
     $0.id = code
     $0.libraryID = "private-library"
@@ -30,7 +31,7 @@ private func film(_ code: String, _ credits: [(String, String)]) throws -> Clip 
       },
       .with {
         $0.key = "_actressCredits"
-        $0.value = String(decoding: data, as: UTF8.self)
+        $0.value = creditsJSON
       },
     ]
   }
@@ -49,30 +50,30 @@ private func film(_ code: String, _ credits: [(String, String)]) throws -> Clip 
 }
 
 @Test @MainActor func actressWorksFollowIDAcrossRenamesWithoutMixingNamesOrLibraries() throws {
-  let a = try film("A", [(firstID, "旧译名")])
-  let b = try film("B", [(secondID, "乙"), (firstID, "新艺名")])
-  let c = try film("C", [(secondID, "旧译名")])
-  var d = a
-  d.libraryID = "another-library"
-  let target = try #require(a.actressCredits.first)
+  let original = try film("A", [(firstID, "旧译名")])
+  let renamed = try film("B", [(secondID, "乙"), (firstID, "新艺名")])
+  let namesake = try film("C", [(secondID, "旧译名")])
+  var otherLibrary = original
+  otherLibrary.libraryID = "another-library"
+  let target = try #require(original.actressCredits.first)
   let rows = CreditRows(
     client: PlaybackClient(address: "file:///offline"), person: target.person,
-    role: "", items: [a, b, c, d], actress: target)
+    role: "", items: [original, renamed, namesake, otherLibrary], actress: target)
   #expect(rows.matches.map(\.id) == ["A", "B"])
 }
 
 #if os(macOS)
   @Test @MainActor func actressProfileSendsTheSameIDForEveryPage() async throws {
-    let a = try film("A", [(firstID, "林晴"), (secondID, "江月")])
-    let b = try film("B", [(secondID, "江悦")])
-    let actress = try #require(a.actressCredits.last)
+    let firstFilm = try film("A", [(firstID, "林晴"), (secondID, "江月")])
+    let nextFilm = try film("B", [(secondID, "江悦")])
+    let actress = try #require(firstFilm.actressCredits.last)
     let client = PlaybackClient(address: "file:///offline")
     let store = ShelfStore(client: client)
     var calls = [CatalogClient.Request]()
     func load(_ request: CatalogClient.Request) async throws -> CatalogClient.Page {
       calls.append(request)
       return .with {
-        $0.items = request.after.isEmpty ? [a] : [b]
+        $0.items = request.after.isEmpty ? [firstFilm] : [nextFilm]
         $0.next = request.after.isEmpty ? "next" : ""
       }
     }
@@ -84,7 +85,7 @@ private func film(_ code: String, _ credits: [(String, String)]) throws -> Clip 
       })
     #expect(calls.map(\.after) == ["", "next"])
     for request in calls {
-      #expect(request.libraryID == a.libraryID && !request.allLibraries)
+      #expect(request.libraryID == firstFilm.libraryID && !request.allLibraries)
       #expect(request.query.isEmpty && request.searchGroup.isEmpty)
       #expect(request.sort == "release_desc" && !request.displayOnly)
       #expect(

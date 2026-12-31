@@ -171,7 +171,8 @@ struct VersionSelector: View {
       if !clip.path.isEmpty {
         let file = report?.versions.first { $0.id == clip.id }
         let summary =
-          file?.summary ?? MediaProperties.parts(clip.technical, path: clip.path).joined(separator: " · ")
+          file?.summary
+          ?? MediaProperties.parts(clip.technical, path: clip.path).joined(separator: " · ")
         VStack(alignment: .leading, spacing: 6) {
           Divider().padding(.bottom, 8)
           HStack {

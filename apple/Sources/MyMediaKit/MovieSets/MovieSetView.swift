@@ -94,28 +94,6 @@ struct MovieSetView: View {
   }
 }
 
-struct MovieSetCaption {
-  let code, name, date, people, help: String
-}
-
-extension MovieSet.Film {
-  func caption(_ clip: Clip?) -> MovieSetCaption {
-    let numbered = clip?.provider == "av"
-    let code = numbered ? clip?.externalID ?? "" : ""
-    var name = title.isEmpty ? clip?.display ?? "" : title
-    if !code.isEmpty, name.hasPrefix(code + " ") {
-      name = String(name.dropFirst(code.count + 1))
-    }
-    let cast = clip?.detail(numbered ? "actresses" : "actors") ?? ""
-    let directors = numbered ? "" : clip?.detail("directors") ?? ""
-    let people = cast.isEmpty && !directors.isEmpty ? "导演 " + directors : cast
-    let released = date.isEmpty ? clip?.detail("date") ?? "" : date
-    let help = [title, people, directors, clip?.summary ?? ""]
-      .filter { !$0.isEmpty }.joined(separator: "\n")
-    return MovieSetCaption(code: code, name: name, date: released, people: people, help: help)
-  }
-}
-
 private struct MovieSetTile: View {
   let client: PlaybackClient
   let film: MovieSet.Film
