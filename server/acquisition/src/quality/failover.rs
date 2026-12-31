@@ -1,9 +1,9 @@
 //! Keep failed releases separate from the short-lived retry queue. A fresh
 //! catalogue binding must never inherit another file's failed releases.
-use super::{cleanup, engine, finish, transaction::Work};
+use super::{cleanup, finish, transaction::Work};
 use crate::{
     Result, delivery,
-    downloads::{self, Qb},
+    downloads::{self, Qb, engine},
     entries, id, merge, now, num, project, recovery, remove, rows, s, xunlei,
 };
 use serde_json::{Value, json};

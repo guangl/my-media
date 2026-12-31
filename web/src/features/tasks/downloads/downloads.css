@@ -86,7 +86,10 @@
 }
 .downloadFilters {
   display: grid;
-  grid-template-columns: 1fr 190px clamp(200px, 22cqi, 270px);
+  grid-template-columns: minmax(130px, 1fr) minmax(150px, 1fr) minmax(170px, 1.3fr) minmax(
+      180px,
+      2fr
+    );
   align-items: center;
   gap: 12px;
 }
@@ -122,7 +125,23 @@
 .downloadFilters .downloadGroupPicker {
   display: none;
 }
-.downloadFilters .downloadStatePicker input {
+.downloadFilters .downloadStates {
+  grid-column: 1 / -1;
+}
+.failureSummary {
+  align-items: center;
+  background: var(--bg);
+  padding: 6px 12px;
+  border-radius: 10px;
+}
+.failureSummary strong {
+  padding: 6px 4px;
+  color: var(--ink);
+}
+.downloadFilters > * {
+  min-width: 0;
+}
+.downloadFilters input {
   text-overflow: ellipsis;
 }
 @media (pointer: fine) {
@@ -138,8 +157,13 @@
     grid-template-columns: 1fr;
     gap: 16px;
   }
+}
+@container (max-width: 710px) {
   .downloadFilters {
-    grid-template-columns: minmax(130px, 160px) minmax(170px, 210px) minmax(180px, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .downloadFilters .searchField {
+    grid-column: 1 / -1;
   }
   .downloadFilters .downloadStates {
     display: none;
@@ -188,11 +212,7 @@
     grid-template-columns: 1fr 1fr 1.4fr 1fr;
   }
   .downloadFilters {
-    grid-template-columns: 2fr 3fr;
     gap: 8px;
-  }
-  .downloadFilters .searchField {
-    grid-column: 1 / -1;
   }
 }
 @container (max-width: 292px) {

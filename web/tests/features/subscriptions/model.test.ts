@@ -145,3 +145,38 @@ it("仅显示本条私密订阅的活动下载进度", () => {
   });
   expect(checking.downloadStatus).toBe("校验中");
 });
+
+it("可在筛选后按更新时间或中文名称自然排序，保留原始顺序和对象", () => {
+  const common: Item = {
+    id: "1",
+    kind: "series",
+    typeName: "电视剧",
+    title: "夜航 10",
+    updated: 20,
+    enabled: true,
+    status: "订阅中",
+    image: "",
+    progress: "",
+  };
+  const items = [
+    common,
+    { ...common, id: "2", title: "夜航 2", updated: 0 },
+    { ...common, id: "3", title: "春日", updated: 30, enabled: false },
+  ];
+  const original = [...items];
+  expect(filterItems(items, "", "", "", "最近更新").map((item) => item.id)).toEqual([
+    "3",
+    "1",
+    "2",
+  ]);
+  expect(filterItems(items, "", "", "", "作品名称").map((item) => item.id)).toEqual([
+    "3",
+    "2",
+    "1",
+  ]);
+  expect(filterItems(items, "夜航", "电视剧", "订阅中", "作品名称")).toEqual([
+    original[1],
+    original[0],
+  ]);
+  expect(filterItems(items, "", "", "", "默认排序")).toEqual(original);
+});

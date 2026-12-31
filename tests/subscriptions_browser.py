@@ -16,9 +16,11 @@ def check_subscriptions(page, address):
 
     movie = item("film", "夜航", "movie", "电影")
     anime = item("series", "秋日列车", "anime", "番剧")
+    movie.update(updated=2)
+    anime.update(updated=1)
     shows = {row["id"]: row for row in [movie, anime]}
     jobs = dict(first=dict(tag="episode", key="series", title="秋日列车 第一集", at=1,
-                           progress=0.5, speed=2097152, state="downloading"))
+                           progress=0.5, speed=2097152, state="downloading", downloader="迅雷"))
     state = dict(items=list(shows.values()), shows=shows, jobs=jobs, events=[],
                  live=False, preview=True, kinds=["anime", "movie"], interval=60)
     day = page.evaluate("new Date(Date.now() + 8 * 3600000).getUTCDay() || 7")
@@ -51,6 +53,15 @@ def check_subscriptions(page, address):
         content_type="image/svg+xml",
         body='<svg xmlns="http://www.w3.org/2000/svg" width="2" height="3"/>'))
     page.goto(address + "/subscriptions")
+    order = page.get_by_role("combobox", name="订阅排序")
+    titles = page.locator(".subRow strong")
+    if page.viewport_size["width"] <= 760:
+        assert order.bounding_box()["width"] == page.get_by_label("搜索订阅", exact=True).bounding_box()["width"]
+    choose(order, "作品名称")
+    expect(titles).to_have_text(["秋日列车", "夜航"])
+    choose(order, "最近更新")
+    expect(titles).to_have_text(["夜航", "秋日列车"])
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_text("夜航", exact=True).click()
     button("暂停订阅").wait_for()
     page.keyboard.press("Escape")
@@ -66,6 +77,8 @@ def check_subscriptions(page, address):
     button("批量管理").click()
     page.get_by_role("checkbox", name="已选择 0 项").check()
     page.get_by_text("已选择 2 项").wait_for()
+    choose(order, "作品名称")
+    expect(titles).to_have_text(["秋日列车", "夜航"])
     choose(page.get_by_role("combobox", name="媒体类型"), "番剧")
     page.get_by_text("已选择 1 项").wait_for()
     button("暂停").click()
@@ -129,7 +142,7 @@ def check_subscriptions(page, address):
     page.get_by_text("暂无订阅运行记录").wait_for()
     movie.update(hint="尚未找到符合条件的资源。")
     upgrade = dict(tag="upgrade-1", movieId="movie-1", title="暮色", state="待核验",
-                   at=2, progress=1, version=dict(title="BDRemux"))
+                   at=2, progress=1, downloader="qBittorrent", version=dict(title="BDRemux"))
     state.update(events=[dict(at=1, text="本地检查完成")], downloader=dict(connected=True),
                  upgrades=[upgrade])
     page.goto(address + "/tasks?page=downloads")
@@ -142,22 +155,48 @@ def check_subscriptions(page, address):
     viewport = page.viewport_size
     for width in (1280, 390):
         page.set_viewport_size(dict(width=width, height=850))
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         bars = page.locator(".downloadProgress").evaluate_all(
             "els => els.map(el => { const { x, width } = el.getBoundingClientRect(); return [x, width] })"
         )
         assert len(bars) == 2 and bars[0] == bars[1] and bars[0][1] > 0, bars
     page.set_viewport_size(dict(width=1440, height=850))
     history = dict(upgrade, tag="result-old", state="下载失败，保留原版", at=1, failed=True,
-                   monthly=True, transferDetail="迅雷 · 根据版权方要求，无法帮您下载")
+                   monthly=True, downloader="迅雷", transferDetail="迅雷 · 根据版权方要求，无法帮您下载")
     state.update(upgrades=[history, upgrade])
     button("刷新状态").click()
+    source = page.get_by_role("combobox", name="任务来源")
+    engine = page.get_by_role("combobox", name="下载器", exact=True)
+    choose(engine, "迅雷")
+    expect(button("全部 2")).to_be_visible()
+    choose(source, "画质升级")
+    expect(button("全部 1")).to_be_visible()
+    choose(source, "月检升级")
+    button("版权限制 1").click()
+    expect(page.locator(".downloadRow")).to_have_count(1)
+    expect(button("版权限制 1")).to_have_attribute("aria-pressed", "true")
+    choose(engine, "qBittorrent")
+    expect(button("版权限制 0")).to_be_visible()
+    expect(page.get_by_text("没有符合条件的下载任务")).to_be_visible()
+    button("清除筛选").click()
+    expect(button("全部 4")).to_have_attribute("aria-pressed", "true")
     button("历史失败 1").click()
     expect(button("异常 0")).to_be_visible()
     expect(page.get_by_text("历史 · 下载失败", exact=True)).to_be_visible()
     expect(page.get_by_text("当前待核验 · 保留原版 · 迅雷 · 根据版权方要求，无法帮您下载 · BDRemux")).to_be_visible()
+    extra = [dict(history, tag=f"result-extra-{i}", movieId=f"extra-{i}",
+                  title=f"月色 {i}", state="下载超时", transferDetail="") for i in range(21)]
+    state.update(upgrades=[history, upgrade, *extra])
+    button("刷新状态").click()
+    expect(button("超时 21")).to_be_visible()
+    button("下一页").click()
+    expect(page.locator(".downloadRow")).to_have_count(2)
+    button("超时 21").click()
+    expect(page.locator(".downloadRow")).to_have_count(20)
     state.update(upgrades=[upgrade])
     button("刷新状态").click()
     expect(button("历史失败 0")).to_be_visible()
+    expect(button("超时 0")).to_have_attribute("aria-pressed", "true")
     button("进行中 2").click()
     status = page.get_by_role("combobox", name="具体状态")
     choose(status, "待核验")
@@ -173,6 +212,12 @@ def check_subscriptions(page, address):
     choose(status, "下载中")
     expect(page.locator(".downloadRow")).to_have_count(1)
     choose(status, "")
+    choose(source, "订阅下载")
+    choose(engine, "迅雷")
+    expect(page.locator(".downloadRow")).to_have_count(1)
+    expect(page.get_by_text("秋日列车", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    button("清除筛选").click()
     page.set_viewport_size(viewport)
     search = page.get_by_label("搜索下载任务")
     search.fill("秋日")

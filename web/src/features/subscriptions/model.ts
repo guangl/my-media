@@ -93,14 +93,31 @@ export function searchText(value: string) {
     .toLowerCase()
     .replace(/[\p{P}\p{S}\s]+/gu, "");
 }
-export function filterItems(items: Item[], text: string, type: string, status: string) {
+export const subscriptionOrders = ["默认排序", "最近更新", "作品名称"] as const;
+export type SubscriptionOrder = (typeof subscriptionOrders)[number];
+const titles = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+export function filterItems(
+  items: Item[],
+  text: string,
+  type: string,
+  status: string,
+  order: SubscriptionOrder = "默认排序",
+) {
   const query = searchText(text);
-  if (!type && !status && !query) return items;
-  return items.filter(
-    (r) =>
-      (!type || type === r.typeName) &&
-      (!status || status === r.status) &&
-      (!query || searchText(r.title).includes(query)),
+  const matches =
+    !type && !status && !query
+      ? items
+      : items.filter(
+          (r) =>
+            (!type || type === r.typeName) &&
+            (!status || status === r.status) &&
+            (!query || searchText(r.title).includes(query)),
+        );
+  if (order === "默认排序") return matches;
+  return [...matches].sort(
+    (a, b) =>
+      (order === "最近更新" ? b.updated - a.updated : 0) || titles.compare(a.title, b.title),
   );
 }
 export type Role = "director" | "actor" | "actress";

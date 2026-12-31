@@ -3,8 +3,14 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
 import { Check, RotateCcw } from "lucide-react";
 import { SearchField } from "../ui/SearchField";
-import type { Item } from "./model";
-import { filterItems, displayTitle, subscriptionFraction, subscriptionProgress } from "./model";
+import type { Item, SubscriptionOrder } from "./model";
+import {
+  subscriptionOrders,
+  filterItems,
+  displayTitle,
+  subscriptionFraction,
+  subscriptionProgress,
+} from "./model";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
 
@@ -131,9 +137,13 @@ export function List({
 }) {
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
+  const [order, setOrder] = useState<SubscriptionOrder>("默认排序");
   const [text, setText] = useState("");
   const [selected, setSelected] = useState(() => new Set<string>());
-  const rows = useMemo(() => filterItems(items, text, type, status), [items, text, type, status]);
+  const rows = useMemo(
+    () => filterItems(items, text, type, status, order),
+    [items, text, type, status, order],
+  );
   const missing = items.filter((item) => item.enabled && item.status === "待补齐").length;
   const keys = selected.size ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [];
   const types = useMemo(
@@ -208,6 +218,13 @@ export function List({
           value={status}
           data={states}
           onChange={(v) => setStatus(v || "")}
+        />
+        <Select<SubscriptionOrder>
+          className="subscriptionOrder"
+          aria-label="订阅排序"
+          value={order}
+          data={[...subscriptionOrders]}
+          onChange={(v) => v && setOrder(v)}
         />
       </div>
       {selecting && (

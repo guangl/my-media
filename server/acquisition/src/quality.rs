@@ -4,7 +4,7 @@ use crate::discovery::quality_episode;
 use crate::{
     Acquisition, Result,
     delivery::{self, identity, probe},
-    downloads::{self, Qb},
+    downloads::{self, Qb, engine},
     entries, feeds, id, merge, model, now, num, project, recovery, releases, remove, rows, s,
     xunlei,
 };
@@ -57,14 +57,6 @@ pub fn public(job: &Value) -> Value {
     }
     v
 }
-fn engine(job: &Value) -> &'static str {
-    if job["_xl"].is_object() {
-        "迅雷"
-    } else {
-        "qBittorrent"
-    }
-}
-
 pub fn snapshot(st: &Value, out: &mut Value) {
     let jobs = &st["_upgrades"];
     let queue = &st["_quality"];

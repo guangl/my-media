@@ -332,3 +332,86 @@ it("画质复查区分没有资源和候选不达标，保留结束状态", () =
     expect(row).toMatchObject({ group: "已结束", detail: comparison });
   }
 });
+
+it("下载器、任务来源、作品和分组可组合筛选，旧记录不推断月检或下载器", () => {
+  const upgrade = { ...job, title: "暮色", version: { title: "4K" }, downloader: "迅雷" };
+  const rows = downloadRows({
+    items: [film],
+    jobs: { episode: { ...job, key: "episode", downloader: "迅雷" } },
+    upgrades: [
+      { ...upgrade, tag: "result-a", monthly: true, state: "下载失败" },
+      { ...upgrade, tag: "result-b", monthly: false, state: "下载失败", downloader: "qBittorrent" },
+      { ...upgrade, tag: "upgrade-c", state: "核验中", downloader: undefined },
+    ],
+  });
+  const result = downloadFilters(rows, "历史失败", "历史 · 下载失败", {
+    search: "暮 色",
+    downloader: "迅雷",
+    source: "月检升级",
+  });
+  expect(result.groupOptions[0].count).toBe(1);
+  expect(result.selected.map((r) => r.id)).toEqual(["result-a"]);
+  expect(downloadFilters(rows, "全部", "", { source: "画质升级" }).selected).toHaveLength(3);
+  expect(
+    downloadFilters(rows, "全部", "", { source: "非月检升级" }).selected.map((r) => r.id),
+  ).toEqual(["result-b"]);
+  expect(
+    downloadFilters(rows, "全部", "", { source: "订阅下载", downloader: "未标明" }).selected.map(
+      (r) => r.id,
+    ),
+  ).toEqual([film.id]);
+  expect(
+    downloadFilters(rows, "全部", "", { source: "订阅下载", downloader: "迅雷" }).selected.map(
+      (r) => r.id,
+    ),
+  ).toEqual(["episode"]);
+  const empty = downloadFilters([], "全部", "", { downloader: "迅雷", reason: "超时" });
+  expect(empty.downloaderOptions.at(-1)?.value).toBe("迅雷");
+  expect(empty.reasonOptions).toEqual([{ value: "超时", count: 0 }]);
+});
+
+it("每条失败只按本次诊断归类，忽略后续结果、旧下载、标题和进行中任务", () => {
+  const upgrade = {
+    ...job,
+    version: { title: "版权限制" },
+    previousTransfer: "下载停滞",
+    laterState: "超时",
+    failed: true,
+  };
+  const rows = downloadRows({
+    items: [{ ...film, status: "异常", hint: "其他提示" }],
+    jobs: {
+      missing: { ...job, key: "a", state: "missingFiles" },
+      stalled: { ...job, key: "b", state: "stalledDL" },
+      disk: {
+        ...job,
+        key: "c",
+        state: "error",
+        transferDetail: "qBittorrent · No space left on device",
+      },
+    },
+    upgrades: [
+      {
+        ...upgrade,
+        tag: "result-a",
+        state: "下载失败",
+        transferDetail: "迅雷 · 根据版权方要求，无法帮您下载",
+      },
+      { ...upgrade, tag: "result-b", state: "核验未通过，保留原版" },
+      { ...upgrade, tag: "result-c", state: "核验未通过，时长不符" },
+      { ...upgrade, tag: "result-d", state: "未找到更优版本", failed: false },
+    ],
+  });
+  const result = downloadFilters(rows, "全部", "", { reason: "核验未通过" });
+  expect(result.selected.map((r) => r.id)).toEqual(["result-b", "result-c"]);
+  expect(Object.fromEntries(result.reasonOptions.map((r) => [r.value, r.count]))).toEqual({
+    文件异常: 1,
+    空间不足: 1,
+    版权限制: 1,
+    核验未通过: 2,
+    其他或原因不明: 1,
+  });
+  expect(downloadFilters(rows, "历史失败", "历史 · 下载失败").reasonOptions).toEqual([
+    { value: "版权限制", count: 1 },
+  ]);
+});

@@ -20,6 +20,14 @@ use std::collections::BTreeSet;
 
 pub(crate) mod selection;
 
+pub(crate) fn engine(job: &Value) -> &'static str {
+    if job["_xl"].is_object() {
+        "迅雷"
+    } else {
+        "qBittorrent"
+    }
+}
+
 pub(crate) fn collides(jobs: &Value, job: &Value) -> bool {
     let hash = &job["_expected"];
     hash.is_string()

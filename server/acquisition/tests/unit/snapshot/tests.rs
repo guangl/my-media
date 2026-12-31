@@ -271,3 +271,29 @@ fn readiness_needs_consistent_job_ownership_path_url_and_identity() {
         assert_eq!(app.snapshot(&request)["_deliveries"], json!({}), "{field}");
     }
 }
+
+#[test]
+fn subscription_downloaders_follow_current_transfer_without_exposing_checkpoints() {
+    let temp = tempdir().unwrap();
+    let app = service(&temp, true, false);
+    let mut st = app.read();
+    st["shows"]["k"] = json!({"kind":"anime"});
+    st["jobs"] = json!({
+        "qb":{"key":"k","tag":"qb","_expected":"secret"},
+        "xl":{"key":"k","tag":"xl","_expected":"secret","_xl":{"id":"secret"}},
+        "xl_only":{"key":"k","tag":"xl_only","_xl":{"id":"secret"}},
+        "old":{"key":"k","tag":"old"},
+        "legacy":{"key":"k","tag":"legacy","_legacyShow":{},"_expected":"secret"}
+    });
+    app.commit(&st).unwrap();
+    for compact in [true, false] {
+        let view = app.snapshot(&json!({"compact":compact}));
+        let jobs = &view["jobs"];
+        assert_eq!(jobs["qb"]["downloader"], "qBittorrent");
+        assert_eq!(jobs["xl"]["downloader"], "迅雷");
+        assert_eq!(jobs["xl_only"]["downloader"], "迅雷");
+        assert!(jobs["old"].get("downloader").is_none());
+        assert!(jobs["legacy"].get("downloader").is_none());
+        assert!(!jobs.to_string().contains("secret"));
+    }
+}

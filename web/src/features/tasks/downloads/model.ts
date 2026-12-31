@@ -1,4 +1,4 @@
-import { downloadStatus } from "../../subscriptions/model";
+import { downloadStatus, searchText } from "../../subscriptions/model";
 import type { Item, Job, Snapshot } from "../../subscriptions/model";
 
 export const groups = ["进行中", "异常", "未提交", "已结束", "历史失败"] as const;
@@ -193,7 +193,59 @@ export function scanProgress(scan: NonNullable<Snapshot["qualityScan"]>) {
   };
 }
 
-export function downloadFilters(rows: Download[], group: DownloadGroup, status: string) {
+export const sources = ["订阅下载", "画质升级", "月检升级", "非月检升级"] as const;
+export type DownloadSource = (typeof sources)[number] | "";
+export type DownloadCriteria = {
+  search?: string;
+  downloader?: string;
+  source?: DownloadSource;
+  reason?: string;
+};
+
+function matchesSource(row: Download, source: DownloadSource) {
+  if (!source) return true;
+  const upgrade = row.type === "画质升级";
+  if (source === "订阅下载") return !upgrade;
+  if (source === "画质升级") return upgrade;
+  return upgrade && row.job?.monthly === (source === "月检升级");
+}
+
+// Only interpret diagnostics for this attempt. Titles, older transfers and
+// later outcomes in the rendered description can refer to other attempts.
+function failureReason(row: Download) {
+  if (row.group !== "异常" && row.group !== "历史失败") return "";
+  const job = row.job;
+  const message = job ? [job.state, job.transferDetail, job.error].join(" ") : (row.detail ?? "");
+  if (/版权方|版权限制/.test(message)) return "版权限制";
+  if (/空间不足|No space left/.test(message)) return "空间不足";
+  if (/missingFiles|文件缺失|文件不可用|文件已变动|No such file/.test(message)) return "文件异常";
+  if (/权限|只读|Permission denied|Read-only file/.test(message)) return "读写受限";
+  if (/核验未通过|核验失败/.test(message)) return "核验未通过";
+  if (/停滞/.test(message)) return "下载停滞";
+  if (/超时|timed out/.test(message)) return "超时";
+  if (/拒绝任务/.test(message)) return "下载器拒绝";
+  if (/资源检查失败|检索失败|查询失败/.test(message)) return "资源查询失败";
+  if (/下载失败/.test(message)) return "下载失败";
+  return "其他或原因不明";
+}
+
+const engine = (row: Download) => row.job?.downloader?.trim() || "未标明";
+
+export function downloadFilters(
+  all: Download[],
+  group: DownloadGroup,
+  status: string,
+  { search = "", downloader = "", source = "", reason = "" }: DownloadCriteria = {},
+) {
+  const engines = new Set(all.map(engine));
+  if (downloader) engines.add(downloader);
+  const text = searchText(search);
+  const rows = all.filter(
+    (row) =>
+      matchesSource(row, source) &&
+      (!downloader || engine(row) === downloader) &&
+      (!text || searchText(row.title).includes(text)),
+  );
   const groupOptions = (["全部", ...groups] as const).map((value) => {
     const count = value === "全部" ? rows.length : rows.filter((row) => row.group === value).length;
     return { value, count, label: value + " " + count };
@@ -203,13 +255,30 @@ export function downloadFilters(rows: Download[], group: DownloadGroup, status: 
   for (const row of scoped) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
   // Keep the chosen badge visible when a refresh or search removes its last match.
   if (status && !counts.has(status)) counts.set(status, 0);
+  const reasons = new Map<string, number>();
+  const selected = scoped.filter((row) => {
+    if (status && row.status !== status) return false;
+    const cause = failureReason(row);
+    if (cause) reasons.set(cause, (reasons.get(cause) ?? 0) + 1);
+    return !reason || cause === reason;
+  });
+  if (reason && !reasons.has(reason)) reasons.set(reason, 0);
   return {
+    downloaderOptions: [
+      { value: "", label: "全部下载器" },
+      ...Array.from(engines)
+        .sort()
+        .map((value) => ({ value, label: value })),
+    ],
+    reasonOptions: Array.from(reasons, ([value, count]) => ({ value, count })).sort(
+      (a, b) => b.count - a.count,
+    ),
     groupOptions,
     statusOptions: [
       { value: "", label: "全部状态" },
       ...Array.from(counts, ([value, count]) => ({ value, label: value + " " + count })),
     ],
-    selected: status ? scoped.filter((row) => row.status === status) : scoped,
+    selected,
   };
 }
 

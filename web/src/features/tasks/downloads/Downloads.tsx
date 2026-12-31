@@ -1,10 +1,9 @@
 import { Button, Group, Popover, Progress, Select, Stack } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Info, RefreshCw } from "lucide-react";
+import { Info, RefreshCw, RotateCcw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { subscriptionRequest } from "../../../api/client";
 import type { Snapshot } from "../../subscriptions/model";
-import { searchText } from "../../subscriptions/model";
 import { subscriptionOptions } from "../../subscriptions/queries";
 import { UpgradeButton } from "../../quality/UpgradeButton";
 import { EmptyState } from "../../ui/EmptyState";
@@ -17,9 +16,10 @@ import {
   downloadRows,
   downloadTimes,
   scanProgress,
+  sources,
   transferProgress,
 } from "./model";
-import type { Download, DownloadGroup } from "./model";
+import type { Download, DownloadGroup, DownloadSource } from "./model";
 import "./downloads.css";
 
 const pageSize = 20;
@@ -53,7 +53,7 @@ function DownloadRow({
           <small>
             {[
               row.type,
-              job?.monthly === true ? "月检" : job?.monthly === false ? "手动检查" : undefined,
+              job?.monthly === true ? "月检" : job?.monthly === false ? "非月检" : undefined,
               job?.downloader,
               ...(job ? downloadTimes(job, date.format) : []),
             ]
@@ -167,6 +167,9 @@ function QualityScan({
 
 export function Downloads() {
   const [search, setSearch] = useState("");
+  const [downloader, setDownloader] = useState("");
+  const [source, setSource] = useState<DownloadSource>("");
+  const [reason, setReason] = useState("");
   const [group, setGroup] = useState<DownloadGroup>("全部");
   const [status, setStatus] = useState("");
   const [start, setStart] = useState(0);
@@ -185,13 +188,16 @@ export function Downloads() {
     },
   });
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
-  const text = searchText(search);
-  const matches = rows.filter((row) => searchText(row.title).includes(text));
-  const { groupOptions, statusOptions, selected } = downloadFilters(matches, group, status);
+  const { groupOptions, statusOptions, downloaderOptions, reasonOptions, selected } = useMemo(
+    () => downloadFilters(rows, group, status, { search, downloader, source, reason }),
+    [rows, group, status, search, downloader, source, reason],
+  );
+  const filtered = search || downloader || source || reason || status || group !== "全部";
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
   function selectGroup(next: DownloadGroup) {
     setGroup(next);
     setStatus("");
+    setReason("");
     setStart(0);
   }
   const online = data?.downloader?.connected;
@@ -262,13 +268,34 @@ export function Downloads() {
                 data={groupOptions}
                 onChange={(next) => next && selectGroup(next)}
               />
+              <Select<DownloadSource>
+                aria-label="任务来源"
+                value={source}
+                data={[
+                  { value: "", label: "全部来源" },
+                  ...sources.map((value) => ({ value, label: value })),
+                ]}
+                onChange={(next) => {
+                  setSource(next ?? "");
+                  setStart(0);
+                }}
+              />
               <Select
-                className="downloadStatePicker"
+                aria-label="下载器"
+                value={downloader}
+                data={downloaderOptions}
+                onChange={(next) => {
+                  setDownloader(next ?? "");
+                  setStart(0);
+                }}
+              />
+              <Select
                 aria-label="具体状态"
                 value={status}
                 data={statusOptions}
                 onChange={(next) => {
                   setStatus(next ?? "");
+                  setReason("");
                   setStart(0);
                 }}
               />
@@ -282,6 +309,44 @@ export function Downloads() {
                 }}
               />
             </div>
+            {!!reasonOptions.length && (
+              <div className="downloadStates failureSummary" role="group" aria-label="失败原因">
+                <strong>失败原因</strong>
+                {reasonOptions.map(({ value, count }) => (
+                  <button
+                    type="button"
+                    key={value}
+                    aria-pressed={reason === value}
+                    onClick={() => {
+                      setReason(reason === value ? "" : value);
+                      setStart(0);
+                    }}
+                  >
+                    {value} <span>{count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {filtered && (
+              <Group gap="xs" justify="space-between">
+                <small role="status">
+                  符合条件 {selected.length} / {rows.length} 项
+                </small>
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  leftSection={<RotateCcw size={15} aria-hidden />}
+                  onClick={() => {
+                    selectGroup("全部");
+                    setSearch("");
+                    setSource("");
+                    setDownloader("");
+                  }}
+                >
+                  清除筛选
+                </Button>
+              </Group>
+            )}
             <div className="downloadList">
               {selected.slice(offset, offset + pageSize).map((row) => (
                 <DownloadRow

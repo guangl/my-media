@@ -371,6 +371,11 @@ impl Acquisition {
                     remove(&mut job, "url")
                 }
             }
+            // Legacy imports may lack the scheduler's transfer identity.
+            if !j["_legacyShow"].is_object() && (j["_expected"].is_string() || j["_xl"].is_object())
+            {
+                job["downloader"] = json!(downloads::engine(j));
+            }
             out["jobs"][tag] = job;
             if b["_readiness"] == true
                 && let Some(identity) = receipt(st, tag, j)
