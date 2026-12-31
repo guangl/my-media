@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: true
       - run: python3 tests/community.py
       - uses: actions/upload-pages-artifact@v5
         with:
