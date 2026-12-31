@@ -5,6 +5,7 @@ import { ArrowLeft, ListChecks, Plus } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { Notice } from "../ui/Notice";
 import { Link } from "@tanstack/react-router";
+import { NovelSubscriptions } from "./novels/NovelSubscriptions";
 import { Editor } from "./Editor";
 import { List } from "./List";
 import { MediaTypes } from "./MediaTypes";
@@ -19,6 +20,7 @@ import "./list.css";
 import "./calendar.css";
 
 export function Subscriptions() {
+  const [novels, setNovels] = useState(false);
   const [kind, setKind] = useState<Kind | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [editorId, setEditorId] = useState<string>();
@@ -27,6 +29,7 @@ export function Subscriptions() {
   const [busy, setBusy] = useState(false);
   const query = useQuery({
     ...subscriptionOptions,
+    enabled: !novels,
     refetchInterval: !kind ? 30000 : false,
   });
   const data = query.data;
@@ -52,10 +55,17 @@ export function Subscriptions() {
   function send(action: string, body: unknown = {}) {
     return run(action, body).catch(() => undefined);
   }
+  if (novels) return <NovelSubscriptions close={() => setNovels(false)} />;
+  const books = (
+    <Button variant="default" onClick={() => setNovels(true)}>
+      小说订阅
+    </Button>
+  );
   if (!data)
     return (
       <main>
         <h1>订阅</h1>
+        {books}
         <Notice
           kind={query.isError ? "error" : "info"}
           action={{
@@ -90,7 +100,8 @@ export function Subscriptions() {
           )}
         </div>
         {!kind ? (
-          <Group gap="xs" wrap="nowrap" className="subHeadingActions">
+          <Group gap="xs" className="subHeadingActions">
+            {!selecting && books}
             {!selecting && items.length > 0 && (
               <Button
                 variant="default"

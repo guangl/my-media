@@ -55,6 +55,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../../migrations/0040_av_actresses.sql"),
     include_str!("../../../../migrations/0041_acquisition.sql"),
     include_str!("../../../../migrations/0042_quality_switch.sql"),
+    include_str!("../../../../migrations/0043_novel_subscriptions.sql"),
 ];
 pub const CURRENT: i32 = BASELINE + MIGRATIONS.len() as i32;
 

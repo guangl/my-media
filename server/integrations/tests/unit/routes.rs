@@ -1,4 +1,4 @@
-use super::{allowed, destination, valid_token};
+use super::{allowed, destination, novels, valid_token};
 use axum::http::Method;
 
 #[test]
@@ -34,6 +34,24 @@ fn rejects_missing_tokens_whitespace_and_long_ids() {
         &Method::GET,
         &format!("xunlei/v1/tasks/{}", "a".repeat(129))
     ));
+}
+
+#[test]
+fn novel_urls_are_limited_to_configured_origins() {
+    assert!(!allowed(&Method::POST, "novel"));
+    let origins = "https://books.example, https://second.example:8443";
+    assert!(novels::target("https://second.example:8443/series?id=1", origins).is_ok());
+    for address in [
+        "broken",
+        "file:///tmp/test",
+        "https://user@books.example",
+        "https://:secret@books.example",
+        "https://books.example/#bad",
+        "https://books.example.other",
+        "https://books.example:8888",
+    ] {
+        assert!(novels::target(address, origins).is_err());
+    }
 }
 
 #[test]

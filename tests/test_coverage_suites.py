@@ -64,7 +64,7 @@ class CoverageSuites(unittest.TestCase):
         expected = """
             valkey_benchmark discs optical operations host_regressions file_actions segments subtitles versions
             movie_sets m2 deepseek metadata_fallback harvest m3 local_media search search_quality
-            outbox m1 maintenance subscriptions_readiness subscription_timing quality_switch subtitle_fallback
+            outbox m1 maintenance subscriptions_readiness subscription_timing quality_switch novel_subscriptions subtitle_fallback
         """.split()
         browser_only = """
             journeys catalog_works catalog_paging browser overview_browser

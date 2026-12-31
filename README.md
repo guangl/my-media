@@ -31,7 +31,7 @@
 | 部署服务 | 阅读[部署配置](deploy/compose.yaml)和[服务端管理](docs/服务端管理.md)，为影片目录授予读写权限 |
 | 在 Mac 或 iPhone 上播放 | 查看[发布包](https://github.com/guangl/my-media/releases)和[播放说明](#播放与续播)。iPhone 需自行签名 |
 | 反馈问题 | [排查常见问题](SUPPORT.md)或[提交报告](https://github.com/guangl/my-media/issues/new/choose) |
-| 了解开发计划 | 查看 [v1.1.0 影视订阅与自动入库](docs/v1.1.0里程碑.md)、[v1.1.0 验收记录](docs/v1.1.0验收.md)、[首版里程碑](docs/开发里程碑.md)及[功能决策](docs/功能决策.md) |
+| 了解开发计划 | 查看 [v1.1.0 影视自动化与小说订阅](docs/v1.1.0里程碑.md)、[v1.1.0 验收记录](docs/v1.1.0验收.md)、[首版里程碑](docs/开发里程碑.md)及[功能决策](docs/功能决策.md) |
 
 通过浏览器配置、扫描和纠错，再用 Mac 或 iPhone 选择影片和版本。参见[部署和管理](docs/服务端管理.md)。
 
@@ -43,10 +43,11 @@
 - **独立建库**。开放电影、电视剧、番剧和纪录片四类媒体库。重新扫描指定目录，不迁移 Emby 的条目、收藏和观看历史。结构化资料存入 PostgreSQL，图片集中放在应用数据目录，视频旁不新增 NFO 或海报。重新扫描无法找回个人记录。
 - **入库与订阅**。片屿从目录接收视频。主服务可直接编排订阅，兼容原有独立服务，供 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用，支持番剧日历、电影和按季追剧。电影可按片名、导演或演员订阅，电视剧也可按演员订阅。连接方式、资源来源与旧订阅迁移见[影视订阅](docs/影视订阅.md)。整理顺序、语言和就绪判定见[从订阅到播放](docs/订阅到播放.md)。启用后，能访问片屿的用户都能管理订阅，请仅在可信网络使用。
 - **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由服务端合并记录。
+- **[在线小说订阅](docs/小说订阅.md)**。v1.1.0 支持在线目录、TXT 和 RSS / Atom，自动补章与追更。Web 可导出 TXT，Mac 和 iPhone 可下载到本机离线读。
 
 ### 预留的媒体类型
 
-音乐、小说和漫画暂不列入首版验收。已有库可继续浏览和扫描，保留数据结构、接口和本地索引实现。Web 仅提供影视建库入口。服务端默认拒绝新建非影视库，开发回归时可设置 `MYMEDIA_NON_VIDEO=1` 后启动服务，通过 RPC 创建本地测试库。该开关不启用音乐播放或阅读器。
+本地音乐、小说和漫画库暂不列入首版验收。已有库可继续浏览和扫描，保留数据结构、接口和本地索引实现。Web 仅提供影视建库入口。服务端默认拒绝新建非影视库，开发回归时可设置 `MYMEDIA_NON_VIDEO=1` 后启动服务，通过 RPC 创建本地测试库。该开关不启用音乐播放或阅读器。
 
 ## 架构与开发顺序
 
@@ -156,6 +157,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/tasks/jobs)、[jobs/worker](server/app/src/tasks/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[文件名与光盘章节识别](server/organizer/core/src/identify.rs)、[监听](server/app/src/ingestion/scanner/monitor.rs)、[挂载保护测试](server/tests/app/ingestion/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/library/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
+| 在线小说订阅 | [解析和追更](server/app/src/novels)、[书源访问](server/integrations/src/novels)、[Web 管理](web/src/features/subscriptions/novels)、[Apple 离线书架](apple/Sources/MyMediaKit/Subscriptions/Novels)、[端到端测试](tests/novel_subscriptions.py) |
 | 订阅与下载 | [主服务编排](server/app/src/subscriptions/host/mod.rs)、[状态校验与发布](server/acquisition/src/state.rs)、[PostgreSQL 存储和调度锁](server/app/src/subscriptions/host/store/mod.rs)、[迁移与故障回归](tests/acquisition_storage.py)、[下载调度](server/acquisition/src/scheduler.rs)、[故障恢复](server/acquisition/src/recovery.rs)、[查询库](server/subscriptions/src/lib.rs)、[旧协议测试夹具](server/acquisition/tests/unit/compat.rs)、[接口验收](server/acquisition/tests/runtime.rs)、[主服务 AI 决策缓存测试](server/tests/app/metadata/harvest/automatic/tests.rs)、[日剧整季包与分集核验](server/subscriptions/src/season_packs)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
 | 独立元数据服务 | [运行与 ConnectRPC 接口](docs/元数据服务.md)、[来源库](server/metadata/providers/src)、[服务入口](server/metadata/src/main.rs)、[可选 Compose 配置](deploy/compose.metadata.yaml)、[联测](tests/metadata_service.py) |
 | 订阅预取 | [番号核验](server/metadata/providers/src/av/r18.rs)及[回归测试](server/metadata/tests/unit/providers/av/tests.rs)、[任务编排](server/app/src/tasks/subscription_prefetch)、[共享作品信息和临时候选](server/app/src/library/prefetch) |

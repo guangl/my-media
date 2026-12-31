@@ -13,6 +13,8 @@ use std::{env, time::Duration};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 
+mod novels;
+
 connectrpc::include_generated!();
 
 #[cfg(test)]
@@ -37,6 +39,7 @@ fn allowed(method: &Method, path: &str) -> bool {
         (
             "GET",
             "release"
+            | "novel"
             | "protection/api/v2/torrents/info"
             | "xunlei/v1/device"
             | "xunlei/v1/directories",
@@ -164,9 +167,13 @@ async fn run(
     if !allowed(&method, path) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let mut url = destination(kind, suffix)?;
     let query = input.query.as_str();
-    if !query.is_empty() {
+    let mut url = if kind == "novel" {
+        novels::target(query, &setting("MYMEDIA_NOVEL_ORIGINS"))?
+    } else {
+        destination(kind, suffix)?
+    };
+    if kind != "novel" && !query.is_empty() {
         if !(qb && matches!(suffix, "api/v2/torrents/info" | "api/v2/torrents/files")
             || kind == "xunlei" && method == Method::DELETE && query == "delete_files=true")
         {

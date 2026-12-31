@@ -23,6 +23,7 @@ extension SubscriptionsView {
 
 enum SubscriptionPage: Hashable {
   case subscriptions
+  case novels
   case add
   case search(SubscriptionKind)
   case person(PersonScope, SubscriptionPerson)
@@ -30,6 +31,7 @@ enum SubscriptionPage: Hashable {
   var title: String {
     switch self {
     case .subscriptions: "订阅"
+    case .novels: "小说订阅"
     case .add: "添加订阅"
     case .search(let kind): kind.label
     case .person: "人物作品"
@@ -85,7 +87,9 @@ struct SubscriptionContent: View {
 
   private func screen(_ page: SubscriptionPage) -> some View {
     Group {
-      if case .search(let kind) = page, kind.usesMediaSearch, let library {
+      if page == .novels {
+        NovelShelf(service: service)
+      } else if case .search(let kind) = page, kind.usesMediaSearch, let library {
         VideoSubscriptionBrowser(
           kind: kind, library: library, service: service, refresh: { await reload() },
           manage: { key in open(key, in: library) }, message: message,
@@ -96,6 +100,19 @@ struct SubscriptionContent: View {
           manage: { open($0, in: library) }, serviceMessage: message)
       } else {
         List {
+          if page == .subscriptions {
+            Button {
+              path.append(.novels)
+            } label: {
+              HStack {
+                Label("小说订阅", systemImage: "books.vertical")
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+              }.contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .subscriptionRow(vertical: 12, limit: 1296)
+          }
           if let library { content(page, library: library) }
           if loading { MediaLoading() }
           if !message.isEmpty { MediaNotice(message, .error).subscriptionRow() }
@@ -129,7 +146,7 @@ struct SubscriptionContent: View {
       subscriptions(library)
     case .add:
       AddSubscription(data: data) { path.append(.search($0)) }
-    case .search: EmptyView()
+    case .search, .novels: EmptyView()
     case .person(let scope, let person):
       PersonWorks(
         scope: scope, person: person, library: library, service: service,

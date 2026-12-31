@@ -1,7 +1,7 @@
 use crate::{
     infrastructure::{accepts_gzip, db::Database},
     library::prefetch,
-    subscriptions,
+    novels, subscriptions,
     tasks::{background, subscription_prefetch},
 };
 use axum::{
@@ -64,9 +64,20 @@ fn failure(message: &str) -> Response {
 
 pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
+        .route("/api/subscriptions/novels", post(novel))
         .route("/api/subscriptions/collection", post(collection))
         .route("/api/subscriptions/{action}", post(forward))
         .with_state(database)
+}
+
+async fn novel(
+    State(database): State<Arc<Database>>,
+    Json(input): Json<novels::Input>,
+) -> Response {
+    match novels::handle(&database, input).await {
+        Ok(result) => ([("cache-control", "no-store")], Json(result)).into_response(),
+        Err(reason) => failure(reason),
+    }
 }
 
 async fn collection(

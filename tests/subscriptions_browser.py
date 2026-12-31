@@ -1,6 +1,7 @@
 """Exercise subscription controls without contacting providers or changing a downloader."""
 
 from harness import choose
+from novels_browser import check_novels
 from playwright.sync_api import expect
 from subscriptions_settings import check_subscription_settings
 from subscriptions_video import check_video_subscriptions
@@ -278,3 +279,4 @@ def check_subscriptions(page, address):
     page.unroute(pattern, fixture)
     check_video_subscriptions(page, address)
     check_subscription_settings(page, address)
+    check_novels(page, address)

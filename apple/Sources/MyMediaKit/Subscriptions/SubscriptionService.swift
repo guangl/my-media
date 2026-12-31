@@ -26,10 +26,13 @@ struct SubscriptionRequest: Encodable, Sendable {
   var bgm: Int?
   var libraryId: String?
   var groupId: String?
+  var links: String?
+  var body: String?
+  var reverse: Bool?
 
   enum CodingKeys: String, CodingKey {
     case kind, season, key, show, seasons, keys, enabled, tag, link, disconnect, minutes, compact
-    case libraryId, groupId
+    case libraryId, groupId, links, body, reverse
     case query = "q"
     case operation = "op"
     case role, ref, name, all, creditFilter, includeFC2, releaseDate, bgm

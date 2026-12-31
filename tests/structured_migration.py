@@ -410,8 +410,18 @@ def check_structured_upgrade(db, migrations):
                     check_switch_upgrade()
                 assert db.execute("SELECT to_regclass('mymedia.acquisition_switch')").fetchone() == (None,)
                 assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (41,)
+            if version == 43:
+                with db.transaction(force_rollback=True):
+                    db.execute(sql)
+                    check_switch_upgrade()
+                    assert not db.execute("SELECT FROM mymedia.novel_subscription").fetchall()
+                assert db.execute("SELECT to_regclass('mymedia.novel_chapter')").fetchone() == (None,)
+                assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (42,)
             db.execute(sql)
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
+            if version == 43:
+                check_switch_upgrade()
+                assert not db.execute("SELECT FROM mymedia.novel_chapter").fetchall()
             if version == 42:
                 check_switch_upgrade()
             if version == 41:

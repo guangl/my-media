@@ -49,14 +49,14 @@
       let fixture = SubscriptionFixture()
       let screen = SubscriptionWindow(SubscriptionsView(service: fixture.service))
       defer { screen.close() }
-      try await screen.wait("subscription board") { screen.rows == 4 }
-      try screen.press(row: 0, fromEnd: 165)
-      try await screen.wait("batch controls") { screen.rows == 5 }
-      try screen.press(row: 4, fromStart: 100)
+      try await screen.wait("subscription board") { screen.rows == 5 }
+      try screen.press(row: 1, fromEnd: 165)
+      try await screen.wait("batch controls") { screen.rows == 6 }
+      try screen.press(row: 5, fromStart: 100)
       try await Task.sleep(for: .milliseconds(120))
-      try screen.press(row: 3, fromEnd: 44)
+      try screen.press(row: 4, fromEnd: 44)
       try await screen.wait("resume selected") {
-        fixture.saved["current"]?["enabled"] as? Bool == true && screen.rows == 4
+        fixture.saved["current"]?["enabled"] as? Bool == true && screen.rows == 5
       }
       #expect(fixture.requests("toggle").count == 1)
     }
@@ -82,11 +82,11 @@
       }
       let screen = SubscriptionWindow(SubscriptionsView(service: fixture.service))
       defer { screen.close() }
-      try await screen.wait("four card rows") { screen.fields.count == 1 && screen.rows == 7 }
+      try await screen.wait("four card rows") { screen.fields.count == 1 && screen.rows == 8 }
       try screen.fill("test-123")
-      try await screen.wait("single card row") { screen.rows == 4 }
+      try await screen.wait("single card row") { screen.rows == 5 }
       try screen.fill("")
-      try await screen.wait("reset filter") { screen.rows == 7 }
+      try await screen.wait("reset filter") { screen.rows == 8 }
       #expect(fixture.requests("discover").isEmpty)
       #expect(fixture.requests("state").count == 1)
       let library = try await fixture.service.library()

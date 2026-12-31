@@ -7,6 +7,7 @@ services:
     restart: unless-stopped
     environment:
       MYMEDIA_INTEGRATIONS_TOKEN: ${MYMEDIA_INTEGRATIONS_TOKEN:?Set MYMEDIA_INTEGRATIONS_TOKEN}
+      MYMEDIA_NOVEL_ORIGINS: "${MYMEDIA_NOVEL_ORIGINS:-https://www.gutenberg.org}"
       MYMEDIA_RELEASE_URL: ${MYMEDIA_RELEASE_URL:-}
       QB_URL: ${QB_URL:-}
       QB_USER: ${QB_USER:-}

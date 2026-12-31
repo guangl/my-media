@@ -20,7 +20,7 @@ GROUPS = {
     "catalog": ("m2", "deepseek", "metadata_fallback", "overview_browser"),
     "media": ("file_actions", "segments", "subtitle_fallback", "journeys"),
     "library": ("m3", "local_media", "versions", "movie_sets", "discs", "optical", "catalog_works"),
-    "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality", "subscriptions_readiness", "subscription_timing", "quality_switch"),
+    "storage": ("outbox", "m1", "maintenance", "harvest", "search", "search_quality", "subscriptions_readiness", "subscription_timing", "quality_switch", "novel_subscriptions"),
     "cache": ("valkey_benchmark", "operations", "browser", "subtitles", "host_regressions"),
 }
 
