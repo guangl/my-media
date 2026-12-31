@@ -9,6 +9,8 @@ struct VideoFrame: @unchecked Sendable {
 }
 
 final class VideoDecoder {
+  // Keep the app hardware-only. Offscreen decoder tests can also run in a VM.
+  @TaskLocal static var requireHardware = true
   let session: VTDecompressionSession
   let format: CMVideoFormatDescription
   let size: CGSize
@@ -34,7 +36,9 @@ final class VideoDecoder {
     else { throw MKVError.decoder }
     format = description
     var decoder: VTDecompressionSession?
-    let spec = [kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: true]
+    let spec = [
+      kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: Self.requireHardware
+    ]
     guard
       VTDecompressionSessionCreate(
         allocator: nil, formatDescription: description, decoderSpecification: spec as CFDictionary,
@@ -43,12 +47,11 @@ final class VideoDecoder {
       let decoder
     else { throw MKVError.decoder }
     var hardware: Unmanaged<CFBoolean>?
-    guard
-      VTSessionCopyProperty(
-        decoder, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
-        allocator: nil, valueOut: &hardware) == noErr, let hardware,
-      CFBooleanGetValue(hardware.takeRetainedValue())
-    else {
+    let status = VTSessionCopyProperty(
+      decoder, key: kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
+      allocator: nil, valueOut: &hardware)
+    let accelerated = hardware.map { CFBooleanGetValue($0.takeRetainedValue()) } ?? false
+    if Self.requireHardware && (status != noErr || !accelerated) {
       VTDecompressionSessionInvalidate(decoder)
       throw MKVError.unsupported
     }

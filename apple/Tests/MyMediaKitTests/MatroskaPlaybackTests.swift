@@ -25,6 +25,69 @@ import Testing
 }
 
 #if os(macOS)
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_INDEXED_MKV"] != nil))
+  @MainActor func indexedMatroskaDecodesAndSeeksWithoutAnAudioDevice() async throws {
+    let env = ProcessInfo.processInfo.environment
+    let client = PlaybackClient(address: try #require(env["MYMEDIA_PLAYBACK_URL"]))
+    let item = try #require(env["MYMEDIA_INDEXED_MKV"])
+    let info = try await client.start(item, engine: "apple", mode: "direct")
+    do {
+      try await VideoDecoder.$requireHardware.withValue(false) {
+        let buffer = DirectBuffer(
+          origin: try client.mediaURL(info), duration: info.duration, capacity: 2 << 20,
+          mode: "memory")
+        defer { buffer.stop() }
+        let player = try await MatroskaPlayer(buffer: buffer, audioIndex: 0)
+        defer { player.stop() }
+        #expect(player.size == CGSize(width: 320, height: 180))
+        player.promote(capacity: 4 << 20)
+        #expect(buffer.capacity == 4 << 20)
+        player.seek(to: 1)
+        player.seek(to: 4.375)
+        let timeline = try #require(player.output)
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        try timeline.engine.enableManualRenderingMode(
+          .offline, format: format, maximumFrameCount: 1024)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !player.failed && player.ahead < 0.5 && ContinuousClock.now < deadline {
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(player.ready && !player.failed && !player.ended)
+        #expect(player.current == 4.375)
+        try verifyRenderedAudio(player, timeline: timeline, format: format)
+        let preview = try await player.preview(at: 8.25)
+        #expect(preview.width == 320 && preview.height == 180)
+        player.seek(to: .nan)
+        #expect(player.failed && !player.ready)
+      }
+    } catch {
+      await client.close(info.session)
+      throw error
+    }
+    await client.close(info.session)
+  }
+
+  @MainActor private func verifyRenderedAudio(
+    _ player: MatroskaPlayer, timeline: MatroskaOutput, format: AVAudioFormat
+  ) throws {
+    let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+    player.update(rate: 2, volume: 1)
+    var audible = false
+    for _ in 0..<8 {
+      let result = try timeline.engine.renderOffline(1024, to: pcm)
+      try #require(result == .success)
+      if case .float(let samples) = pcm.channelData(0) {
+        for index in 0..<samples.count where abs(samples[index]) > 0.001 {
+          audible = true
+          break
+        }
+      }
+      try timeline.render()
+    }
+    player.update(rate: 0, volume: 0)
+    #expect(audible && player.current > 4.375)
+  }
+
   // Use a seekable H.264 / stereo AAC MKV with sound at 45–65 s.
   @Test(.enabled(if: ProcessInfo.processInfo.environment["MYMEDIA_MKV_ITEM"] != nil))
   @MainActor func liveMatroskaHoldSeekAndFallback() async throws {

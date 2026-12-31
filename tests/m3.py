@@ -872,6 +872,9 @@ with (
                    FROM mymedia.catalog WHERE id=%s""", (ids[cut],))
             long_video = root / "media" / "buffer-probe" / "Forward.mp4"
             long_video.parent.mkdir()
+            indexed = long_video.with_name("Indexed.mkv")
+            media(["-i", str(video), "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+                   "-ac", "2", "-ar", "48000", "-c:a", "aac", str(indexed)])
             media(["-stream_loop", "30", "-i", str(video), "-map", "0:v:0", "-map", "0:a:0",
                    "-map_chapters", "-1", "-c", "copy", "-movflags", "+faststart", str(long_video)])
             local_hls = long_video.with_name("LocalStream.m3u8")
@@ -931,6 +934,7 @@ with (
                     MYMEDIA_SERIES_IDS=",".join(ids.values()),
                     MYMEDIA_ITEM=ids[video],
                     MYMEDIA_BUFFER_ITEM=buffer_item,
+                    MYMEDIA_INDEXED_MKV=buffer_items[str(indexed)],
                     MYMEDIA_HLS_ITEM=buffer_items[str(local_hls)],
                     MYMEDIA_TIMELINE_ITEM=timeline_id,
                     MYMEDIA_KEYBOARD_VIDEO=str(long_video),
@@ -946,6 +950,7 @@ with (
             ]
             if coverage:
                 required.extend([
+                    "indexedMatroskaDecodesAndSeeksWithoutAnAudioDevice",
                     "livePlaybackDeletionPreview",
                     "mountedPhoneCanvasFillsWindowWithoutReplacingPlayer",
                     "phoneCanvasKeepsPictureAlignedWithSystemOrientation",
