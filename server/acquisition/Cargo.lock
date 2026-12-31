@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "mymedia-peers"
-version = "1.0.0-rc.38"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "http",
