@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Notice } from "../ui/Notice";
 import type { Kind } from "./queue";
 import { actions, names, bucket, pace } from "./queue";
+import { FailureReasons } from "./failures/FailureReasons";
 import { JobGroups } from "./JobGroups";
 import { QueueSettings } from "./QueueSettings";
 import { useJobQueue } from "./useJobQueue";
@@ -36,6 +37,8 @@ export function BackgroundJobs() {
     limit,
     plan,
     rows,
+    failures,
+    filterFailures,
     selectable,
     busy,
     current,
@@ -46,6 +49,10 @@ export function BackgroundJobs() {
   const waiting = plan?.cron && !plan.open;
   const paused = limit?.slots === 0;
   const idle = !rows?.some((row) => row.status === "running") && pending > 0;
+  const capped =
+    selectable.length > 100 ||
+    (!failures.matches &&
+      rows?.some((r) => bucket(r.status) !== "done" && (r.available ?? 0) > 100));
   const reason = paused
     ? "已暂停接单"
     : waiting
@@ -106,7 +113,7 @@ export function BackgroundJobs() {
             value={kind}
             data={Object.entries(names).map(([value, label]) => ({ value, label }))}
             onChange={(next) => {
-              setSelected([]);
+              filterFailures("");
               mutation.reset();
               setPages([]);
               if (next) setKind(next as Kind);
@@ -142,6 +149,12 @@ export function BackgroundJobs() {
         busy={busy}
         save={mutation.mutate}
       />
+      <FailureReasons
+        key={kind}
+        summary={failures}
+        disabled={mutation.isPending}
+        onChange={filterFailures}
+      />
       <div className="queueTools">
         <small hidden={expanded && kind !== "file" && kind !== "deep"}>
           {kind === "file"
@@ -156,43 +169,37 @@ export function BackgroundJobs() {
                   ].join("　·　")
                 : "正在读取队列…"}
         </small>
-        {kind !== "file" && !!selectable?.length && (
+        {kind !== "file" && (selectable.length > 0 || selected.length > 0) && (
           <Group gap="xs">
             <Button
               size="xs"
               variant="subtle"
-              onClick={() =>
-                setSelected(
-                  selected.length
-                    ? []
-                    : selectable
-                        .slice(0, 100)
-                        .flatMap((row) =>
-                          row.control && row.status !== "done" ? [row.control] : [],
-                        ),
-                )
-              }
+              disabled={mutation.isPending}
+              onClick={() => setSelected(selected.length ? [] : selectable.slice(0, 100))}
             >
               {selected.length
                 ? "清空选择 (" + selected.length + ")"
-                : selectable.length > 100 ||
-                    rows?.some((r) => bucket(r.status) !== "done" && (r.available ?? 0) > 100)
+                : capped
                   ? "选择前 100 项"
-                  : "全选未完成"}
+                  : failures.matches
+                    ? "选择可重试项 (" + selectable.length + ")"
+                    : "全选未完成"}
             </Button>
             {!!selected.length && (
               <>
-                {actions.map(([action, label, statuses]) => (
-                  <Button
-                    key={action}
-                    size="xs"
-                    variant="light"
-                    disabled={!eligible(statuses)}
-                    onClick={() => mutation.mutate({ kind, tokens: selected, action })}
-                  >
-                    {label}
-                  </Button>
-                ))}
+                {actions
+                  .filter(([action]) => !failures.matches || action === "retry")
+                  .map(([action, label, statuses]) => (
+                    <Button
+                      key={action}
+                      size="xs"
+                      variant="light"
+                      disabled={!eligible(statuses)}
+                      onClick={() => mutation.mutate({ kind, tokens: selected, action })}
+                    >
+                      {label}
+                    </Button>
+                  ))}
               </>
             )}
             {!!selected.length && !current && <Notice kind="warning">任务状态已变化。</Notice>}
@@ -209,7 +216,7 @@ export function BackgroundJobs() {
       )}
       {query.isError && <Notice kind="error">无法刷新后台任务</Notice>}
       {mutation.isError && <Notice kind="error">更改未完成。</Notice>}
-      {rows?.length === 0 && (
+      {rows?.length === 0 && !failures.matches && (
         <EmptyState icon={Layers3}>
           {kind === "file"
             ? "暂无文件整理记录。确认执行后才会显示，预览不计入记录。"
@@ -218,6 +225,7 @@ export function BackgroundJobs() {
       )}
       <JobGroups
         rows={rows}
+        matches={failures.matches}
         pages={pages}
         setPages={setPages}
         extra={extra}

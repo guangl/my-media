@@ -1,5 +1,6 @@
 import { More } from "../common/More";
-import { Checkbox, Progress, Text, Stack } from "@mantine/core";
+import { EmptyState } from "../ui/EmptyState";
+import { Button, Checkbox, Progress, Text, Stack } from "@mantine/core";
 import type { Row } from "./queue";
 import { names, states, bucket, groups, remaining, jobDuration } from "./queue";
 import type { useJobQueue } from "./useJobQueue";
@@ -35,9 +36,10 @@ function WorkProgress({ row }: { row: Row }) {
 type Props = Pick<
   ReturnType<typeof useJobQueue>,
   "rows" | "pages" | "setPages" | "extra" | "kind" | "busy" | "selected" | "setSelected"
->;
+> & { matches?: Row[] };
 export function JobGroups({
   rows,
+  matches,
   pages,
   setPages,
   extra,
@@ -48,24 +50,35 @@ export function JobGroups({
 }: Props) {
   return (
     <>
-      {" "}
       {groups.map(([key, title]) => {
-        const items = rows?.filter((row) => bucket(row.status) === key);
-        if (!items?.length) return null;
-        const total = items[0].available ?? items.length;
+        if (matches && key !== "attention") return null;
+        const loaded = rows?.filter((row) => bucket(row.status) === key) ?? [];
+        if (!matches && !loaded.length) return null;
+        const items = matches ?? loaded;
+        const total = loaded[0]?.available ?? loaded.length;
         const offset = 100 * (1 + pages.filter((p) => p.group === key).length);
         const next = extra[pages.findIndex((p) => p.group === key && p.offset === offset - 100)];
+        function load() {
+          if (next?.isError) void next.refetch();
+          else
+            setPages((old) =>
+              old.some((p) => p.group === key && p.offset === offset)
+                ? old
+                : [...old, { group: key, offset }],
+            );
+        }
         return (
           <details
-            key={kind + key}
+            key={kind + (matches ? "matches" : key)}
             className={"jobGroup " + key}
             open={
               key === "running" || key === "attention" || (key === "queued" && items.length <= 5)
             }
           >
             <summary>
-              {title} <span>{total}</span>
+              {matches ? "筛选结果" : title} <span>{matches ? matches.length : total}</span>
             </summary>
+            {matches && !items.length && <EmptyState>已加载的任务中没有此类失败</EmptyState>}
             {items.map((row) => (
               <div
                 className="jobEntry"
@@ -136,21 +149,16 @@ export function JobGroups({
                 </div>
               </div>
             ))}
-            {(offset < total || next?.isError) && (
-              <More
-                busy={!!next?.isPending}
-                failed={!!next?.isError}
-                load={() => {
-                  if (next?.isError) void next.refetch();
-                  else
-                    setPages((old) =>
-                      old.some((p) => p.group === key && p.offset === offset)
-                        ? old
-                        : [...old, { group: key, offset }],
-                    );
-                }}
-              />
-            )}
+            {(offset < total || next?.isError || next?.isPending) &&
+              (matches ? (
+                <div className="loadMore">
+                  <Button variant="subtle" loading={next?.isPending} disabled={busy} onClick={load}>
+                    {next?.isError ? "加载失败，点击重试" : "加载更多需要处理的任务"}
+                  </Button>
+                </div>
+              ) : (
+                <More busy={!!next?.isPending} failed={!!next?.isError} load={load} />
+              ))}
           </details>
         );
       })}

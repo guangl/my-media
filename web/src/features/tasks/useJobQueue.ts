@@ -3,6 +3,7 @@ import { useQueries, useMutation, useQuery, useQueryClient } from "@tanstack/rea
 import { useState } from "react";
 import type { Kind, Snapshot, Change } from "./queue";
 import { bucket, mergeJobs } from "./queue";
+import { failureSummary } from "./failures/model";
 
 const queryKey = ["background-jobs"];
 
@@ -18,6 +19,11 @@ export function useJobQueue() {
   const cache = useQueryClient();
   const [kind, setKind] = useState<Kind>("subtitle");
   const [selected, setSelected] = useState<string[]>([]);
+  const [reason, setReason] = useState("");
+  function filterFailures(next: string) {
+    setSelected([]);
+    setReason(next);
+  }
 
   const [pages, setPages] = useState<{ group: string; offset: number }[]>([]);
   const extra = useQueries({
@@ -55,9 +61,13 @@ export function useJobQueue() {
   const plan = query.data?.windows?.find((w) => w.kind === kind);
   const rows =
     query.data && mergeJobs(kind, [query.data.recent, ...extra.map((q) => q.data?.recent ?? [])]);
-  const selectable = rows?.filter((row) => row.control && bucket(row.status) !== "done");
+  const failures = failureSummary(rows ?? [], reason);
+  const visible = failures.matches ?? rows ?? [];
+  const selectable = visible.flatMap((row) =>
+    row.control && bucket(row.status) !== "done" ? [row.control] : [],
+  );
   const busy = mutation.isPending || query.isError;
-  const chosen = rows?.filter((row) => row.control && selected.includes(row.control)) ?? [];
+  const chosen = visible.filter((row) => row.control && selected.includes(row.control));
   const current = chosen.length > 0 && chosen.length === selected.length;
   const eligible = (statuses: readonly string[]) =>
     !busy && current && chosen.every((row) => statuses.includes(row.status));
@@ -74,6 +84,8 @@ export function useJobQueue() {
     limit,
     plan,
     rows,
+    failures,
+    filterFailures,
     selectable,
     busy,
     current,

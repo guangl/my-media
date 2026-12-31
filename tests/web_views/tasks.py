@@ -49,6 +49,42 @@ def queue_paging(ui: Scenario):
     ui.check("clip-100")
     assert page.locator(".jobEntry").count() == 101 and selected.is_checked()
 
+    # A reason counts only loaded failures, even when a queued retry has the same detail.
+    next_page = path + "?kind=subtitle&bucket=attention&offset=100"
+    failed = dict(task, status="failed", detail="画面核查 1/6 · 服务超时")
+    retry = dict(failed, status="queued", source="waiting", control="wait", available=1)
+    first = dict(failed, source="first", control="a")
+    last = dict(failed, source="last", control="b", detail="画面核查 4/6 · 服务超时")
+    rows = [retry, first, dict(failed, source="read-only", control=None)]
+    rows.extend(
+        dict(failed, source=f"error-{i}", control=str(i), detail=f"错误 {i % 4}")
+        for i in range(98)
+    )
+    ui.mount("BackgroundJobs", http={path: dict(limits=[], recent=rows), next_page: 503})
+    ui.check("仅统计已加载的 100 项失败任务")
+    page.get_by_role("checkbox", name="选择 waiting").check()
+    ui.click("全部原因 (5)")
+    ui.click("2 项 · 画面核查 · 服务超时")
+    ui.click("收起原因")
+    ui.check("选择可重试项 (1)")
+    assert page.locator(".jobEntry").count() == 2 and not ui.posts
+    ui.click("加载更多需要处理的任务")
+    ui.check("加载失败，点击重试")
+    ui.responses[next_page] = dict(limits=[], recent=[first, last])
+    ui.click("加载失败，点击重试")
+    ui.check("3 项 · 画面核查 · 服务超时", "选择可重试项 (2)")
+    ui.click("选择可重试项 (2)")
+    ui.check("清空选择 (2)")
+    assert not ui.posts
+    ui.responses[path] = dict(limits=[], recent=[retry])
+    ui.click("重试")
+    ui.check("已加载的任务中没有此类失败")
+    assert len(ui.posts) == 1
+    assert json.loads(ui.posts[0][1]) == dict(action="retry", kind="subtitle", tokens=["a", "b"])
+    ui.click("全部任务")
+    ui.check("waiting")
+    assert not page.get_by_role("group", name="按失败原因筛选").count()
+
 
 def jobs(ui: Scenario):
     page = ui.page

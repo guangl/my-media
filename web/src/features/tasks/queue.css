@@ -391,3 +391,28 @@
     grid-row: 1;
   }
 }
+.queueFailures {
+  padding-block: 8px;
+}
+.queueFailures > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.queueFailures span[role="status"] {
+  color: var(--muted);
+  font-size: 13px;
+}
+.queueFailures .filterChips > button {
+  text-align: left;
+  border-radius: 10px;
+}
+.queueFailures .filterChips > button > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
