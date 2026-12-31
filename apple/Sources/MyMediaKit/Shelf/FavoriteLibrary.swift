@@ -86,6 +86,7 @@ struct FavoriteLibrary: View {
             catalog: CatalogClient(store.client.address), compact: compact)
         }
       }
+      .scrollDismissesKeyboard(.interactively)
       .overlay {
         if favorites.isEmpty {
           ShelfSyncState(store: store) { MediaFavoritesEmptyState() }
@@ -134,6 +135,7 @@ struct FavoriteCollection: View {
   @Environment(\.cinemaStyle) private var style
   @Environment(\.colorScheme) private var scheme
   @State private var preview: [Clip] = []
+  @State var filter = FavoriteFilter()
 
   private var spacing: CGFloat { CGFloat(style.spacing) }
   private var accent: Color { Cinema.link(style.tint, scheme: scheme) }
@@ -143,13 +145,20 @@ struct FavoriteCollection: View {
   }
 
   var body: some View {
-    let works = favorites.filter { $0.kind == "work" }
-    let people = favorites.filter { $0.kind == "person" }
-    let featured = favorites.count == 1 ? people.first : nil
+    let (works, people) = filter.results(in: favorites, cards: cards)
+    // Narrowing a larger collection to one person should never start a catalog search.
+    let featured = favorites.count == 1 && filter == FavoriteFilter() ? people.first : nil
     let inset = compact ? 16 : Cinema.inset
     VStack(alignment: .leading, spacing: compact ? 24 : 32) {
       if !store.message.isEmpty { ShelfSyncNotice(store: store) }
-      if let person = featured {
+      if favorites.count > 1 || filter != FavoriteFilter() {
+        FavoriteControls(filter: $filter)
+      }
+      if works.isEmpty && people.isEmpty {
+        MediaEmptyState("没有匹配的收藏", systemImage: "magnifyingglass") {
+          Button("查看全部收藏") { filter = FavoriteFilter() }
+        }
+      } else if let person = featured {
         personLink(person, featured: true)
           .padding(.vertical, compact ? 8 : 24)
           .frame(maxWidth: .infinity)
