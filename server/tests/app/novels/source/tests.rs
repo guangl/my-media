@@ -1,5 +1,6 @@
-use super::{address, parse, plain, valid};
+use super::{Entry, LIMIT, MAX, address, book, decode, full, parse, plain, valid, validate_batch};
 use crate::novels::Input;
+use std::time::Duration;
 
 #[test]
 fn text_skips_duplicate_heading_and_keeps_narrative_references() {
@@ -56,4 +57,35 @@ fn atom_plain_content_and_same_origin_links_are_read_in_order() {
         plain("<nav>目录</nav><p>上</p><p>下</p><script>bad</script><style>bad</style>"),
         "上\n下"
     );
+}
+
+#[test]
+fn rejects_broken_catalogues_and_oversized_directories() {
+    let url = address("https://books.example/list").unwrap();
+    let input = Input::default();
+    for (key, title) in [("a", ""), ("a", &"a".repeat(513)), ("", "chapter")] {
+        assert!(Entry::new(key, title, String::new(), None).is_err());
+    }
+    assert!(book(&format!("第一章\n{}\n正文", "长".repeat(301))).is_ok());
+    assert!(book(&"第一章\n正文\n".repeat(LIMIT + 1)).is_err());
+    let mut html = String::from("<div id=list>");
+    for n in 0..=LIMIT {
+        html.push_str(&format!("<a href='/{n}'>第{n}章</a>"));
+    }
+    assert!(parse(&input, &url, &html).is_err());
+}
+
+#[test]
+fn rejects_binary_and_checks_batch_budgets_at_boundaries() {
+    assert!(decode(&[0]).is_err());
+    assert!(decode(&vec![b'a'; MAX + 1]).is_err());
+    assert!(decode(&[0xff]).is_err());
+    assert_eq!(decode(b"\xef\xbb\xbftext").unwrap(), "text");
+    assert_eq!(decode(&[0xff, 0xfe, 0x08, 0x67]).unwrap(), "月");
+    assert!(!full(11, Duration::from_secs(49)));
+    assert!(full(12, Duration::ZERO));
+    assert!(full(1, Duration::from_secs(50)));
+    assert!(validate_batch(MAX, LIMIT).is_ok());
+    assert!(validate_batch(MAX + 1, 1).is_err());
+    assert!(validate_batch(1, LIMIT + 1).is_err());
 }

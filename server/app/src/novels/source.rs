@@ -28,7 +28,7 @@ static BREAK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(?:br\s*/?|/p|/div|/li)>").unwrap());
 
 pub(super) fn address(raw: &str) -> Result<Url> {
-    let url = Url::parse(raw.trim()).map_err(|_| BAD)?;
+    let url = Url::parse(raw.trim()).or(Err(BAD))?;
     if url.as_str().len() > 1800
         || !matches!(url.scheme(), "https" | "http")
         || !url.username().is_empty()
@@ -125,7 +125,7 @@ impl Entry {
 }
 
 fn link(base: &Url, path: &str) -> Result<Url> {
-    let url = base.join(path.trim()).map_err(|_| BAD)?;
+    let url = base.join(path.trim()).or(Err(BAD))?;
     if url.origin() != base.origin() || url == *base {
         return Err("章节链接与目录不在同一站点或指向自身");
     }
@@ -134,11 +134,12 @@ fn link(base: &Url, path: &str) -> Result<Url> {
 
 fn directory(base: &Url, source: &str, rule: &str) -> Result<Vec<Entry>> {
     let doc = Html::parse_document(source);
-    let links = selector(if rule.is_empty() {
+    let rule = if rule.is_empty() {
         "#list a, .chapter-list a, .chapters a, #chapters a, .book-list a, dl dd a"
     } else {
         rule
-    })?;
+    };
+    let links = selector(rule)?;
     doc.select(&links)
         .filter_map(|e| Some((e.attr("href")?, e.text().collect::<String>())))
         .take(LIMIT + 1)
@@ -157,7 +158,7 @@ fn feed(base: &Url, source: &str) -> Result<Vec<Entry>> {
             ..Default::default()
         },
     )
-    .map_err(|_| BAD)?;
+    .or(Err(BAD))?;
     let mut entries = Vec::new();
     for item in doc
         .descendants()
@@ -258,23 +259,27 @@ fn parse(input: &Input, url: &Url, raw: &str) -> Result<(Vec<Entry>, bool)> {
 }
 
 async fn get(client: &Client, url: &Url) -> Result<String> {
-    let (base, key) = mymedia_peers::integration("novel").map_err(|_| NETWORK)?;
-    let mut endpoint = Url::parse(&base).map_err(|_| NETWORK)?;
+    let (base, key) = mymedia_peers::integration("novel").or(Err(NETWORK))?;
+    let mut endpoint = Url::parse(&base).or(Err(NETWORK))?;
     endpoint.set_query(Some(url.as_str()));
     let response = mymedia_peers::adapter::send(client.get(endpoint).bearer_auth(key))
         .await
-        .map_err(|_| NETWORK)?;
+        .or(Err(NETWORK))?;
     if !response.status().is_success() {
         return Err(NETWORK);
     }
-    let bytes = response.bytes().await.map_err(|_| NETWORK)?;
+    let bytes = response.bytes().await.or(Err(NETWORK))?;
+    decode(&bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<String> {
     if bytes.len() > MAX {
         return Err("书源单次响应超过 16 MiB");
     }
-    let (encoding, start) = Encoding::for_bom(&bytes).unwrap_or((UTF_8, 0));
+    let (encoding, start) = Encoding::for_bom(bytes).unwrap_or((UTF_8, 0));
     let raw = encoding
         .decode_without_bom_handling_and_without_replacement(&bytes[start..])
-        .or_else(|| GB18030.decode_without_bom_handling_and_without_replacement(&bytes))
+        .or_else(|| GB18030.decode_without_bom_handling_and_without_replacement(bytes))
         .ok_or(BAD)?;
     if raw.contains('\0') {
         return Err(BAD);
@@ -286,16 +291,17 @@ async fn chapter(client: &Client, url: &Url, rules: String) -> Result<String> {
     let html = get(client, url).await?;
     tokio::task::spawn_blocking(move || {
         let doc = Html::parse_document(&html);
-        let region = selector(if rules.is_empty() {
+        let rule = if rules.is_empty() {
             "#content, #chaptercontent, .chapter-content, .read-content, article"
         } else {
             &rules
-        })?;
+        };
+        let region = selector(rule)?;
         let el = doc.select(&region).next().ok_or(CONTENT)?;
         Ok::<_, &'static str>(plain(&el.inner_html()))
     })
     .await
-    .map_err(|_| CONTENT)?
+    .or(Err(CONTENT))?
 }
 
 pub(super) struct Batch {
@@ -305,6 +311,17 @@ pub(super) struct Batch {
     pub more: bool,
     pub offset: usize,
     pub finished: bool,
+}
+
+fn full(requests: usize, elapsed: Duration) -> bool {
+    requests >= 12 || elapsed >= Duration::from_secs(50)
+}
+
+fn validate_batch(bytes: usize, count: usize) -> Result<()> {
+    if bytes > MAX || count > LIMIT {
+        return Err("章节数量或正文超出单本限制");
+    }
+    Ok(())
 }
 
 pub(super) async fn fetch(
@@ -317,13 +334,13 @@ pub(super) async fn fetch(
         .redirect(Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|_| NETWORK)?;
+        .or(Err(NETWORK))?;
     let url = address(&input.link)?;
     let raw = get(&client, &url).await?;
     let rule = input.body.clone();
     let (entries, finished) = tokio::task::spawn_blocking(move || parse(&input, &url, &raw))
         .await
-        .map_err(|_| BAD)??;
+        .or(Err(BAD))??;
     let mut batch = Batch {
         order: entries.iter().map(|e| e.key.clone()).collect(),
         chapters: vec![],
@@ -352,7 +369,7 @@ pub(super) async fn fetch(
     for (index, entry) in missing.into_iter().enumerate().skip(skip) {
         let mut body = entry.body;
         if let Some(url) = entry.link {
-            if requests == 12 || started.elapsed() >= Duration::from_secs(50) {
+            if full(requests, started.elapsed()) {
                 batch.offset = index - batch.chapters.len();
                 batch.more = true;
                 break;
@@ -371,9 +388,7 @@ pub(super) async fn fetch(
             continue;
         }
         bytes += body.len();
-        if bytes > MAX || known.len() + batch.chapters.len() >= LIMIT {
-            return Err("章节数量或正文超出单本限制");
-        }
+        validate_batch(bytes, known.len() + batch.chapters.len() + 1)?;
         batch.chapters.push(Chapter {
             id: entry.key,
             title: entry.title,

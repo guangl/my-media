@@ -1,9 +1,12 @@
 use super::{FAILED, Input, Result, source};
 use crate::infrastructure::db::{self, Database};
 use diesel::{
-    QueryableByName,
+    QueryableByName, deserialize,
+    dsl::sql,
+    pg::Pg,
     result::Error,
-    sql_query,
+    row::NamedRow,
+    select, sql_query,
     sql_types::{BigInt, Bool, Integer, Text},
 };
 use diesel_async::RunQueryDsl;
@@ -13,6 +16,10 @@ use std::{
     time::Duration,
 };
 use tokio::time::timeout;
+
+#[cfg(test)]
+#[path = "../../../tests/app/novels/sync/tests.rs"]
+mod tests;
 
 const CLAIM: &str = "UPDATE mymedia.novel_subscription SET lease=gen_random_uuid(),lease_until=now()+interval '3 minutes'
         WHERE id=(SELECT id FROM mymedia.novel_subscription WHERE enabled AND NOT finished AND next_check<=now()
@@ -31,30 +38,42 @@ const MOVE: &str = "UPDATE mymedia.novel_chapter c SET position=v.pos
 
 const INSERT: &str = "INSERT INTO mymedia.novel_chapter(book_id,source_key,position,title,body)";
 
-#[derive(QueryableByName)]
 struct Job {
-    #[diesel(sql_type=Text)]
     id: String,
-    #[diesel(sql_type=Text)]
     token: String,
-    #[diesel(sql_type=Text)]
     link: String,
-    #[diesel(sql_type=Text)]
     links: String,
-    #[diesel(sql_type=Text)]
     body: String,
-    #[diesel(sql_type=Bool)]
     reverse: bool,
-    #[diesel(sql_type=Integer)]
     retry_offset: i32,
 }
 
-#[derive(QueryableByName)]
+impl QueryableByName<Pg> for Job {
+    fn build<'a>(row: &impl NamedRow<'a, Pg>) -> deserialize::Result<Self> {
+        Ok(Self {
+            id: NamedRow::get::<Text, _>(row, "id")?,
+            token: NamedRow::get::<Text, _>(row, "token")?,
+            link: NamedRow::get::<Text, _>(row, "link")?,
+            links: NamedRow::get::<Text, _>(row, "links")?,
+            body: NamedRow::get::<Text, _>(row, "body")?,
+            reverse: NamedRow::get::<Bool, _>(row, "reverse")?,
+            retry_offset: NamedRow::get::<Integer, _>(row, "retry_offset")?,
+        })
+    }
+}
+
 struct Existing {
-    #[diesel(sql_type=Text)]
     key: String,
-    #[diesel(sql_type=BigInt)]
     bytes: i64,
+}
+
+impl QueryableByName<Pg> for Existing {
+    fn build<'a>(row: &impl NamedRow<'a, Pg>) -> deserialize::Result<Self> {
+        Ok(Self {
+            key: NamedRow::get::<Text, _>(row, "key")?,
+            bytes: NamedRow::get::<BigInt, _>(row, "bytes")?,
+        })
+    }
 }
 
 // Insert historical gaps before their next known neighbour without removing
@@ -82,20 +101,45 @@ fn merge(old: &[Existing], batch: &source::Batch) -> Vec<String> {
     out
 }
 
-pub(super) async fn step(database: &Database) -> Result<bool> {
-    let mut c = database.conn().await.map_err(|_| FAILED)?;
-    let jobs = sql_query(CLAIM)
-        .load::<Job>(&mut c)
-        .await
-        .map_err(|_| FAILED)?;
+fn validate_size(old: &[Existing], batch: source::Batch) -> Result<source::Batch> {
+    let size = old.iter().map(|entry| entry.bytes).sum::<i64>()
+        + batch
+            .chapters
+            .iter()
+            .map(|entry| entry.body.len() as i64)
+            .sum::<i64>();
+    if size > 32 << 20 {
+        Err("整本正文超过 32 MiB，已保留现有章节")
+    } else {
+        Ok(batch)
+    }
+}
+
+fn complete(batch: &source::Batch) -> bool {
+    batch.finished && !batch.more && batch.warning.is_none()
+}
+
+pub(super) async fn step(database: &Database) -> Result<Duration> {
+    let mut c = database.conn().await.or(Err(FAILED))?;
+    let jobs = sql_query(CLAIM).load::<Job>(&mut c).await.or(Err(FAILED))?;
     let Some(job) = jobs.into_iter().next() else {
-        return Ok(false);
+        // A full batch can be due before the usual 30-second idle poll.
+        // Respect active leases and use the database clock, just as CLAIM does.
+        let seconds = select(sql::<BigInt>(
+            "(SELECT least(30, greatest(1, ceil(extract(epoch FROM
+                coalesce(min(greatest(next_check,lease_until))-now(), interval '30 seconds')))))::bigint
+              FROM mymedia.novel_subscription WHERE enabled AND NOT finished)",
+        ))
+        .get_result::<i64>(&mut c)
+        .await
+        .or(Err(FAILED))?;
+        return Ok(Duration::from_secs(seconds as u64));
     };
     let old = sql_query(EXISTING)
         .bind::<Text, _>(&job.id)
         .load::<Existing>(&mut c)
         .await
-        .map_err(|_| FAILED)?;
+        .or(Err(FAILED))?;
     drop(c);
     let input = Input {
         link: job.link,
@@ -111,20 +155,8 @@ pub(super) async fn step(database: &Database) -> Result<bool> {
     )
     .await
     .unwrap_or(Err("书源请求超时，稍后重试"))
-    .and_then(|batch| {
-        let size = old.iter().map(|e| e.bytes).sum::<i64>()
-            + batch
-                .chapters
-                .iter()
-                .map(|e| e.body.len() as i64)
-                .sum::<i64>();
-        if size > 32 << 20 {
-            Err("整本正文超过 32 MiB，已保留现有章节")
-        } else {
-            Ok(batch)
-        }
-    });
-    let mut c = database.conn().await.map_err(|_| FAILED)?;
+    .and_then(|batch| validate_size(&old, batch));
+    let mut c = database.conn().await.or(Err(FAILED))?;
     c.build_transaction()
         .run::<_, Error, _>(async |conn| {
             let (reason, delay, finished, changed) = match &result {
@@ -138,7 +170,7 @@ pub(super) async fn step(database: &Database) -> Result<bool> {
                     } else {
                         1800
                     },
-                    batch.finished && !batch.more && batch.warning.is_none(),
+                    complete(batch),
                     !batch.chapters.is_empty(),
                 ),
             };
@@ -155,10 +187,12 @@ pub(super) async fn step(database: &Database) -> Result<bool> {
                 .bind::<Integer, _>(offset)
                 .execute(conn)
                 .await?;
-            if current == 0 || !changed {
+            if current == 0 {
                 return Ok(());
             }
-            if let Ok(batch) = result {
+            if let Ok(batch) = result
+                && changed
+            {
                 let order = merge(&old, &batch);
                 let indices: HashMap<_, _> = order
                     .iter()
@@ -188,6 +222,6 @@ pub(super) async fn step(database: &Database) -> Result<bool> {
             Ok(())
         })
         .await
-        .map_err(|_| FAILED)?;
-    Ok(true)
+        .or(Err(FAILED))?;
+    Ok(Duration::from_secs(1))
 }

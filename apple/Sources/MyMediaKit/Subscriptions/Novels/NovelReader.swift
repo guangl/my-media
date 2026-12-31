@@ -1,17 +1,49 @@
+import Combine
+import Foundation
 import SwiftUI
 
-struct NovelReader: View {
-  let store: NovelStore
+@MainActor final class NovelReading: ObservableObject {
+  private let store: NovelStore
   let local: LocalNovel
-  @State private var book: NovelCopy?
-  @State private var index = 0
-  @State private var failed = false
-  @State private var contents = false
+  @Published private(set) var book: NovelCopy?
+  @Published private(set) var index = 0
+  @Published private(set) var failed = false
+  @Published var contents = false
   private var bookmark: String { "novel.chapter." + local.id }
+
+  init(store: NovelStore, local: LocalNovel) {
+    self.store = store
+    self.local = local
+  }
+
+  func load() async {
+    do {
+      let copy = try await store.read(local.id)
+      index = copy.position(for: UserDefaults.standard.string(forKey: bookmark))
+      book = copy
+    } catch { failed = true }
+  }
+
+  func select(_ number: Int) -> () -> Void {
+    {
+      guard let book = self.book, book.chapters.indices.contains(number) else { return }
+      self.index = number
+      self.contents = false
+      UserDefaults.standard.set(book.chapters[number].id, forKey: self.bookmark)
+    }
+  }
+
+  func showContents() { contents = true }
+  func closeContents() { contents = false }
+}
+
+struct NovelReader: View {
+  @StateObject var state: NovelReading
 
   var body: some View {
     Group {
-      if let book {
+      if let book = state.book {
+        let index = state.index
         let chapter = book.chapters[index]
         VStack(spacing: 0) {
           ScrollView {
@@ -24,25 +56,20 @@ struct NovelReader: View {
           .id(chapter.id)
           Divider()
           HStack {
-            Button("上一章") { index -= 1 }.disabled(index == 0)
+            Button("上一章", action: state.select(index - 1)).disabled(index == 0)
             Spacer()
-            Button("目录 \(index + 1) / \(book.chapters.count)") { contents = true }
+            Button("目录 \(index + 1) / \(book.chapters.count)", action: state.showContents)
             Spacer()
-            Button("下一章") { index += 1 }.disabled(index + 1 == book.chapters.count)
+            Button("下一章", action: state.select(index + 1)).disabled(
+              index + 1 == book.chapters.count)
           }
           .frame(maxWidth: 720).padding()
         }
-        .onChange(of: index) {
-          UserDefaults.standard.set(book.chapters[index].id, forKey: bookmark)
-        }
-        .sheet(isPresented: $contents) {
+        .sheet(isPresented: $state.contents) {
           NavigationStack {
             ScrollViewReader { proxy in
               List(Array(book.chapters.enumerated()), id: \.element.id) { number, row in
-                Button {
-                  index = number
-                  contents = false
-                } label: {
+                Button(action: state.select(number)) {
                   HStack {
                     Text(verbatim: row.title)
                     if number == index { Image(systemName: "checkmark") }
@@ -52,25 +79,19 @@ struct NovelReader: View {
               .onAppear { proxy.scrollTo(index, anchor: .center) }
             }
             .navigationTitle("目录")
-            .toolbar { Button("关闭") { contents = false } }
+            .toolbar { Button("关闭", action: state.closeContents) }
           }
           #if os(macOS)
             .frame(minWidth: 380, minHeight: 420)
           #endif
         }
-      } else if failed {
+      } else if state.failed {
         ContentUnavailableView("本机副本无法读取，请重新下载", systemImage: "book.closed")
       } else {
         ProgressView()
       }
     }
-    .navigationTitle(local.title)
-    .task {
-      do {
-        let copy = try await store.read(local.id)
-        index = copy.position(for: UserDefaults.standard.string(forKey: bookmark))
-        book = copy
-      } catch { failed = true }
-    }
+    .navigationTitle(state.local.title)
+    .task { await state.load() }
   }
 }

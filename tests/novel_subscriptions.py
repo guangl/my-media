@@ -80,10 +80,14 @@ def main():
         with server(root, 1, MYMEDIA_NOVEL_ORIGINS=origin) as api:
             api("Configure", dict(apply=True, serverName="小说验收", cacheGib=1))
             assert not request(api, "list")["books"]
+            for title in ("  ", "长" * 101, "测试\n标题"):
+                rejected(api, "subscribe", name=title, link=origin)
+            rejected(api, "remove", key="not-a-uuid")
             rejected(api, "subscribe", name="错误", link="file:///private")
             rejected(api, "subscribe", name="错误", link=origin, links="[")
             key = request(api, "subscribe", **fields)["id"]
             rejected(api, "subscribe", **fields)
+            rejected(api, "unknown", key=key)
             row = wait(api, key, lambda b: b["checked"])
             assert row["count"] == 2 and row["error"] and row["latest"] == "第3章", row
             first = request(api, "download", key=key)["chapters"]
@@ -118,6 +122,21 @@ def main():
                 assert row["count"] == 2 and row["finished"] == (path == "/txt"), row
                 assert request(api, "download", key=book)["chapters"][0]["title"] == title
                 request(api, "remove", key=book)
+            # Resolve a linked Atom chapter and a default HTML directory against the same page.
+            pages["/entry"] = "<article>正文来自章节页面</article>"
+            pages["/atom"] = """<feed xmlns="http://www.w3.org/2005/Atom">
+                <entry><title>乙</title><link href="/entry"/></entry>
+                <entry><title>甲</title><content>正文来自订阅源</content></entry>
+                </feed>"""
+            pages["/default"] = '<dl><dd><a>卷一</a><a href="/entry">乙</a></dd></dl>'
+            for path, expected in [("/atom", ["甲", "乙"]), ("/default", ["乙"])]:
+                book = request(api, "subscribe", name="目录", link=origin + path)["id"]
+                row = wait(api, book, lambda b: b["checked"])
+                assert not row["error"], row
+                chapters = request(api, "download", key=book)["chapters"]
+                assert [c["title"] for c in chapters] == expected
+                assert chapters[-1]["body"] == "正文来自章节页面"
+                request(api, "remove", key=book)
             # More inaccessible links than the batch budget must not starve later pages.
             pages["/long"] = directory(*range(10, 23))
             pages["/22"] = "<article>最后一章仍然可读</article>"
@@ -133,6 +152,28 @@ def main():
             assert not wait(api, long, lambda b: b["count"] == 13)["error"]
             assert request(api, "download", key=long)["chapters"][0]["title"] == "第10章"
             request(api, "remove", key=long)
+            rejected(api, "download", key=long)
+            # An ordinary full batch must continue automatically. A refresh of a complete
+            # directory must not generate a new revision. An unavailable chapter remains pending.
+            pages["/serial"] = directory(*range(10, 24))
+            pages["/23"] = "<article>请登录后阅读本章</article>"
+            serial = request(api, "subscribe", name="连载", link=origin + "/serial", links="ol a")["id"]
+            row = wait(api, serial, lambda b: b["count"] == 13)
+            assert row["error"] and row["revision"] == 2, row
+            pages["/23"] = "<article>最后一章可以正常阅读</article>"
+            request(api, "refresh", key=serial)
+            row = wait(api, serial, lambda b: b["count"] == 14)
+            assert not row["error"] and row["revision"] == 3
+            request(api, "refresh", key=serial)
+            row = wait(api, serial, lambda b: b["next"] > time.time() + 1000)
+            assert row["revision"] == 3
+            request(api, "remove", key=serial)
+            # The end marker cannot complete an incomplete novel.
+            pages["/partial"] = "第一章\n故事才刚开始\n第二章\n请登录后阅读本章\n第三章\n待更\n*** END OF THE PROJECT GUTENBERG EBOOK"
+            partial = request(api, "subscribe", name="待补", link=origin + "/partial")["id"]
+            row = wait(api, partial, lambda b: b["checked"])
+            assert row["count"] == 1 and row["error"] and not row["finished"]
+            request(api, "remove", key=partial)
             # A pause between requesting a book and receiving it revokes the lease.
             pages["/slow"] = pages["/txt"]
             slow = request(api, "subscribe", name="慢书源", link=origin + "/slow")["id"]

@@ -88,7 +88,7 @@ struct SubscriptionContent: View {
   private func screen(_ page: SubscriptionPage) -> some View {
     Group {
       if page == .novels {
-        NovelShelf(service: service)
+        NovelShelf(model: NovelShelfModel(service: service))
       } else if case .search(let kind) = page, kind.usesMediaSearch, let library {
         VideoSubscriptionBrowser(
           kind: kind, library: library, service: service, refresh: { await reload() },

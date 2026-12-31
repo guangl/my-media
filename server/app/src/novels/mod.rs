@@ -1,8 +1,11 @@
 //! Work-level serial fiction subscriptions. The video scheduler owns no book state.
 use crate::infrastructure::db::{self, Database};
 use diesel::{
-    QueryableByName, sql_query,
-    sql_types::{BigInt, Bool, Integer, Text},
+    QueryableByName, deserialize,
+    pg::Pg,
+    row::NamedRow,
+    sql_query,
+    sql_types::{BigInt, Bool, Text},
 };
 use diesel_async::RunQueryDsl;
 use serde::{Deserialize, Serialize};
@@ -50,51 +53,27 @@ pub(crate) struct Input {
     reverse: bool,
 }
 
-#[derive(QueryableByName, Serialize)]
+#[derive(Serialize)]
 struct Chapter {
-    #[diesel(sql_type=Text)]
     id: String,
-    #[diesel(sql_type=Text)]
     title: String,
-    #[diesel(sql_type=Text)]
     body: String,
 }
 
-#[derive(QueryableByName, Serialize)]
-struct Book {
-    #[diesel(sql_type=Text)]
-    id: String,
-    #[diesel(sql_type=Text)]
-    title: String,
-    #[diesel(sql_type=Text)]
-    url: String,
-    #[diesel(sql_type=Bool)]
-    enabled: bool,
-    #[diesel(sql_type=Bool)]
-    finished: bool,
-    #[diesel(sql_type=Bool)]
-    checking: bool,
-    #[diesel(sql_type=BigInt)]
-    checked: i64,
-    #[diesel(sql_type=BigInt)]
-    next: i64,
-    #[diesel(sql_type=Text)]
-    error: String,
-    #[diesel(sql_type=BigInt)]
-    revision: i64,
-    #[diesel(sql_type=Integer)]
-    count: i32,
-    #[diesel(sql_type=Text)]
-    latest: String,
+impl QueryableByName<Pg> for Chapter {
+    fn build<'a>(row: &impl NamedRow<'a, Pg>) -> deserialize::Result<Self> {
+        Ok(Self {
+            id: NamedRow::get::<Text, _>(row, "id")?,
+            title: NamedRow::get::<Text, _>(row, "title")?,
+            body: NamedRow::get::<Text, _>(row, "body")?,
+        })
+    }
 }
 
 pub(crate) async fn handle(db: &Database, input: Input) -> Result<Value> {
-    let mut c = db.conn().await.map_err(|_| FAILED)?;
+    let mut c = db.conn().await.or(Err(FAILED))?;
     if input.op == "list" {
-        let books = sql_query(LIST)
-            .load::<Book>(&mut c)
-            .await
-            .map_err(|_| FAILED)?;
+        let books = db::ValueRow::all(&mut c, LIST).await.or(Err(FAILED))?;
         return Ok(json!({"books":books}));
     }
     if input.op == "subscribe" {
@@ -116,7 +95,7 @@ pub(crate) async fn handle(db: &Database, input: Input) -> Result<Value> {
             .bind::<Bool, _>(input.reverse)
             .load::<db::TextRow>(&mut c)
             .await
-            .map_err(|_| FAILED)?;
+            .or(Err(FAILED))?;
         let row = added.first().ok_or("这本小说已在订阅中")?;
         WAKE.notify_one();
         return Ok(json!({"id":row.data}));
@@ -141,7 +120,7 @@ pub(crate) async fn handle(db: &Database, input: Input) -> Result<Value> {
                 Ok((book, chapters))
             })
             .await
-            .map_err(|_| FAILED)?;
+            .or(Err(FAILED))?;
         if chapters.is_empty() {
             return Err("还没有可下载的章节");
         }
@@ -169,7 +148,7 @@ pub(crate) async fn handle(db: &Database, input: Input) -> Result<Value> {
         .bind::<Text, _>(id)
         .execute(&mut c)
         .await
-        .map_err(|_| FAILED)?
+        .or(Err(FAILED))?
         == 0
     {
         return Err("订阅状态已变化，请刷新后重试");
@@ -178,20 +157,23 @@ pub(crate) async fn handle(db: &Database, input: Input) -> Result<Value> {
     Ok(json!({"ok":true}))
 }
 
-#[derive(QueryableByName)]
 struct Metadata {
-    #[diesel(sql_type=Text)]
     title: String,
-    #[diesel(sql_type=BigInt)]
     revision: i64,
+}
+
+impl QueryableByName<Pg> for Metadata {
+    fn build<'a>(row: &impl NamedRow<'a, Pg>) -> deserialize::Result<Self> {
+        Ok(Self {
+            title: NamedRow::get::<Text, _>(row, "title")?,
+            revision: NamedRow::get::<BigInt, _>(row, "revision")?,
+        })
+    }
 }
 
 pub(crate) async fn monitor(db: Arc<Database>) {
     loop {
-        let delay = match sync::step(&db).await {
-            Ok(true) => Duration::from_secs(1),
-            _ => Duration::from_secs(30),
-        };
+        let delay = sync::step(&db).await.unwrap_or(Duration::from_secs(30));
         tokio::select! {_=sleep(delay)=>{},_=WAKE.notified()=>{}}
     }
 }
