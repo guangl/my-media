@@ -7,6 +7,7 @@ import { Notice } from "../ui/Notice";
 import { Link } from "@tanstack/react-router";
 import { Editor } from "./Editor";
 import { List } from "./List";
+import type { SubscriptionView } from "./List";
 import { MediaTypes } from "./MediaTypes";
 import { VideoSearch } from "./VideoSearch";
 import { WorkSearch } from "./WorkSearch";
@@ -20,7 +21,7 @@ import "./calendar.css";
 
 export function Subscriptions() {
   const [kind, setKind] = useState<Kind | null>(null);
-  const [selecting, setSelecting] = useState(false);
+  const [view, setView] = useState<SubscriptionView>("list");
   const [editorId, setEditorId] = useState<string>();
   const [notice, setNotice] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -41,7 +42,7 @@ export function Subscriptions() {
       if (action === "saveSeasons") setFeedback("已新增 " + (result.added ?? 0) + " 季订阅。");
       if (action === "backfill") setFeedback(`已提交 ${result.count ?? 1} 部作品的补齐任务。`);
       await query.refetch();
-      if (action === "toggle") setSelecting(false);
+      if (action === "toggle" && view === "batch") setView("list");
     } catch (e) {
       setNotice(String(e));
       throw e;
@@ -91,11 +92,11 @@ export function Subscriptions() {
         </div>
         {!kind ? (
           <Group gap="xs" wrap="nowrap" className="subHeadingActions">
-            {!selecting && items.length > 0 && (
+            {view === "list" && items.length > 0 && (
               <Button
                 variant="default"
                 leftSection={<ListChecks size={16} />}
-                onClick={() => setSelecting(true)}
+                onClick={() => setView("batch")}
               >
                 批量管理
               </Button>
@@ -105,7 +106,7 @@ export function Subscriptions() {
               leftSection={<Plus size={17} />}
               onClick={() => {
                 setNotice("");
-                setSelecting(false);
+                setView("list");
                 setKind(kinds[0]);
               }}
             >
@@ -141,15 +142,16 @@ export function Subscriptions() {
           </Notice>
         )}
         {notice && !editing && <Notice kind="error">{notice}</Notice>}
-        {!kind && !selecting && <People rules={people} busy={busy} send={send} />}
+        {!kind && view === "list" && <People rules={people} busy={busy} send={send} />}
         {!kind && (
           <List
             items={items}
             backfill={live ? () => send("backfill", { all: true }) : undefined}
             busy={busy}
             hasPeople={people.length > 0}
-            selecting={selecting}
-            closeSelection={() => setSelecting(false)}
+            view={view}
+            shows={data.shows}
+            setView={setView}
             open={setEditorId}
             toggle={(keys, enabled) => send("toggle", { keys, enabled })}
           />

@@ -121,6 +121,23 @@ def check_job_controls(page, address):
     page.unroute(pattern, background)
 
 
+def check_library_search(page, item):
+    page.get_by_role("link", name="跨库搜索", exact=True).click()
+    search = page.get_by_role("textbox", name="搜索本地媒体库")
+    search.fill("test")
+    hit = page.locator(".libraryHits a").filter(has_text="电影样例")
+    hit.wait_for()
+    assert "test" not in page.url
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    hit.click()
+    page.get_by_role("dialog").get_by_role("tab", name="文件", exact=True).click()
+    assert item["libraryId"] in page.url and item["id"] in page.url
+    page.get_by_role("dialog").get_by_role("button", name="关闭", exact=True).click()
+    page.get_by_role("link", name="跨库搜索", exact=True).click()
+    page.get_by_role("button", name="作品 · test", exact=True).click()
+    hit.wait_for()
+
+
 def check_live_logs(page):
     # Replace the complete live page while a reader is partway down it.
     sequence = 0
@@ -532,6 +549,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
         page.get_by_role("link", name="电影样例").first.click()
         page.get_by_label("查找").wait_for()
         assert not page.get_by_role("button", name="管理本库").count()
+        check_library_search(page, item)
         page.goto(api.base + "/setup")
         page.get_by_role("button", name="管理本库").click()
         assert page.get_by_label("库名称").input_value()=="电影样例"

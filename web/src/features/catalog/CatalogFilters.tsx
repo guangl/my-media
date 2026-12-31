@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { Button, Group, Menu, Select, Tooltip } from "@mantine/core";
-import { Ellipsis, RefreshCw } from "lucide-react";
+import { Download, Ellipsis, RefreshCw } from "lucide-react";
+import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+import { InventoryExport } from "./inventory/InventoryExport";
 import { SearchField } from "../ui/SearchField";
 import type { useLibraryCatalog } from "./useLibraryCatalog";
 import type { useCatalogTable } from "./useCatalogTable";
 
 type Props = {
+  lib: Library;
+  selection: CatalogItem[];
   catalog: ReturnType<typeof useLibraryCatalog>;
   table: ReturnType<typeof useCatalogTable>;
   work: boolean;
@@ -18,6 +22,8 @@ type Props = {
 };
 
 export function CatalogFilters({
+  lib,
+  selection,
   catalog,
   table,
   work,
@@ -30,6 +36,7 @@ export function CatalogFilters({
 }: Props) {
   // Keep the draft local so typing never rebuilds the grid or changes a selection.
   const [search, setSearch] = useState("");
+  const [exporting, setExporting] = useState(false);
   const {
     items,
     grouped,
@@ -146,12 +153,29 @@ export function CatalogFilters({
                       {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
                     </Menu.Item>
                   )}
+                  <Menu.Item
+                    leftSection={<Download size={15} />}
+                    disabled={!items.length && !selection.length}
+                    onClick={() => setExporting(true)}
+                  >
+                    导出清单
+                  </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </span>
           </Tooltip>
         </Group>
       </form>
+      {exporting && (
+        <InventoryExport
+          key={JSON.stringify(catalog.key)}
+          lib={lib}
+          pendingSearch={search.trim() !== catalog.query}
+          catalog={catalog}
+          selection={selection}
+          close={() => setExporting(false)}
+        />
+      )}
       {!grouped && sort.startsWith("filmed_") && <p>没有拍摄日期时按发行日期或年份排序。</p>}
     </>
   );

@@ -22,6 +22,7 @@ export type Download = {
   action?: keyof typeof actions;
 };
 
+const privateTitle = "私密视频";
 const labels = new Map([
   ["downloading", "下载中"],
   ["forcedDL", "强制下载中"],
@@ -56,11 +57,16 @@ function waiting(item: Item): Download {
   const pending = item.status === "订阅中" && (item.kind === "movie" || item.kind === "av");
   return {
     id: item.id,
-    title: item.kind === "av" ? "私密视频" : item.title,
+    title: item.kind === "av" ? privateTitle : item.title,
     type: item.typeName,
     group: failed ? "异常" : "未提交",
     status: pending ? "未提交" : item.status,
-    detail: item.status === "待发行" ? item.progress : item.hint || "尚未提交下载任务。",
+    detail:
+      item.kind === "av"
+        ? undefined
+        : item.status === "待发行"
+          ? item.progress
+          : item.hint || "尚未提交下载任务。",
     action:
       item.id && item.enabled && item.status !== "待发行" && item.status !== "补齐排队中"
         ? "refresh"
@@ -69,7 +75,7 @@ function waiting(item: Item): Download {
 }
 
 function releaseLabel(item: Item | undefined, job: Job) {
-  if (item?.kind === "av") return { title: "私密视频", release: undefined };
+  if (item?.kind === "av") return { title: privateTitle, release: undefined };
   const title = item?.title || job.title;
   const release = title !== job.title ? job.title : undefined;
   if (item?.kind !== "series") return { title, release };
@@ -134,17 +140,20 @@ export function downloadRows({
       job,
       title: job.title,
       type: "画质升级",
-      detail: [
-        followUp,
-        reason.join("，"),
-        job.comparison,
-        job.transferDetail && !job.state.includes(job.transferDetail) && job.transferDetail,
-        job.error !== job.transferDetail && job.error,
-        previous,
-        job.version.title,
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      detail:
+        job.title === privateTitle
+          ? undefined
+          : [
+              followUp,
+              reason.join("，"),
+              job.comparison,
+              job.transferDetail && !job.state.includes(job.transferDetail) && job.transferDetail,
+              job.error !== job.transferDetail && job.error,
+              previous,
+              job.version.title,
+            ]
+              .filter(Boolean)
+              .join(" · "),
       group: history ? "历史失败" : settled ? "已结束" : failed ? "异常" : "进行中",
       status: history ? "历史 · " + status : status,
     };
@@ -160,12 +169,14 @@ export function downloadRows({
       title,
       type: item?.typeName || "订阅",
       detail:
-        [
-          job.transferDetail || job.error || job.readiness?.reason || release,
-          job.previousTransfer && "上次下载 · " + job.previousTransfer,
-        ]
-          .filter(Boolean)
-          .join(" · ") || undefined,
+        title === privateTitle
+          ? undefined
+          : [
+              job.transferDetail || job.error || job.readiness?.reason || release,
+              job.previousTransfer && "上次下载 · " + job.previousTransfer,
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined,
       ...phase,
     });
   }
@@ -211,6 +222,17 @@ export function downloadFilters(rows: Download[], group: DownloadGroup, status: 
     ],
     selected: status ? scoped.filter((row) => row.status === status) : scoped,
   };
+}
+
+export function transferJob({ job, group }: Download) {
+  if (
+    !job ||
+    group === "已结束" ||
+    job.tag?.startsWith("result-") ||
+    !Number.isFinite(job.progress)
+  )
+    return;
+  return job;
 }
 
 export function transferProgress(job: Job) {

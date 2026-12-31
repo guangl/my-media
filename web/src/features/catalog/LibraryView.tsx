@@ -178,6 +178,8 @@ export function LibraryView({
           </Group>
         </Group>
         <CatalogFilters
+          lib={lib}
+          selection={selection}
           catalog={catalog}
           table={table}
           work={!!work}

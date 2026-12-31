@@ -22,27 +22,34 @@ export function useLibraryCatalog(
   const [order, setOrder] = useState("");
   const sort = order || (work ? "episode_asc" : "pinyin_asc");
   const key = [lib.id, view, work?.workKey, season, grouped && missingOnly, query, sort, caption];
+  function fetchPage(
+    after: string,
+    signal: AbortSignal,
+    { gaps = missingOnly, compact = false } = {},
+  ) {
+    return api.catalog(
+      {
+        libraryId: lib.id,
+        after,
+        skipStats: !!work || compact,
+        displayOnly: compact,
+        query,
+        searchGroup: grouped ? "series" : "",
+        sort: grouped ? "" : sort,
+        criteria: [
+          ...(grouped && gaps ? [{ key: "gaps", value: "yes" }] : []),
+          ...(caption ? [{ key: "chinese", value: caption }] : []),
+          ...(work ? [{ key: "workKey", value: work.workKey }] : []),
+          ...(work && season ? [{ key: "season", value: season }] : []),
+        ],
+      },
+      { signal },
+    );
+  }
   const data = useInfiniteQuery({
     queryKey: ["catalog", ...key],
     initialPageParam: "",
-    queryFn: ({ signal, pageParam }) =>
-      api.catalog(
-        {
-          libraryId: lib.id,
-          after: pageParam,
-          skipStats: !!work,
-          query,
-          searchGroup: grouped ? "series" : "",
-          sort: grouped ? "" : sort,
-          criteria: [
-            ...(grouped && missingOnly ? [{ key: "gaps", value: "yes" }] : []),
-            ...(caption ? [{ key: "chinese", value: caption }] : []),
-            ...(work ? [{ key: "workKey", value: work.workKey }] : []),
-            ...(work && season ? [{ key: "season", value: season }] : []),
-          ],
-        },
-        { signal },
-      ),
+    queryFn: ({ signal, pageParam }) => fetchPage(pageParam, signal),
     getNextPageParam: (last, _, __, params) =>
       last.next && !params.includes(last.next) ? last.next : undefined,
     gcTime: 30000,
@@ -83,6 +90,7 @@ export function useLibraryCatalog(
   );
   return {
     items,
+    fetchPage,
     view,
     grouped,
     first,

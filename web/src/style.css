@@ -153,6 +153,29 @@ nav a.active {
   flex: none;
   stroke-width: 1.8;
 }
+.librarySearchLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: var(--control-radius);
+  color: var(--muted);
+  font-size: 14px;
+  background: var(--bg);
+  white-space: nowrap;
+}
+.librarySearchLink:is(:hover, .active) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (min-width: 801px) and (max-width: 1170px), (max-width: 370px) {
+  .librarySearchLink span {
+    display: none;
+  }
+}
 .host {
   text-align: right;
   max-width: 18%;

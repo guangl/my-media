@@ -31,6 +31,7 @@ export type Show = {
   bgm: number;
   day: number;
   airTime?: string;
+  date?: string;
   episode?: number;
   total?: number;
   enabled: boolean;
@@ -176,10 +177,12 @@ export function airSchedule(now: number) {
   const days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(+base + i * 86400000);
     const weekday = d.getUTCDay() || 7;
+    const isoDate = d.toISOString().slice(0, 10);
     return {
       weekday,
       label: "周" + "一二三四五六日"[weekday - 1],
-      date: d.toISOString().slice(5, 10).replace("-", "/"),
+      isoDate,
+      date: isoDate.slice(5).replace("-", "/"),
     };
   });
   const quarter = base.getUTCFullYear() * 4 + Math.floor(base.getUTCMonth() / 3);

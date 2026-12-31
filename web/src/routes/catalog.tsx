@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Catalog } from "../features/catalog/Catalog";
+import { LibrarySearch } from "../features/search/LibrarySearch";
 
 export const Route = createFileRoute("/catalog")({
   component: CatalogRoute,
@@ -7,6 +8,7 @@ export const Route = createFileRoute("/catalog")({
     v: Record<string, unknown>,
   ): {
     library?: string;
+    scope?: "all";
     files?: string | undefined;
     work?: string | undefined;
     season?: string | undefined;
@@ -21,12 +23,15 @@ export const Route = createFileRoute("/catalog")({
           season: /^\d{1,5}$/.test(String(v.season)) ? String(v.season) : undefined,
           item: typeof v.item === "string" && /^[a-f0-9-]{36}$/i.test(v.item) ? v.item : undefined,
         }
-      : { files: String(v.files) === "1" ? "1" : undefined },
+      : v.scope === "all"
+        ? { scope: "all" }
+        : { files: String(v.files) === "1" ? "1" : undefined },
 });
 
 function CatalogRoute() {
-  const { library: lib, files, item, work, season } = Route.useSearch();
+  const { library: lib, files, item, work, season, scope } = Route.useSearch();
   const navigate = Route.useNavigate();
+  if (scope === "all") return <LibrarySearch />;
   return (
     <Catalog
       files={!!files}

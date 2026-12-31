@@ -1,25 +1,25 @@
-import { Button, Group, Popover, Progress, Select, Stack } from "@mantine/core";
+import { Button, Group, Popover, Progress, Stack } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Info, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { subscriptionRequest } from "../../../api/client";
 import type { Snapshot } from "../../subscriptions/model";
-import { searchText } from "../../subscriptions/model";
 import { subscriptionOptions } from "../../subscriptions/queries";
 import { UpgradeButton } from "../../quality/UpgradeButton";
 import { EmptyState } from "../../ui/EmptyState";
 import { Notice } from "../../ui/Notice";
 import { Pager } from "../../ui/Pager";
-import { SearchField } from "../../ui/SearchField";
+import { DownloadFilters } from "./filters/DownloadFilters";
+import { defaults, downloadView } from "./filters/model";
 import {
   actions,
-  downloadFilters,
   downloadRows,
   downloadTimes,
   scanProgress,
+  transferJob,
   transferProgress,
 } from "./model";
-import type { Download, DownloadGroup } from "./model";
+import type { Download } from "./model";
 import "./downloads.css";
 
 const pageSize = 20;
@@ -41,10 +41,8 @@ function DownloadRow({
 }) {
   const { job, title, group, status, detail, action } = row;
   const upgradeId = row.type !== "画质升级" ? job?.movieId : undefined;
-  const progress =
-    job && group !== "已结束" && !job.tag?.startsWith("result-")
-      ? transferProgress(job)
-      : undefined;
+  const transfer = transferJob(row);
+  const progress = transfer && transferProgress(transfer);
   return (
     <article className="downloadRow" data-group={group} aria-label={title}>
       <div className="downloadInfo">
@@ -166,9 +164,7 @@ function QualityScan({
 }
 
 export function Downloads() {
-  const [search, setSearch] = useState("");
-  const [group, setGroup] = useState<DownloadGroup>("全部");
-  const [status, setStatus] = useState("");
+  const [filters, setFilters] = useState(defaults);
   const [start, setStart] = useState(0);
   const query = useQuery({ ...subscriptionOptions, refetchInterval: 10000 });
   const data = query.data;
@@ -185,15 +181,9 @@ export function Downloads() {
     },
   });
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
-  const text = searchText(search);
-  const matches = rows.filter((row) => searchText(row.title).includes(text));
-  const { groupOptions, statusOptions, selected } = downloadFilters(matches, group, status);
+  const view = useMemo(() => downloadView(rows, filters), [rows, filters]);
+  const { selected } = view;
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
-  function selectGroup(next: DownloadGroup) {
-    setGroup(next);
-    setStatus("");
-    setStart(0);
-  }
   const online = data?.downloader?.connected;
   const live = data?.live && !data.preview;
   return (
@@ -241,47 +231,15 @@ export function Downloads() {
         {mutation.data && <Notice kind="success">{mutation.data}</Notice>}
         {data && (
           <>
-            <div className="downloadFilters">
-              <div className="downloadStates" role="group" aria-label="任务分组">
-                {groupOptions.map(({ value, count, label }) => (
-                  <button
-                    type="button"
-                    key={value}
-                    aria-label={label}
-                    aria-pressed={group === value}
-                    onClick={() => selectGroup(value)}
-                  >
-                    {value} <span>{count}</span>
-                  </button>
-                ))}
-              </div>
-              <Select<DownloadGroup>
-                className="downloadGroupPicker"
-                aria-label="任务分组"
-                value={group}
-                data={groupOptions}
-                onChange={(next) => next && selectGroup(next)}
-              />
-              <Select
-                className="downloadStatePicker"
-                aria-label="具体状态"
-                value={status}
-                data={statusOptions}
-                onChange={(next) => {
-                  setStatus(next ?? "");
-                  setStart(0);
-                }}
-              />
-              <SearchField
-                aria-label="搜索下载任务"
-                placeholder="搜索作品"
-                value={search}
-                onChange={(next) => {
-                  setSearch(next);
-                  setStart(0);
-                }}
-              />
-            </div>
+            <DownloadFilters
+              rows={rows}
+              filters={filters}
+              view={view}
+              onChange={(next) => {
+                setFilters(next);
+                setStart(0);
+              }}
+            />
             <div className="downloadList">
               {selected.slice(offset, offset + pageSize).map((row) => (
                 <DownloadRow
@@ -296,7 +254,7 @@ export function Downloads() {
                   run={() => mutation.mutate(row)}
                 />
               ))}
-              {!selected.length && (
+              {!view.invalidRange && !selected.length && (
                 <EmptyState>
                   {rows.length ? "没有符合条件的下载任务" : "暂无订阅下载任务"}
                 </EmptyState>

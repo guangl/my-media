@@ -1,4 +1,6 @@
 import json
+from datetime import datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect
 
@@ -190,3 +192,84 @@ def playback(ui: Scenario):
     ui.mount("Playing", http={base: [dict(stream, buffer=15, diagnosis="播放停滞", drops=4)]})
     ui.check("缓冲 15 秒")
     expect(page.get_by_role("status")).to_have_text("播放停滞 · 累计丢帧 4")
+
+
+def log_history(ui: Scenario):
+    page = ui.page
+    region = page.get_by_role("region", name="日志列表")
+    export = page.get_by_role("link", name="导出全部筛选结果")
+    newest = 230
+    requests = []
+
+    def respond(route):
+        params = parse_qs(urlsplit(route.request.url).query, keep_blank_values=True)
+        requests.append(params)
+        cursor = int(params["before"][0])
+        first = cursor - 1 if cursor else newest
+        entries = [
+            dict(id=i, subject=f"记录 {i}", created="2026-01-01", category="scan",
+                 level="info", message="running")
+            for i in range(first, max(0, first - 100), -1)
+        ]
+        route.fulfill(json=dict(events=entries, days=14, mib=50))
+
+    pattern = "**/manage/events?*"
+    page.route(pattern, respond)
+    viewport = page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=360, height=750))
+        ui.mount("EventLog")
+        ui.click("运行日志")
+        ui.check("每 3 秒刷新")
+        ui.click("最近 1 小时")
+        ui.click("暂停刷新")
+        ui.check("已暂停刷新")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert requests[-1]["before"] == ["0"]
+        url = export.get_attribute("href")
+        bounds = parse_qs(urlsplit(url).query)
+        start, end = (datetime.fromisoformat(bounds[k][0].replace("Z", "+00:00")) for k in ("from", "until"))
+        assert end - start == timedelta(hours=1)
+        original = region.inner_text()
+        newest = 250
+        ui.click("恢复刷新")
+        expect(region).to_contain_text("记录 250")
+        assert original != region.inner_text()
+        ui.click("暂停刷新")
+        url = export.get_attribute("href")
+        first = region.inner_text()
+        newest = 270
+        ui.click("更早日志")
+        ui.check("第 2 页")
+        expect(region).to_contain_text("记录 150")
+        second = region.inner_text()
+        ui.click("更早日志")
+        ui.check("第 3 页")
+        expect(page.get_by_role("button", name="更早日志")).to_be_disabled()
+        for index, contents in [(2, second), (1, first)]:
+            ui.click("上一页")
+            ui.check(f"第 {index} 页")
+            assert contents == region.inner_text()
+            assert export.get_attribute("href") == url
+            assert all(requests[-1][key] == value for key, value in parse_qs(urlsplit(url).query).items())
+        expect(page.get_by_role("button", name="上一页")).to_be_disabled()
+        ui.click("最新日志")
+        expect(region).to_contain_text("记录 270")
+        ui.click("更早日志")
+        ui.check("第 2 页")
+        search = page.get_by_label("按事件或编号搜索")
+        search.fill("进行中")
+        ui.check("每 3 秒刷新")
+        assert requests[-1]["before"] == ["0"] and requests[-1]["q"] == ["running"]
+        ui.click("自定义时间")
+        page.get_by_label("起始时间").fill("2026-01-01T12:00")
+        page.get_by_label("结束时间（不含）").fill("2026-01-01T11:00")
+        ui.check("结束时间需晚于起始时间")
+        ui.click("清空筛选")
+        ui.check("每 3 秒刷新")
+        assert all(requests[-1][key] == [""] for key in ("from", "until", "q", "category", "level"))
+        expect(search).to_have_value("")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    finally:
+        page.unroute(pattern, respond)
+        page.set_viewport_size(viewport)

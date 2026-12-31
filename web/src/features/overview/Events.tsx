@@ -7,6 +7,8 @@ import type { ActionFeedback } from "../ui/Notice";
 import { ActionNotice, Notice } from "../ui/Notice";
 import { NumberStepper } from "../ui/NumberStepper";
 import { SearchField } from "../ui/SearchField";
+import { emptyFilters, olderPage, ranges, recentBounds } from "./eventLog/navigation";
+import type { History } from "./eventLog/navigation";
 
 const levels = { info: "信息", warning: "警告", error: "错误" };
 const states: Record<string, string> = {
@@ -24,6 +26,7 @@ const states: Record<string, string> = {
   delete: "删除",
   link: "硬链接",
 };
+type View = "live" | "paused" | History;
 type Result = {
   days: number;
   mib: number;
@@ -39,31 +42,57 @@ type Result = {
 };
 
 export function Events({ open }: { open: boolean }) {
-  const [category, choose] = useState("");
-  const [level, filter] = useState("");
-  const [from, setFrom] = useState("");
-  const [until, setUntil] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
+  const [view, browse] = useState<View>("live");
+  const { category, level, q, from, until, hours } = filters;
   const inverted = !!from && !!until && new Date(from) >= new Date(until);
-  const [q, search] = useState("");
-  const [before, cursor] = useState(0);
   const params = new URLSearchParams({
     q: Object.keys(states).find((key) => states[key] === q.trim()) ?? q.trim(),
     category,
     level,
-    from: from ? new Date(from).toISOString() : "",
-    until: until ? new Date(until).toISOString() : "",
   });
+  if (!hours) {
+    params.set("from", from ? new Date(from).toISOString() : "");
+    params.set("until", until ? new Date(until).toISOString() : "");
+  }
+  function change(next: Partial<typeof filters>) {
+    setFilters({ ...filters, ...next });
+    if (typeof view === "object") browse("live");
+  }
   return (
     <>
+      <Group gap="xs" mb="sm" role="group" aria-label="日志时间范围">
+        {ranges.map((range) => (
+          <Button
+            key={range.hours}
+            variant={hours === range.hours ? "light" : "default"}
+            aria-pressed={hours === range.hours}
+            onClick={() =>
+              change({ hours: hours === range.hours ? 0 : range.hours, from: "", until: "" })
+            }
+          >
+            {range.label}
+          </Button>
+        ))}
+        {hours > 0 && (
+          <Button variant="subtle" onClick={() => change({ hours: 0 })}>
+            自定义时间
+          </Button>
+        )}
+        <Button
+          variant="subtle"
+          disabled={!category && !level && !q && !hours && !from && !until}
+          onClick={() => change(emptyFilters)}
+        >
+          清空筛选
+        </Button>
+      </Group>
       <Group gap="sm" mb="sm">
         <Select
           flex="1 1 110px"
           label="日志类别"
           value={category}
-          onChange={(next) => {
-            choose(next ?? "");
-            cursor(0);
-          }}
+          onChange={(next) => change({ category: next ?? "" })}
           data={[
             { label: "全部", value: "" },
             ...Object.entries(names).map(([value, label]) => ({ value, label })),
@@ -77,89 +106,114 @@ export function Events({ open }: { open: boolean }) {
             { label: "全部", value: "" },
             ...Object.entries(levels).map(([value, label]) => ({ label, value })),
           ]}
-          onChange={(next) => {
-            filter(next ?? "");
-            cursor(0);
-          }}
+          onChange={(next) => change({ level: next ?? "" })}
         />
         <SearchField
           flex="2 1 210px"
           label="按事件或编号搜索"
           value={q}
           maxLength={100}
-          onChange={(value) => {
-            search(value);
-            cursor(0);
-          }}
+          onChange={(value) => change({ q: value })}
         />
-        <TextInput
-          flex="1 1 210px"
-          type="datetime-local"
-          label="起始时间"
-          value={from}
-          onChange={(e) => {
-            setFrom(e.currentTarget.value);
-            cursor(0);
-          }}
-        />
-        <TextInput
-          flex="1 1 210px"
-          type="datetime-local"
-          label="结束时间（不含）"
-          value={until}
-          onChange={(e) => {
-            setUntil(e.currentTarget.value);
-            cursor(0);
-          }}
-        />
+        {!hours && (
+          <>
+            <TextInput
+              flex="1 1 210px"
+              type="datetime-local"
+              label="起始时间"
+              value={from}
+              onChange={(e) => change({ from: e.currentTarget.value })}
+            />
+            <TextInput
+              flex="1 1 210px"
+              type="datetime-local"
+              label="结束时间（不含）"
+              value={until}
+              onChange={(e) => change({ until: e.currentTarget.value })}
+            />
+          </>
+        )}
       </Group>
       {inverted && <Notice kind="error">结束时间需晚于起始时间。</Notice>}
       {open && !inverted && (
         <EventPage
-          key={params.toString() + ":" + before}
-          params={params}
-          before={before}
-          cursor={cursor}
+          key={
+            params.toString() +
+            ":" +
+            hours +
+            ":" +
+            (typeof view === "object" ? view.cursors.at(-1) : 0)
+          }
+          params={params.toString()}
+          hours={hours}
+          view={view}
+          browse={browse}
         />
       )}
     </>
   );
 }
 
-export function eventQuery(url: string, before: number) {
+export function eventQuery(url: string, before: number, paused = false, hours = 0) {
   return queryOptions({
-    queryKey: ["events", url],
+    queryKey: ["events", url, hours],
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchInterval: !before ? 3000 : false,
-    queryFn: async ({ signal }): Promise<Result> => {
-      return readJson(url, { signal });
+    refetchInterval: !before && !paused ? 3000 : false,
+    queryFn: async ({ signal }) => {
+      const bounds = recentBounds(hours, Date.now());
+      const page = await readJson<Result>(url + bounds, { signal });
+      return { page, bounds };
     },
   });
 }
 
 function EventPage({
   params,
-  before,
-  cursor,
+  hours,
+  view,
+  browse,
 }: {
-  params: URLSearchParams;
-  before: number;
-  cursor: (id: number) => void;
+  params: string;
+  hours: number;
+  view: View;
+  browse: (view: View) => void;
 }) {
   const [notice, notify] = useState<ActionFeedback>();
-  const url = "/manage/events?" + params.toString() + "&before=" + before;
-  const events = useQuery(eventQuery(url, before));
+  const history = typeof view === "object" ? view : undefined;
+  const paused = view === "paused";
+  const before = history?.cursors.at(-1) ?? 0;
+  const url = "/manage/events?" + params + (history?.bounds ?? "") + "&before=" + before;
+  const events = useQuery(eventQuery(url, before, paused, history ? 0 : hours));
   const list = useRef<HTMLDivElement>(null);
   // Keep at most one reading snapshot alongside the newest server page.
-  const [reading, setReading] = useState<Result>();
-  const data = reading ?? events.data;
+  const [reading, setReading] = useState<typeof events.data>();
+  const snapshot = reading ?? events.data;
+  const data = snapshot?.page;
+  const bounds = history?.bounds ?? snapshot?.bounds ?? "";
+  const cutoff = new URLSearchParams(bounds).get("until");
+  const older = data && olderPage(history, bounds, data.events);
+  const status = history
+    ? "正在查看历史记录 · 第 " + history.cursors.length + " 页"
+    : paused
+      ? "已暂停刷新"
+      : reading
+        ? reading.page === events.data?.page
+          ? "阅读中"
+          : "有更新，回到顶部查看"
+        : "每 3 秒刷新";
   // A fresh request could include rows that arrived since the last poll.
   const pageDownload = useMemo(
     () => data && "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data)),
     [data],
   );
+  function latest() {
+    list.current?.scrollTo(0, 0);
+    setReading(undefined);
+    if (paused) void events.refetch();
+    browse("live");
+  }
   async function update(f: FormData) {
     try {
       const r = await postJson("/manage/events", {
@@ -177,27 +231,47 @@ function EventPage({
   }
   return (
     <>
-      {events.isError && <Notice kind="error">无法读取日志</Notice>}
+      {events.isError && (
+        <Notice kind="error" action={{ label: "重试", onClick: () => void events.refetch() }}>
+          无法读取日志
+        </Notice>
+      )}
       {data && (
         <>
-          <p>
-            {before
-              ? "正在查看历史记录"
-              : reading
-                ? reading === events.data
-                  ? "阅读中"
-                  : "有更新，回到顶部查看"
-                : "每 3 秒刷新"}{" "}
-            · 本页 {data.events.length} 条
-          </p>
+          <Group gap="xs" justify="space-between" mb="xs">
+            <span>
+              {status} · 本页 {data.events.length} 条
+              {cutoff && <small> · 截至 {new Date(cutoff).toLocaleString()}（不含）</small>}
+            </span>
+            {!history && (
+              <Button
+                variant="default"
+                onClick={() => {
+                  if (paused) latest();
+                  else {
+                    setReading(snapshot);
+                    browse("paused");
+                  }
+                }}
+              >
+                {paused ? "恢复刷新" : "暂停刷新"}
+              </Button>
+            )}
+          </Group>
           <div
             ref={list}
             role="region"
             aria-label="日志列表"
             tabIndex={0}
-            style={{ maxHeight: "50vh", overflowY: "auto", overflowAnchor: "none" }}
+            style={{
+              maxHeight: "50vh",
+              overflowY: "auto",
+              overflowAnchor: "none",
+              overflowWrap: "anywhere",
+            }}
             onScroll={(e) => {
-              if (!before) setReading(e.currentTarget.scrollTop > 0 ? data : undefined);
+              if (!history && !paused)
+                setReading(e.currentTarget.scrollTop > 0 ? snapshot : undefined);
             }}
           >
             {data.events.map((e) => (
@@ -213,36 +287,41 @@ function EventPage({
               </p>
             ))}
           </div>
-          <Group justify="space-between" gap="xs" my="md">
-            <Group gap="xs">
-              <Button
-                variant="subtle"
-                disabled={!before && !reading}
-                onClick={() => {
-                  list.current?.scrollTo(0, 0);
-                  setReading(undefined);
-                  cursor(0);
-                }}
-              >
-                最新日志
-              </Button>
-              <Button
-                variant="subtle"
-                disabled={data.events.length < 100}
-                onClick={() => cursor(data.events.at(-1)?.id ?? 0)}
-              >
-                更早日志
-              </Button>
-            </Group>
+        </>
+      )}
+      {(data || history) && (
+        <Group justify="space-between" gap="xs" my="md">
+          <Group gap="xs" role="group" aria-label="日志翻页">
+            <Button variant="subtle" disabled={!history && !reading && !paused} onClick={latest}>
+              最新日志
+            </Button>
+            <Button
+              variant="subtle"
+              disabled={!history || history.cursors.length < 2}
+              onClick={() =>
+                history && browse({ ...history, cursors: history.cursors.slice(0, -1) })
+              }
+            >
+              上一页
+            </Button>
+            <Button variant="subtle" disabled={!older} onClick={() => older && browse(older)}>
+              更早日志
+            </Button>
+          </Group>
+          {data && (
             <Group>
               <a download="片屿-日志.json" href={pageDownload}>
                 导出本页
               </a>
-              <a href={"/manage/events/export?" + params.toString()} download="片屿-日志.ndjson">
+              <a href={"/manage/events/export?" + params + bounds} download="片屿-日志.ndjson">
                 导出全部筛选结果
               </a>
             </Group>
-          </Group>
+          )}
+        </Group>
+      )}
+      {data && (
+        <>
           <form
             onSubmit={(e) => {
               e.preventDefault();

@@ -12,7 +12,10 @@ import "../src/style.css";
 
 // Only the instrumented build contains this entry point. Each case gets a
 // fresh router and cache, while Istanbul keeps counters across remounts.
-const views = import.meta.glob("../src/features/*/*.tsx", { eager: true });
+const views = import.meta.glob(
+  ["../src/features/*/*.tsx", "../src/features/tasks/downloads/Downloads.tsx"],
+  { eager: true },
+);
 const root = createRoot(document.getElementById("root"));
 const original = { ...api };
 let generation = 0;

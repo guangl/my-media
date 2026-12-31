@@ -1,12 +1,14 @@
 import { EmptyState } from "../ui/EmptyState";
 import { memo, useCallback, useMemo, useState } from "react";
 import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
-import { Check, RotateCcw } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, RotateCcw } from "lucide-react";
 import { SearchField } from "../ui/SearchField";
-import type { Item } from "./model";
+import type { Item, Snapshot } from "./model";
 import { filterItems, displayTitle, subscriptionFraction, subscriptionProgress } from "./model";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
+import { Weekly } from "./weekly/Weekly";
+import { followedAnime } from "./weekly/schedule";
 
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
 
@@ -109,13 +111,16 @@ const SubscriptionRow = memo(function SubscriptionRow({
   );
 });
 
+export type SubscriptionView = "list" | "batch" | "weekly";
+
 export function List({
   backfill,
   busy,
   hasPeople,
   items,
-  selecting,
-  closeSelection,
+  view,
+  shows,
+  setView,
   open,
   toggle,
 }: {
@@ -123,12 +128,15 @@ export function List({
   busy: boolean;
   hasPeople: boolean;
   items: Item[];
-  selecting: boolean;
-  summary?: boolean;
-  closeSelection: () => void;
+  view: SubscriptionView;
+  shows: Snapshot["shows"];
+  setView: (view: SubscriptionView) => void;
   open: (id: string) => void;
   toggle: (keys: string[], enabled: boolean) => void;
 }) {
+  const selecting = view === "batch";
+  const weekly = view === "weekly";
+  const followed = useMemo(() => followedAnime(items, shows), [items, shows]);
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
   const [text, setText] = useState("");
@@ -159,22 +167,34 @@ export function List({
       return next;
     });
   }, []);
-  return (
-    <div role="region" aria-label="作品订阅">
-      <Group justify="space-between" mih={44} gap="xs">
-        <Group gap="sm">
-          <h2>作品订阅</h2>
-          <span className="subCount" role="status">
-            {text || type || status ? rows.length + " / " : ""}
-            {items.length} 项
-          </span>
-        </Group>
-        {backfill && !selecting && missing > 0 && !text && !type && !status && (
+  const heading = (
+    <Group justify="space-between" mih={44} gap="xs">
+      <Group gap="sm">
+        <h2>{weekly ? "我的追番周历" : "作品订阅"}</h2>
+        <span className="subCount" role="status">
+          {weekly
+            ? followed.length + " 部"
+            : (text || type || status ? rows.length + " / " : "") + items.length + " 项"}
+        </span>
+      </Group>
+      <Group gap="xs">
+        {!selecting && (followed.length > 0 || weekly) && (
+          <Button
+            variant="default"
+            leftSection={
+              weekly ? <ArrowLeft size={16} aria-hidden /> : <CalendarDays size={16} aria-hidden />
+            }
+            onClick={() => setView(weekly ? "list" : "weekly")}
+          >
+            {weekly ? "返回列表" : "我的追番周历"}
+          </Button>
+        )}
+        {backfill && view === "list" && missing > 0 && !text && !type && !status && (
           <Button variant="light" disabled={busy} onClick={backfill}>
             补齐全部（{missing}）
           </Button>
         )}
-        {(text || type || status) && (
+        {!weekly && (text || type || status) && (
           <Button
             variant="subtle"
             leftSection={<RotateCcw size={15} aria-hidden />}
@@ -188,6 +208,18 @@ export function List({
           </Button>
         )}
       </Group>
+    </Group>
+  );
+  if (weekly)
+    return (
+      <div role="region" aria-label="我的追番周历">
+        {heading}
+        <Weekly followed={followed} shows={shows} open={open} />
+      </div>
+    );
+  return (
+    <div role="region" aria-label="作品订阅">
+      {heading}
       <div className="subFilters">
         <SearchField
           aria-label="搜索订阅"
@@ -237,7 +269,7 @@ export function List({
             variant="subtle"
             onClick={() => {
               setSelected(new Set());
-              closeSelection();
+              setView("list");
             }}
           >
             取消
