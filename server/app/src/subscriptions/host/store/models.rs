@@ -280,8 +280,24 @@ pub(super) const MODELS: &[Model] = &[
         ],
     },
     Model {
+        name: "switch",
+        columns: &[
+            ("itemId", "item_id", "text"),
+            ("path", "path", "text"),
+            ("fingerprint", "fingerprint", "text"),
+            ("tag", "tag", "text"),
+            ("restoring", "restoring", "boolean"),
+            ("position", "old_position", "numeric"),
+            ("mapped", "new_position", "numeric"),
+        ],
+    },
+    Model {
         name: "revision",
-        columns: &[("tag", "tag", "text"), ("at", "recorded_at", "bigint")],
+        columns: &[
+            ("tag", "tag", "text"),
+            ("at", "recorded_at", "bigint"),
+            ("mapped", "mapped", "boolean"),
+        ],
     },
     Model {
         name: "selection",

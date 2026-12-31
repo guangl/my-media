@@ -1,0 +1,92 @@
+.inventoryReport {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.qualityBars {
+  display: grid;
+  gap: 3px;
+  background: var(--inset);
+  border-radius: 14px;
+  padding: 8px;
+}
+.qualityBars button {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid transparent;
+  display: grid;
+  grid-template-columns: 4.4rem 1fr minmax(4rem, auto);
+  border-radius: 9px;
+  align-items: center;
+  gap: 14px;
+  min-block-size: var(--control-height);
+  text-align: start;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.qualityBars button:hover {
+  background: var(--surface);
+}
+.qualityBars button[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.qualityBars button > span:first-of-type {
+  background: var(--line);
+  border-radius: 5px;
+}
+.qualityBars i {
+  display: block;
+  height: 8px;
+  min-width: 3px;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.qualityBars button > span:last-child {
+  text-align: end;
+}
+.inventoryRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.inventoryRows li {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.inventoryRows li > div + div {
+  text-align: end;
+}
+.inventoryRows a {
+  font-weight: 600;
+  font-size: 16px;
+}
+.inventoryRows a:hover {
+  text-decoration: underline;
+}
+.inventoryRows a svg {
+  vertical-align: middle;
+  margin-left: 3px;
+}
+.inventoryRows small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+@container (max-width: 560px) {
+  .inventoryRows li {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .inventoryRows li > div + div {
+    text-align: start;
+  }
+}

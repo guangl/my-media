@@ -87,3 +87,12 @@ final class OfflineCopy {
     return directory.appending(path: key.uuidString + "." + suffix)
   }
 }
+
+extension OfflineCopy {
+  var downloadCaption: String {
+    let bytes = ByteCountFormatter.string(fromByteCount: received, countStyle: .file)
+    guard let clip, !clip.episode.isEmpty, !clip.series.isEmpty else { return bytes }
+    let episode = clip.season.isEmpty ? "第 \(clip.episode) 集" : "S\(clip.season) E\(clip.episode)"
+    return episode + " · " + bytes
+  }
+}

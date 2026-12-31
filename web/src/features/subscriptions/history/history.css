@@ -1,0 +1,45 @@
+.eventHistory {
+  container-type: inline-size;
+}
+.eventFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 235px);
+  gap: 12px;
+}
+.eventFilters > * {
+  min-width: 0;
+}
+.eventRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.eventRows li {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.eventRows li > span:first-child {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 750px) {
+  .eventFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .eventFilters .searchField {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 485px) {
+  .eventFilters,
+  .eventRows li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .eventRows li {
+    gap: 4px;
+  }
+}

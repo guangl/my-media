@@ -2,11 +2,14 @@ import { names } from "./eventLabels";
 import { postJson, readJson } from "../../api/management";
 import { useMemo, useRef, useState } from "react";
 import { Button, Group, Select, TextInput } from "@mantine/core";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Pause, Play, RotateCcw } from "lucide-react";
 import type { ActionFeedback } from "../ui/Notice";
 import { ActionNotice, Notice } from "../ui/Notice";
 import { NumberStepper } from "../ui/NumberStepper";
 import { SearchField } from "../ui/SearchField";
+import { dateError, emptySearch, olderPage, ranges, timeWindow } from "./events/search";
+import type { LogHistory } from "./events/search";
 
 const levels = { info: "信息", warning: "警告", error: "错误" };
 const states: Record<string, string> = {
@@ -39,20 +42,25 @@ type Result = {
 };
 
 export function Events({ open }: { open: boolean }) {
-  const [category, choose] = useState("");
-  const [level, filter] = useState("");
-  const [from, setFrom] = useState("");
-  const [until, setUntil] = useState("");
-  const inverted = !!from && !!until && new Date(from) >= new Date(until);
-  const [q, search] = useState("");
-  const [before, cursor] = useState(0);
+  const [filters, setFilters] = useState(emptySearch);
+  const [history, navigate] = useState<LogHistory>();
+  const [paused, setPaused] = useState(false);
+  function apply(changes: Partial<typeof emptySearch>) {
+    setFilters({ ...filters, ...changes });
+    if (history) setPaused(false);
+    navigate(undefined);
+  }
+  const { category, level, q, from, until, minutes } = filters;
+  const error = dateError(filters);
   const params = new URLSearchParams({
     q: Object.keys(states).find((key) => states[key] === q.trim()) ?? q.trim(),
     category,
     level,
-    from: from ? new Date(from).toISOString() : "",
-    until: until ? new Date(until).toISOString() : "",
   });
+  if (!minutes && !error) {
+    params.set("from", from ? new Date(from).toISOString() : "");
+    params.set("until", until ? new Date(until).toISOString() : "");
+  }
   return (
     <>
       <Group gap="sm" mb="sm">
@@ -60,10 +68,7 @@ export function Events({ open }: { open: boolean }) {
           flex="1 1 110px"
           label="日志类别"
           value={category}
-          onChange={(next) => {
-            choose(next ?? "");
-            cursor(0);
-          }}
+          onChange={(next) => apply({ category: next ?? "" })}
           data={[
             { label: "全部", value: "" },
             ...Object.entries(names).map(([value, label]) => ({ value, label })),
@@ -77,89 +82,141 @@ export function Events({ open }: { open: boolean }) {
             { label: "全部", value: "" },
             ...Object.entries(levels).map(([value, label]) => ({ label, value })),
           ]}
-          onChange={(next) => {
-            filter(next ?? "");
-            cursor(0);
-          }}
+          onChange={(next) => apply({ level: next ?? "" })}
         />
         <SearchField
           flex="2 1 210px"
           label="按事件或编号搜索"
           value={q}
           maxLength={100}
-          onChange={(value) => {
-            search(value);
-            cursor(0);
-          }}
+          onChange={(value) => apply({ q: value })}
         />
-        <TextInput
-          flex="1 1 210px"
-          type="datetime-local"
-          label="起始时间"
-          value={from}
-          onChange={(e) => {
-            setFrom(e.currentTarget.value);
-            cursor(0);
-          }}
-        />
-        <TextInput
-          flex="1 1 210px"
-          type="datetime-local"
-          label="结束时间（不含）"
-          value={until}
-          onChange={(e) => {
-            setUntil(e.currentTarget.value);
-            cursor(0);
-          }}
-        />
+        {!minutes && (
+          <>
+            <TextInput
+              flex="1 1 210px"
+              type="datetime-local"
+              label="起始时间"
+              value={from}
+              onChange={(e) => apply({ from: e.currentTarget.value })}
+            />
+            <TextInput
+              flex="1 1 210px"
+              type="datetime-local"
+              label="结束时间（不含）"
+              value={until}
+              onChange={(e) => apply({ until: e.currentTarget.value })}
+            />
+          </>
+        )}
       </Group>
-      {inverted && <Notice kind="error">结束时间需晚于起始时间。</Notice>}
-      {open && !inverted && (
+      <div className="logRanges" role="group" aria-label="日志快捷筛选">
+        {ranges.map(([value, label]) => (
+          <Button
+            key={value}
+            aria-pressed={minutes === value}
+            variant={minutes === value ? "light" : "default"}
+            onClick={() => apply({ minutes: minutes === value ? 0 : value, from: "", until: "" })}
+          >
+            {label}
+          </Button>
+        ))}
+        {minutes > 0 && (
+          <Button variant="subtle" onClick={() => apply({ minutes: 0 })}>
+            自定义时间
+          </Button>
+        )}
+        <Button
+          variant="subtle"
+          leftSection={<RotateCcw size={15} aria-hidden />}
+          disabled={!Object.values(filters).some(Boolean)}
+          onClick={() => apply(emptySearch)}
+        >
+          重置筛选
+        </Button>
+      </div>
+      {error && <Notice kind="error">{error}</Notice>}
+      {open && !error && (
         <EventPage
-          key={params.toString() + ":" + before}
-          params={params}
-          before={before}
-          cursor={cursor}
+          key={params.toString() + ":" + minutes + ":" + (history?.cursors.at(-1) ?? 0)}
+          params={history?.params ?? params.toString()}
+          minutes={history ? 0 : minutes}
+          history={history}
+          navigate={navigate}
+          paused={paused}
+          setPaused={setPaused}
         />
       )}
     </>
   );
 }
 
-export function eventQuery(url: string, before: number) {
+type Snapshot = { page: Result; range: string };
+
+export function eventQuery(url: string, before: number, paused = false, minutes = 0) {
   return queryOptions({
-    queryKey: ["events", url],
+    queryKey: ["events", url, minutes],
     gcTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
-    refetchInterval: !before ? 3000 : false,
-    queryFn: async ({ signal }): Promise<Result> => {
-      return readJson(url, { signal });
+    refetchInterval: !before && !paused ? 3000 : false,
+    queryFn: async ({ signal }): Promise<Snapshot> => {
+      const range = timeWindow(minutes);
+      return { page: await readJson<Result>(url + range, { signal }), range };
     },
   });
 }
 
 function EventPage({
   params,
-  before,
-  cursor,
+  minutes,
+  history,
+  navigate,
+  paused,
+  setPaused,
 }: {
-  params: URLSearchParams;
-  before: number;
-  cursor: (id: number) => void;
+  params: string;
+  minutes: number;
+  history?: LogHistory;
+  navigate: (history?: LogHistory) => void;
+  paused: boolean;
+  setPaused: (paused: boolean) => void;
 }) {
   const [notice, notify] = useState<ActionFeedback>();
-  const url = "/manage/events?" + params.toString() + "&before=" + before;
-  const events = useQuery(eventQuery(url, before));
+  const before = history?.cursors.at(-1) ?? 0;
+  const url = "/manage/events?" + params + "&before=" + before;
+  const client = useQueryClient();
+  const options = eventQuery(url, before, paused, minutes);
+  const events = useQuery(options);
   const list = useRef<HTMLDivElement>(null);
   // Keep at most one reading snapshot alongside the newest server page.
-  const [reading, setReading] = useState<Result>();
-  const data = reading ?? events.data;
+  const [reading, setReading] = useState<Snapshot>();
+  const snapshot = reading ?? events.data;
+  const data = snapshot?.page;
+  const scope = params + (snapshot?.range ?? "");
+  const cutoff = new URLSearchParams(scope).get("until");
+  const older = data && olderPage(history, scope, data.events);
   // A fresh request could include rows that arrived since the last poll.
   const pageDownload = useMemo(
     () => data && "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data)),
     [data],
   );
+
+  function latest() {
+    list.current?.scrollTo(0, 0);
+    setReading(undefined);
+    navigate(undefined);
+    if (paused && !history) void events.refetch();
+    setPaused(false);
+  }
+
+  function pause() {
+    // Discard any in-flight poll, retaining the visible page even mid-scroll.
+    void client.cancelQueries({ queryKey: options.queryKey, exact: true });
+    setReading(snapshot);
+    setPaused(true);
+  }
+
   async function update(f: FormData) {
     try {
       const r = await postJson("/manage/events", {
@@ -177,29 +234,56 @@ function EventPage({
   }
   return (
     <>
-      {events.isError && <Notice kind="error">无法读取日志</Notice>}
+      {events.isError && (
+        <Notice kind="error" action={{ label: "重试", onClick: () => void events.refetch() }}>
+          无法读取日志
+        </Notice>
+      )}
       {data && (
         <>
-          <p>
-            {before
-              ? "正在查看历史记录"
-              : reading
-                ? reading === events.data
-                  ? "阅读中"
-                  : "有更新，回到顶部查看"
-                : "每 3 秒刷新"}{" "}
-            · 本页 {data.events.length} 条
-          </p>
+          <Group justify="space-between" gap="xs" my="xs">
+            <p role="status">
+              {history
+                ? "正在查看历史记录 · 第 " + history.cursors.length + " 页"
+                : paused
+                  ? "已暂停刷新"
+                  : reading
+                    ? reading.page === events.data?.page
+                      ? "阅读中"
+                      : "有更新，回到顶部查看"
+                    : "每 3 秒刷新"}{" "}
+              · 本页 {data.events.length} 条
+              {cutoff && <small> · 截至 {new Date(cutoff).toLocaleString()}（不含）</small>}
+            </p>
+            {!history && (
+              <Button
+                variant="subtle"
+                leftSection={
+                  paused ? <Play size={15} aria-hidden /> : <Pause size={15} aria-hidden />
+                }
+                onClick={paused ? latest : pause}
+              >
+                {paused ? "恢复刷新" : "暂停刷新"}
+              </Button>
+            )}
+          </Group>
           <div
             ref={list}
             role="region"
             aria-label="日志列表"
             tabIndex={0}
-            style={{ maxHeight: "50vh", overflowY: "auto", overflowAnchor: "none" }}
+            style={{
+              maxHeight: "50vh",
+              overflowY: "auto",
+              overflowAnchor: "none",
+              overflowWrap: "anywhere",
+            }}
             onScroll={(e) => {
-              if (!before) setReading(e.currentTarget.scrollTop > 0 ? data : undefined);
+              if (!history && !paused)
+                setReading(e.currentTarget.scrollTop > 0 ? snapshot : undefined);
             }}
           >
+            {!data.events.length && <p>{history ? "没有更早的日志。" : "没有符合条件的日志。"}</p>}
             {data.events.map((e) => (
               <p key={e.id} className={e.warning ? "warn" : undefined}>
                 {new Date(e.created).toLocaleString()}　{levels[e.level]} ·{" "}
@@ -213,36 +297,41 @@ function EventPage({
               </p>
             ))}
           </div>
-          <Group justify="space-between" gap="xs" my="md">
-            <Group gap="xs">
+        </>
+      )}
+      {(data || history) && (
+        <Group justify="space-between" gap="xs" my="md">
+          <Group gap={4} className="logPager" role="group" aria-label="日志翻页">
+            <Button variant="subtle" disabled={!history && !reading && !paused} onClick={latest}>
+              最新日志
+            </Button>
+            {history && (
               <Button
                 variant="subtle"
-                disabled={!before && !reading}
-                onClick={() => {
-                  list.current?.scrollTo(0, 0);
-                  setReading(undefined);
-                  cursor(0);
-                }}
+                disabled={history.cursors.length <= 1}
+                onClick={() => navigate({ ...history, cursors: history.cursors.slice(0, -1) })}
               >
-                最新日志
+                较新日志
               </Button>
-              <Button
-                variant="subtle"
-                disabled={data.events.length < 100}
-                onClick={() => cursor(data.events.at(-1)?.id ?? 0)}
-              >
-                更早日志
-              </Button>
-            </Group>
+            )}
+            <Button variant="subtle" disabled={!older} onClick={() => navigate(older)}>
+              更早日志
+            </Button>
+          </Group>
+          {data && (
             <Group>
               <a download="片屿-日志.json" href={pageDownload}>
                 导出本页
               </a>
-              <a href={"/manage/events/export?" + params.toString()} download="片屿-日志.ndjson">
+              <a href={"/manage/events/export?" + scope} download="片屿-日志.ndjson">
                 导出全部筛选结果
               </a>
             </Group>
-          </Group>
+          )}
+        </Group>
+      )}
+      {data && (
+        <>
           <form
             onSubmit={(e) => {
               e.preventDefault();

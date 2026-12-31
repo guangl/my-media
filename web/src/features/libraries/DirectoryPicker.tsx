@@ -9,7 +9,9 @@ type Listing = { path: string; parent: string | null; children: string[] };
 export function DirectoryPicker({
   value,
   onChange,
+  kind,
 }: {
+  kind?: string;
   value: string[];
   onChange: (paths: string[]) => void;
 }) {
@@ -72,7 +74,16 @@ export function DirectoryPicker({
           </Button>
         </div>
       ))}
-      <p>可多选。目录必须可读写，扫描只读取文件。系统会从可用的资料库按字段补全信息。</p>
+      <p>
+        可多选。目录必须可读写，扫描只读取文件。
+        {kind === "music"
+          ? "仅本地识别，支持 MP3、M4A、FLAC 等格式。同名 CUE 可拆分曲目，播放取决于浏览器支持。"
+          : kind === "comic"
+            ? "仅本地识别，按文件名的自然顺序阅读 CBZ 中的图片。"
+            : kind === "novel"
+              ? "仅本地识别，支持 TXT 和 EPUB 纯文本阅读。"
+              : "系统会从可用的资料库按字段补全信息。"}
+      </p>
       <Modal
         opened={!!draft}
         onClose={() => setDraft(undefined)}

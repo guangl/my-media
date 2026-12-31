@@ -7,8 +7,11 @@ use std::{
 };
 use zip::ZipArchive;
 
+pub(crate) mod reading;
+
 type Index = Result<Vec<Value>, &'static str>;
 const MAX_ENTRIES: usize = 20_000;
+const MAX_TEXT: u64 = 64 << 20;
 const MAX_XML: u64 = 4 << 20;
 
 pub(super) async fn inspect(f: &File, kind: &str) -> (String, String, f64, Vec<Value>, Value) {
@@ -34,12 +37,9 @@ pub(super) async fn inspect(f: &File, kind: &str) -> (String, String, f64, Vec<V
             .to_string_lossy()
             .to_ascii_lowercase();
         if ext == "txt" {
-            return chapters(&text(input, 64 << 20)?);
+            return chapters(&text(input, MAX_TEXT)?);
         }
-        let mut zip = ZipArchive::new(input).map_err(|_| "无法读取压缩目录")?;
-        if zip.len() > MAX_ENTRIES {
-            return Err("压缩包条目过多");
-        }
+        let mut zip = archive(input)?;
         if ext == "epub" {
             spine(&mut zip)
         } else {
@@ -67,6 +67,14 @@ pub(super) async fn inspect(f: &File, kind: &str) -> (String, String, f64, Vec<V
         }
         Err(reason) => (reason.into(), technical, seconds, vec![], media),
     }
+}
+
+fn archive(input: Input) -> Result<ZipArchive<Input>, &'static str> {
+    let zip = ZipArchive::new(input).map_err(|_| "无法读取压缩目录")?;
+    if zip.len() > MAX_ENTRIES {
+        return Err("压缩包条目过多");
+    }
+    Ok(zip)
 }
 
 fn open(p: &Path) -> Result<Input, &'static str> {
@@ -201,20 +209,34 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^第[零〇一二三四五六七八九十百千万两0-9０-９]+([卷章节回話话部])").unwrap()
 });
 
+enum Heading {
+    Volume,
+    Chapter,
+}
+
+fn heading(line: &str) -> Option<Heading> {
+    if line.len() > 300 {
+        return None;
+    }
+    let captures = HEADING.captures(line)?;
+    Some(match &captures[1] {
+        "卷" | "部" => Heading::Volume,
+        _ => Heading::Chapter,
+    })
+}
+
 fn chapters(s: &str) -> Index {
     let mut volume = "";
     let mut entries = Vec::new();
     for (line_no, line) in s.lines().enumerate() {
         let line = line.trim();
-        if line.len() > 300 {
-            continue;
-        }
-        let Some(m) = HEADING.captures(line) else {
-            continue;
-        };
-        if matches!(&m[1], "卷" | "部") {
-            volume = line;
-            continue;
+        match heading(line) {
+            Some(Heading::Volume) => {
+                volume = line;
+                continue;
+            }
+            Some(Heading::Chapter) => {}
+            None => continue,
         }
         if entries.len() >= MAX_ENTRIES {
             return Err("章节数量超限");
@@ -227,24 +249,27 @@ fn chapters(s: &str) -> Index {
     Ok(entries)
 }
 
+fn is_page(path: &Path) -> bool {
+    if path
+        .iter()
+        .any(|part| part.to_string_lossy().starts_with('.') || part == "__MACOSX")
+    {
+        return false;
+    }
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "avif")
+}
+
 fn pages(zip: &mut ZipArchive<Input>) -> Index {
     let mut names = Vec::new();
     for i in 0..zip.len() {
         let f = zip.by_index_raw(i).map_err(|_| "页面目录损坏")?;
         let path = f.enclosed_name().ok_or("压缩包内路径无效")?;
-        if !f.is_file()
-            || path
-                .iter()
-                .any(|c| c.to_string_lossy().starts_with('.') || c == "__MACOSX")
-        {
-            continue;
-        }
-        let ext = path
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_ascii_lowercase();
-        if matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp" | "avif") {
+        if f.is_file() && is_page(&path) {
             let name = f.name().map_err(|_| "漫画页无效")?;
             if f.size() == 0 || name.len() > 1024 || name.contains('\0') {
                 return Err("漫画页无效");

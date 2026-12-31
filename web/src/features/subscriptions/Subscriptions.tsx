@@ -5,8 +5,10 @@ import { ArrowLeft, ListChecks, Plus } from "lucide-react";
 import { subscriptionRequest } from "../../api/client";
 import { Notice } from "../ui/Notice";
 import { Link } from "@tanstack/react-router";
+import { NovelSubscriptions } from "./novels/NovelSubscriptions";
 import { Editor } from "./Editor";
 import { List } from "./List";
+import type { SubscriptionView } from "./List";
 import { MediaTypes } from "./MediaTypes";
 import { VideoSearch } from "./VideoSearch";
 import { WorkSearch } from "./WorkSearch";
@@ -18,15 +20,23 @@ import { subscriptionOptions } from "./queries";
 import "./list.css";
 import "./calendar.css";
 
-export function Subscriptions() {
+export function Subscriptions({
+  attention,
+  setAttention,
+}: {
+  attention: boolean;
+  setAttention: (value: boolean) => void;
+}) {
+  const [novels, setNovels] = useState(false);
   const [kind, setKind] = useState<Kind | null>(null);
-  const [selecting, setSelecting] = useState(false);
+  const [view, setView] = useState<SubscriptionView>("list");
   const [editorId, setEditorId] = useState<string>();
   const [notice, setNotice] = useState("");
   const [feedback, setFeedback] = useState("");
   const [busy, setBusy] = useState(false);
   const query = useQuery({
     ...subscriptionOptions,
+    enabled: !novels,
     refetchInterval: !kind ? 30000 : false,
   });
   const data = query.data;
@@ -41,7 +51,7 @@ export function Subscriptions() {
       if (action === "saveSeasons") setFeedback("已新增 " + (result.added ?? 0) + " 季订阅。");
       if (action === "backfill") setFeedback(`已提交 ${result.count ?? 1} 部作品的补齐任务。`);
       await query.refetch();
-      if (action === "toggle") setSelecting(false);
+      if (action === "toggle" && view === "batch") setView("list");
     } catch (e) {
       setNotice(String(e));
       throw e;
@@ -52,10 +62,17 @@ export function Subscriptions() {
   function send(action: string, body: unknown = {}) {
     return run(action, body).catch(() => undefined);
   }
+  if (novels) return <NovelSubscriptions close={() => setNovels(false)} />;
+  const books = (
+    <Button variant="default" onClick={() => setNovels(true)}>
+      小说订阅
+    </Button>
+  );
   if (!data)
     return (
       <main>
         <h1>订阅</h1>
+        {books}
         <Notice
           kind={query.isError ? "error" : "info"}
           action={{
@@ -90,12 +107,13 @@ export function Subscriptions() {
           )}
         </div>
         {!kind ? (
-          <Group gap="xs" wrap="nowrap" className="subHeadingActions">
-            {!selecting && items.length > 0 && (
+          <Group gap="xs" className="subHeadingActions">
+            {view === "list" && books}
+            {view === "list" && items.length > 0 && (
               <Button
                 variant="default"
                 leftSection={<ListChecks size={16} />}
-                onClick={() => setSelecting(true)}
+                onClick={() => setView("batch")}
               >
                 批量管理
               </Button>
@@ -105,7 +123,7 @@ export function Subscriptions() {
               leftSection={<Plus size={17} />}
               onClick={() => {
                 setNotice("");
-                setSelecting(false);
+                setView("list");
                 setKind(kinds[0]);
               }}
             >
@@ -141,15 +159,20 @@ export function Subscriptions() {
           </Notice>
         )}
         {notice && !editing && <Notice kind="error">{notice}</Notice>}
-        {!kind && !selecting && <People rules={people} busy={busy} send={send} />}
+        {!kind && view === "list" && !attention && (
+          <People rules={people} busy={busy} send={send} />
+        )}
         {!kind && (
           <List
+            attention={attention}
+            setAttention={setAttention}
             items={items}
             backfill={live ? () => send("backfill", { all: true }) : undefined}
             busy={busy}
             hasPeople={people.length > 0}
-            selecting={selecting}
-            closeSelection={() => setSelecting(false)}
+            view={view}
+            shows={data.shows ?? {}}
+            setView={setView}
             open={setEditorId}
             toggle={(keys, enabled) => send("toggle", { keys, enabled })}
           />
@@ -175,7 +198,13 @@ export function Subscriptions() {
           </>
         )}
         {editing && (
-          <Editor live={live} item={editing} close={() => setEditorId(undefined)} run={run} />
+          <Editor
+            live={live}
+            events={data.events ?? []}
+            item={editing}
+            close={() => setEditorId(undefined)}
+            run={run}
+          />
         )}
       </Stack>
     </main>

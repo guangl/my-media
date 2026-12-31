@@ -22,7 +22,7 @@ use std::time::Duration;
 pub(crate) use timing::retire_timing_import;
 use tokio::sync::watch;
 
-mod contents;
+pub(crate) mod contents;
 mod imports;
 mod monitor;
 mod reconciliation;

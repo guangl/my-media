@@ -271,8 +271,8 @@ extension ClipDetail {
   func loadPage(_ anchor: String) async {
     guard !anchor.isEmpty else { return }
     defer { if pendingPage == anchor { pendingPage = "" } }
+    let origin = item.id
     do {
-      let origin = item.id
       let local = episodes.first { $0.id == anchor && $0.season == item.season }
       let page: EpisodeWindow.Page?
       if local != nil {
@@ -287,13 +287,17 @@ extension ClipDetail {
         return
       }
       // Index rows omit artwork, synopsis and scores. Keep the old hero until detail arrives.
-      guard let row = local ?? page?.items.first(where: { $0.id == anchor }) else {
+      guard let row = local ?? page?.items.first(where: { $0.id == anchor }),
+        row.isEpisode(of: item)
+      else {
         throw URLError(.badServerResponse)
       }
       let target = try await fullDetail(row)
       guard !Task.isCancelled, pendingPage == anchor, item.id == origin,
         !playback.showing, !marking
       else { return }
+      guard target.isEpisode(of: row) else { throw URLError(.badServerResponse) }
+      message = ""
       if let page {
         episodes = page.items
         window.replace(page)
@@ -303,7 +307,27 @@ extension ClipDetail {
       seedProgress(target)
       playback.selected = target
     } catch {
-      if !Task.isCancelled { message = "选集加载失败，请重新滑动或切换季" }
+      recoverSelection(anchor, origin: origin, error: error)
     }
+  }
+
+  private func recoverSelection(_ anchor: String, origin: String, error: Error) {
+    guard !Task.isCancelled, pendingPage == anchor, item.id == origin,
+      !playback.showing, !marking
+    else { return }
+    guard let error = error as? URLError,
+      let row = episodes.first(where: { $0.id == anchor }), row.isEpisode(of: item),
+      let store = DownloadStore.shared,
+      let copy = try? store.lookup(client.address, item: anchor), store.isDownloaded(copy),
+      let saved = copy.playbackClip,
+      let target = EpisodeIndex.offlineTarget(saved, for: row, after: error)
+    else {
+      message = "选集加载失败，请重新选择分集或切换季"
+      return
+    }
+    message = ""
+    acceptMetadata(target)
+    seedProgress(target)
+    playback.selected = target
   }
 }

@@ -1,3 +1,7 @@
+export function isEpisodic(kind: string) {
+  return ["anime", "series", "documentary"].includes(kind);
+}
+
 export function localOnly(kind: string) {
   return ["music", "novel", "comic"].includes(kind);
 }

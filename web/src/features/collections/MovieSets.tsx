@@ -1,3 +1,4 @@
+import { newId } from "../common/id";
 import { EmptyState } from "../ui/EmptyState";
 import type { ActionFeedback } from "../ui/Notice";
 import { ActionNotice, Notice } from "../ui/Notice";
@@ -52,17 +53,6 @@ function artwork(src: string) {
       )}
     </span>
   );
-}
-
-// HTTP on a LAN may lack crypto.randomUUID.
-function playlistId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  return Array.from(
-    bytes,
-    (v, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + v.toString(16).padStart(2, "0"),
-  ).join("");
 }
 
 export function useMovieSets(library: string, enabled: boolean) {
@@ -172,8 +162,9 @@ export function MovieSets({
     try {
       await api.shelf({
         action: "save",
-        playlist: { id: playlistId(), title: group.title, items: queue, coverId: queue[0] },
+        playlist: { id: newId(), title: group.title, items: queue, coverId: queue[0] },
       });
+      void client.invalidateQueries({ queryKey: ["viewing", "shelf"] });
       notify({
         ok: true,
         text: "已保存播放列表「" + group.title + "」，共 " + queue.length + " 部。",

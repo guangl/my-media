@@ -194,8 +194,16 @@ def connection_and_schedule(ui: Scenario):
     assert [request["apply"] for request in ui.calls("configure")] == [False]
     ui.mount("Libraries", rpc=dict(listLibraries=None))
     ui.check("读取媒体库失败")
-    ui.mount("Libraries", rpc=dict(listLibraries=dict(libraries=[library])))
+    ui.mount(
+        "Libraries", rpc=dict(listLibraries=dict(libraries=[library])),
+        http={"/api/local-media/capabilities": {"enabled": False}},
+    )
     ui.check("目录不可用")
+    page.get_by_role("combobox", name="媒体类型", exact=True).click()
+    expect(page.locator('[role="listbox"]:visible .choice')).to_have_text(
+        ["电影", "电视剧", "番剧", "纪录片"]
+    )
+    page.keyboard.press("Escape")
     ui.mount("Services")
     ui.check("检测失败")
     page.get_by_label("PostgreSQL 连接设置").click()

@@ -347,6 +347,30 @@ fn respects_exact_owned_tags_and_anime_directory_boundaries() {
 }
 
 #[test]
+fn task_retry_after_pause_reuses_the_owned_download() {
+    mounted(|app, _| {
+        let mut st = app.read();
+        st["shows"]["s"] = json!({"enabled":true,"skip":[]});
+        st["jobs"]["j"] = json!({"key":"s","n":1,"hash":HASH,"tag":"j","_retryAt":1});
+        app.commit(&st).unwrap();
+        app.command("pause", &json!({})).unwrap();
+        assert!(app.read()["jobs"]["j"].get("_retryAt").is_none());
+        with_http(
+            |req| {
+                assert_eq!(req.url().path(), "/api/v2/torrents/info");
+                reply(json!([local_task("j", HASH, "stalledDL")]))
+            },
+            || {
+                app.command("retry", &json!({"tag":"j"})).unwrap();
+                let saved = app.read();
+                assert_eq!(saved["jobs"]["j"]["hash"], HASH);
+                assert_eq!(saved["jobs"].as_object().unwrap().len(), 1);
+            },
+        );
+    });
+}
+
+#[test]
 fn controls_only_owned_active_tasks_preserving_external_files() {
     mounted(|_, _| {
         let mut st = json!({"events":[],"shows":{"s":{"skip":[]}},"jobs":{"j":{"key":"s","tag":"j","n":2,"hash":HASH,"_watch":{},"_starting":true,"_swap":{"next":{"tag":"other"}}}}});
@@ -796,6 +820,7 @@ fn offline_and_rejected_requests_are_distinct_from_unknown_submissions() {
         );
         st["jobs"]["other"] = json!({"key":"s","n":1,"_tried":[SECOND]});
         assert!(super::rejected(&st, "s", 1, "", Some(SECOND)));
+        assert!(!super::rejected(&st, "unrelated", 1, "", Some(SECOND)));
         with_env(&[("QB_URL", ""), ("XUNLEI_PRIMARY", "1")], || {
             assert!(guard_start(&st).is_ok());
             st["shows"]["anime"] = json!({"kind":"anime","enabled":true});
@@ -932,6 +957,7 @@ fn new_upgrades_use_qb_when_xunlei_is_full_without_moving_live_receipts() {
             "_selectFeature":{"kind":"movie"},"version":{"size":1048576}});
         with_env(
             &[
+                ("TEST_QUALITY_DISK", "1"),
                 ("XUNLEI_PRIMARY", "1"),
                 ("XUNLEI_STAGE", xl.to_str().unwrap()),
                 ("XUNLEI_API_KEY", "test"),

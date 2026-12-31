@@ -3,10 +3,14 @@ import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button, Group, Input, Select, SimpleGrid, TextInput } from "@mantine/core";
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
+import { DeepCheckResults } from "../quality/DeepCheckResults";
+import type { DeepCheck } from "../quality/deepChecks";
 import { ActionNotice, Notice } from "../ui/Notice";
 import { NumberStepper } from "../ui/NumberStepper";
 import { ValueSlider } from "../ui/ValueSlider";
 import type { ActionFeedback } from "../ui/Notice";
+
+export { findingLocation } from "../quality/deepChecks";
 
 function CpuLimit({ initial }: { initial: number }) {
   const [value, setValue] = useState(String(initial));
@@ -43,30 +47,6 @@ function CpuLimit({ initial }: { initial: number }) {
       />
     </Input.Wrapper>
   );
-}
-
-const labels = {
-  paused: "已暂停",
-  cancelled: "已取消",
-  queued: "等待",
-  running: "检查中",
-  failed: "未能完成检查",
-  done: "已检查",
-};
-type Result = {
-  id: string;
-  path: string;
-  status: keyof typeof labels;
-  due: string;
-  stale: boolean;
-  findings: { kind: string; at: number; offsetMs?: number; byteOffset?: number }[];
-};
-export function findingLocation(f: Result["findings"][number]): string {
-  // Decoder progress is approximate when the demuxer skips corrupt packets.
-  if (f.byteOffset !== undefined) return "字节偏移 " + f.byteOffset;
-  if (f.offsetMs !== undefined)
-    return "音轨" + (f.offsetMs > 0 ? "延后" : "提前") + Math.abs(f.offsetMs) + " 毫秒";
-  return f.at.toFixed(1) + " 秒";
 }
 
 export function DeepChecks({
@@ -130,7 +110,7 @@ export function DeepChecks({
     queryKey: ["deep", library],
     enabled: open,
     refetchInterval: open ? 5000 : false,
-    queryFn: async ({ signal }): Promise<Result[]> => {
+    queryFn: async ({ signal }): Promise<DeepCheck[]> => {
       return readJson(base, { signal });
     },
   });
@@ -246,21 +226,10 @@ export function DeepChecks({
         <p>请勾选一个版本提交检查。</p>
       )}
       <ActionNotice result={notice} />
-      {checks.isError && <Notice kind="error">读取深检结果失败</Notice>}
-      {checks.data?.map((r) => (
-        <article key={r.id}>
-          <strong>{r.stale ? "文件已变化" : labels[r.status]}</strong> ·{" "}
-          {new Date(r.due).toLocaleString()}
-          <p>{r.path}</p>
-          {!r.stale &&
-            r.findings.map((f, i) => (
-              <span key={i}>
-                {f.kind} {findingLocation(f)}　
-              </span>
-            ))}
-          {!r.stale && r.findings.length >= 500 && <p>仅保留前 500 个时间点</p>}
-        </article>
-      ))}
+      {checks.isError && (
+        <Notice kind="error">读取深检结果失败{checks.data && "，当前显示上次读取的记录。"}</Notice>
+      )}
+      {checks.data && <DeepCheckResults key={library} checks={checks.data} />}
     </details>
   );
 }

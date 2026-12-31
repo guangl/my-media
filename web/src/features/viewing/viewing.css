@@ -1,0 +1,20 @@
+.viewingTabs {
+  margin-bottom: 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+@media (max-width: 520px) {
+  .viewingTabs .filterChips {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .viewingTabs .filterChips > button {
+    padding-inline: 0;
+  }
+}
+@media (max-width: 460px) {
+  .viewing .panel .filterChips > button {
+    padding-inline: 8px;
+  }
+}

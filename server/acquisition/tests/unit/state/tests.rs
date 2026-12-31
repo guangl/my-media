@@ -179,3 +179,29 @@ fn rejects_unreadable_or_invalid_feed_before_import() {
     fs::create_dir(&feed).unwrap();
     assert_eq!(open(), Some("无法读取个人 RSS"));
 }
+
+#[test]
+fn stale_progress_is_a_definite_rollback_and_does_not_stop_the_writer() {
+    let (app, _) = Acquisition::persistent(
+        "".into(),
+        Some(json!({"shows":{},"live":false})),
+        Box::new(|_, after| {
+            if after["interval"] == 25 {
+                Err(super::PROGRESS_CHANGED)
+            } else {
+                Ok(())
+            }
+        }),
+        |_| Ok(false),
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        app.command("interval", &json!({"minutes":25})),
+        Err(super::PROGRESS_CHANGED)
+    );
+    assert!(!app.stopping());
+    assert_eq!(app.read()["interval"], 15);
+    app.command("interval", &json!({"minutes":30})).unwrap();
+    assert_eq!(app.read()["interval"], 30);
+}

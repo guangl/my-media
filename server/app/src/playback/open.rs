@@ -246,9 +246,9 @@ pub async fn start(
     if let Some(raw) = pending {
         inspection::remember(&path, &fp, raw);
     }
-    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5||$6 FROM mymedia.catalog_item WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 FOR SHARE RETURNING id, gen_random_uuid() AS token")
+    let row=sql_query("INSERT INTO mymedia.play_session(file_id,item_id,device,duration,watch_key) SELECT $1::uuid,id,$3,$4,$5||$6 FROM mymedia.catalog_item WHERE id=$2::uuid AND NOT removed AND mymedia.cut_key(library_id,path,manual_cut)=$5 AND fingerprint=$7 AND NOT EXISTS(SELECT FROM mymedia.acquisition_switch WHERE item_id=$2::uuid::text) FOR SHARE RETURNING id, gen_random_uuid() AS token")
         .bind::<Text,_>(field("file")).bind::<Text,_>(&r.item_id).bind::<Text,_>(&r.device)
-        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).bind::<Text,_>(suffix).get_result::<TupleRow>(&mut *db::connection(pool).await?).await.map_err(offline)?;
+        .bind::<Double,_>(duration).bind::<Text,_>(field("key")).bind::<Text,_>(suffix).bind::<Text,_>(&fp).get_result::<TupleRow>(&mut *db::connection(pool).await?).await.map_err(offline)?;
     let [id, token]: [String; 2] = serde_json::from_value(row.data).map_err(offline)?;
     let url = format!(
         "/play/{token}/{}",

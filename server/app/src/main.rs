@@ -28,6 +28,7 @@ mod library;
 mod media;
 mod metadata;
 mod monitoring;
+mod novels;
 mod playback;
 mod rpc;
 mod subscriptions;
@@ -138,6 +139,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     workers.spawn(storage::monitor(database.clone()));
     workers.spawn(db::listen(database.clone()));
     workers.spawn(notifications::monitor(database.clone()));
+    workers.spawn(novels::monitor(database.clone()));
     // Load durable subscription receipts before scans or pending intake can move files.
     let acquisition = subscriptions::host::start(
         database.clone(),

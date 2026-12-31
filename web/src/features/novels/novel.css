@@ -1,0 +1,248 @@
+.novelReader {
+  --paper: light-dark(#fafbf9, #14171c);
+  --text: light-dark(#292d30, #deded9);
+  --marker: light-dark(#166d62, #85cfc3);
+  --hairline: color-mix(in srgb, var(--text) 12%, transparent);
+  width: 100%;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.novelReader[data-theme="paper"],
+.localViewer:has(.novelReader[data-theme="paper"]) {
+  --paper: #f6eedc;
+  --text: #453727;
+  --marker: #96602e;
+  color-scheme: light;
+}
+.novelReader[data-theme="night"],
+.localViewer:has(.novelReader[data-theme="night"]) {
+  --paper: #171a20;
+  --text: #cccac6;
+  --marker: #86c7bb;
+  color-scheme: dark;
+}
+/* Keep the shared viewer chrome and controls on the selected reading paper. */
+.localViewer:has(.novelReader:is([data-theme="paper"], [data-theme="night"])) {
+  --surface: var(--paper);
+  --ink: var(--text);
+  --muted: color-mix(in srgb, var(--text) 80%, var(--paper));
+  --line: color-mix(in srgb, var(--text) 12%, var(--paper));
+  --accent: var(--marker);
+  --blue: var(--marker);
+  --inset: color-mix(in srgb, var(--text) 6%, var(--paper));
+  --control-bg: var(--inset);
+  --control-line: color-mix(in srgb, var(--text) 26%, var(--paper));
+  --control-highlight: var(--line);
+  --selected: var(--paper);
+  --placeholder: var(--muted);
+  --disabled-bg: var(--inset);
+  --disabled-ink: color-mix(in srgb, var(--text) 55%, var(--paper));
+}
+.localViewer:has(.novelReader) .localViewerHeader .mantine-CloseButton-root {
+  color: var(--ink);
+}
+.novelReader,
+.novelContent,
+.novelPage,
+.novelDirectory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.novelStage,
+.novelContent {
+  height: 100%;
+  min-height: 0;
+}
+.novelStage {
+  position: relative;
+  flex: 1;
+}
+.novelContent > :is([role="status"], .inlineNotice) {
+  margin: auto;
+  max-width: min(92%, 440px);
+}
+.novelBar,
+.novelParts,
+.novelPanelTitle,
+.novelSize {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.novelBar,
+.novelParts {
+  padding: 4px clamp(6px, 3vw, 36px);
+}
+.novelReader > .novelBar {
+  border-bottom: 1px solid var(--hairline);
+}
+.novelBar > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.novelReader :is(.novelBar, .novelParts, .novelEntries, .novelSize, .novelPanelTitle) button,
+.novelReset {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 9px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.novelReader :is(.novelBar, .novelParts, .novelSize) button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.novelReader :is(.novelBar, .novelEntries) button:is([aria-expanded="true"], [aria-current]),
+.novelReader
+  :is(.novelBar, .novelParts, .novelEntries, .novelPanelTitle, .novelSize)
+  button:enabled:hover,
+.novelReset:hover {
+  background: color-mix(in srgb, var(--marker) 10%, transparent);
+  color: var(--marker);
+}
+.novelScroll,
+.novelEntries,
+.novelSettings {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.novelScroll {
+  flex: 1;
+  overflow-anchor: none;
+  scrollbar-gutter: stable both-edges;
+}
+.novelScroll:focus-visible {
+  outline-offset: -3px;
+}
+.novelText {
+  max-width: 38em;
+  width: 89%;
+  margin: auto;
+  padding-block: clamp(20px, 5vh, 64px) 3em;
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, serif;
+  line-height: 1.95;
+  letter-spacing: 0.035em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.novelText h3 {
+  font-size: 1.3em;
+  line-height: 1.55;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-wrap: balance;
+  margin-bottom: 1.2em;
+}
+.novelReader[data-spacing="compact"] .novelText {
+  line-height: 1.6;
+}
+.novelReader[data-spacing="loose"] .novelText {
+  line-height: 2.3;
+}
+.novelProgress {
+  height: 3px;
+  flex: none;
+  background: var(--hairline);
+}
+.novelProgress > div {
+  height: 100%;
+  background: var(--marker);
+}
+.novelOverlay,
+.novelShade {
+  position: absolute;
+  inset: 0;
+}
+.novelShade {
+  background: rgb(13 17 19 / 28%);
+  border: 0;
+  padding: 0;
+  width: 100%;
+}
+.novelOverlay > aside {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 372px);
+  max-height: 100%;
+  background: var(--paper);
+  padding: 8px 18px 16px;
+  box-shadow: 0 8px 18px #0001;
+}
+.novelOverlay > [data-panel="directory"] {
+  height: 100%;
+}
+.novelOverlay > [data-panel="settings"] {
+  margin-left: auto;
+  border-bottom-left-radius: 16px;
+}
+.novelPanelTitle {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.novelEntries {
+  position: relative;
+  margin-block: 10px;
+  padding: 6px;
+}
+.novelReader .novelEntries button {
+  width: 100%;
+  padding: 9px;
+  text-align: start;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+.novelEntries button > span:first-child {
+  min-width: 3ch;
+  flex: none;
+  opacity: 0.75;
+}
+.novelEntries small {
+  display: block;
+  opacity: 0.75;
+}
+.novelSettings {
+  display: grid;
+  gap: 10px;
+  padding: 6px;
+}
+.novelSettings .choiceBar {
+  margin-bottom: 8px;
+}
+.novelSize button:first-child {
+  margin-left: auto;
+}
+.novelSize output {
+  width: 3ch;
+  text-align: center;
+}
+.novelReset {
+  color: var(--marker);
+}
+@media (max-width: 520px) {
+  .novelReader :is(.novelBar, .novelParts) button {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+  .novelText {
+    width: 91%;
+  }
+}

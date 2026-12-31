@@ -103,6 +103,7 @@ async fn lookup(
     jobs: &[Delivery],
     changes: Option<&Sender<PathBuf>>,
     permit: SemaphorePermit<'static>,
+    anime: Vec<bool>,
 ) -> db::Result<Vec<Vec<Evidence>>> {
     let mut conn = db::connection(pool).await?;
     // Only read a current schema with the fingerprint index. Database::conn
@@ -157,6 +158,11 @@ async fn lookup(
                 }
             }
             v["other_translations"] = Value::Object(translations);
+            if v["kind"] == "anime"
+                && v["index"].as_u64().and_then(|i| anime.get(i as usize)) == Some(&true)
+            {
+                v["kind"] = Value::String("series".to_owned());
+            }
             readiness::prepare(&mut v);
             let evidence: Evidence = serde_json::from_value(v).map_err(db::offline)?;
             matches[evidence.index].push(evidence);
@@ -188,7 +194,35 @@ fn private_completion(shows: &Value, key: &str) -> bool {
 }
 
 fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
-    let mut jobs = policy::latest(state, receipts);
+    // Anime is stored in series libraries. The scheduler already resolved the
+    // cour offset before writing n. Reuse the same bounded receipt validator.
+    let mut jobs = Vec::new();
+    for (tag, receipt) in receipts.as_object().into_iter().flatten() {
+        let job = &state["jobs"][tag];
+        let key = job["key"].as_str().unwrap_or_default();
+        let show = &state["shows"][key];
+        let delivery = if show["kind"] == "anime" && job.get("kind").is_none_or(|k| k == "anime") {
+            let mapped = serde_json::json!({"shows":{"season":{"kind":"series","season":show["season"]}},
+                "jobs":{(tag):{"key":"season","tag":job["tag"],"state":job["state"],"n":job["n"]}}});
+            policy::delivery(&mapped, tag, receipt)
+        } else {
+            policy::delivery(state, tag, receipt)
+        };
+        if let Some(found) = delivery {
+            jobs.push(found);
+        }
+    }
+    let priority = |j: &Delivery| {
+        let row = &state["jobs"][&j.tag];
+        (
+            row["key"] == state["detail"]["key"],
+            row["at"].as_i64().unwrap_or_default(),
+        )
+    };
+    if jobs.len() > policy::BATCH {
+        jobs.select_nth_unstable_by_key(policy::BATCH, |job| std::cmp::Reverse(priority(job)));
+        jobs.truncate(policy::BATCH);
+    }
     for job in &mut jobs {
         if let Some(key) = state["jobs"][&job.tag]["key"].as_str()
             && private_completion(&state["shows"], key)
@@ -197,6 +231,35 @@ fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
         }
     }
     jobs
+}
+
+pub(crate) async fn caption_retry_target(
+    pool: &Db,
+    owner: &Arc<Acquisition>,
+    payload: &Value,
+) -> Option<(String, String)> {
+    let tag = payload["tag"].as_str()?;
+    let key = payload["key"].as_str()?;
+    let mut state = execute(
+        owner,
+        "state",
+        serde_json::json!({"_readiness":true,"compact":true,"key":key}),
+        Duration::from_secs(10),
+    )
+    .await
+    .ok()?;
+    if state["preview"] == true || state["jobs"][tag]["key"] != key {
+        return None;
+    }
+    let proof = state["_deliveries"][tag].take();
+    let proofs = serde_json::json!({(tag):proof});
+    let job = latest(&state, &proofs).pop()?;
+    if job.kind == "av" {
+        return None;
+    }
+    annotate(pool, None, &mut state, &proofs).await;
+    let id = state["jobs"][tag]["playableId"].as_str()?;
+    Some((id.to_owned(), job.prefix))
 }
 
 pub(crate) async fn annotate(
@@ -211,7 +274,14 @@ pub(crate) async fn annotate(
     }
     let matches = timeout(READ_BUDGET, async {
         let permit = read_permit(&READS).await?;
-        lookup(pool, &jobs, changes, permit).await.ok()
+        let anime = jobs
+            .iter()
+            .map(|job| {
+                let key = state["jobs"][&job.tag]["key"].as_str().unwrap_or_default();
+                state["shows"][key]["kind"] == "anime"
+            })
+            .collect();
+        lookup(pool, &jobs, changes, permit, anime).await.ok()
     })
     .await
     .ok()
@@ -221,6 +291,13 @@ pub(crate) async fn annotate(
 
 fn apply(state: &mut Value, jobs: &[Delivery], matches: Option<&[Vec<Evidence>]>) {
     policy::apply(state, jobs, matches, crate::library::poster::is_poster);
+    for job in jobs {
+        let row = &mut state["jobs"][&job.tag];
+        let stage = row["readiness"]["stage"].as_str();
+        if matches!(stage, Some("ready" | "subtitles" | "translation")) {
+            row["playableId"] = row["movieId"].clone();
+        }
+    }
     // Never put private artwork on the mixed subscription dashboard.
     let private: Vec<_> = jobs
         .iter()

@@ -1,5 +1,6 @@
 """Exercise non-video indexing, user edits and identity on a fresh test DB."""
 
+import json
 import os
 import shlex
 import shutil
@@ -13,7 +14,10 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
-from harness import collect_coverage, server, url, wait_for
+from harness import server, url, wait_for
+from local_media_browser import check_players
+from local_media_delivery import check_audio_formats, check_delivery
+from local_media_progress import check_moved, check_progress, check_shorter_disc, check_unavailable
 
 
 def generate(*args):
@@ -310,6 +314,7 @@ with (
     video, cue = samples(media)
     tools = root / "tools"
     search_path, failures = fallback_tools(tools)
+    libraries = {}
     with server(root, 1, MYMEDIA_NON_VIDEO="1", PATH=search_path) as api:
         api("Configure", {"serverName": "Test", "cacheGib": 10, "apply": True})
 
@@ -333,7 +338,10 @@ with (
             lib = api("CreateLibrary", req)["id"]
             wait_for_initial_scan(api, db, lib)
 
+            libraries[kind] = lib
             (row,) = items(lib)
+            check_delivery(api, kind, row, media)
+            saved = check_progress(api, kind, row)
             key = row["id"]
 
             def index(offset=0, lib=lib, key=key):
@@ -402,6 +410,8 @@ with (
             (moved,) = items(lib)
             assert moved["id"] == key and moved["title"] == "修订名称", moved
             assert "title" in moved["locked"] and Path(moved["path"]).parent == dest
+            if saved:
+                check_moved(api, row, moved, saved)
             scan(lib)
             assert items(lib)[0]["id"] == key
             if kind == "movie":
@@ -414,8 +424,11 @@ with (
             elif kind == "music":
                 path = dest / cue.name
                 path.write_text(path.read_text().split("  TRACK 12")[0])
+                assert_status(f"{api.base}/api/local-media/{key}/{moved['revision']}/audio", 410)
+                check_unavailable(api, moved, 410)
                 scan(lib)
                 assert index()["total"] == 11
+                check_shorter_disc(api, items(lib)[0], saved)
             elif kind == "novel":
                 with zipfile.ZipFile(directory / "Another.epub", "w") as z:
                     z.writestr(
@@ -426,38 +439,28 @@ with (
                         "OPS/book.opf",
                         '<package><manifest><item id="a" href="a.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>',
                     )
-                    z.writestr("OPS/a.xhtml", "<html/>")
+                    z.writestr("OPS/a.xhtml", """<!DOCTYPE html><html>
+                      <head><title>Not prose</title></head>
+                      <body><h2>序章</h2><script>alert(1)</script>
+                      <p>窗外的雨<em>停了</em>。</p></body></html>""")
                 scan(lib)
                 assert len(items(lib)) == 2
-                assert any("EPUB" in i["technical"] for i in items(lib))
-            if kind == "comic" and os.getenv("MYMEDIA_TEST_BROWSER"):
-                from playwright.sync_api import sync_playwright
-
-                with sync_playwright() as pw:
-                    browser = pw.chromium.launch(channel="chrome", headless=True)
-                    page = browser.new_page(viewport={"width": 390, "height": 850})
-                    page.set_default_timeout(8000)
-                    save = collect_coverage(page, "local_media")
-                    page.goto(api.base + "/setup")
-                    kinds = page.get_by_role("combobox", name="媒体类型", exact=True)
-                    kinds.click()
-                    assert page.locator('[role="listbox"]:visible .choice').all_text_contents() == [
-                        "电影", "电视剧", "番剧", "纪录片"
-                    ]
-                    page.goto(api.base + "/catalog?library=" + lib)
-                    page.get_by_role("button", name="修订名称").first.click()
-                    page.get_by_text("91/2.png", exact=True).wait_for()
-                    page.get_by_role("button", name="下 100 项").click()
-                    page.get_by_text("99/12.png", exact=True).wait_for()
-                    page.get_by_role("button", name="上 100 项").click()
-                    assert not page.get_by_text("搜索候选与纠正匹配").count()
-                    assert page.evaluate(
-                        "document.documentElement.scrollWidth<=innerWidth"
-                    )
-                    if save:
-                        save()
-                    browser.close()
+                book = next(i for i in items(lib) if "EPUB" in i["technical"])
+                chapter = f"{api.base}/api/local-media/{book['id']}/{book['revision']}/chapters/0"
+                with urlopen(chapter, timeout=10) as response:
+                    assert response.headers.get_content_type() == "text/plain"
+                    assert response.read().decode() == "序章\n窗外的雨停了。"
+            if saved:
+                # Leave the browser's first-open fixtures untouched by the protocol checks.
+                assert db.execute("DELETE FROM mymedia.local_media_progress WHERE item_id=%s",
+                                  (key,)).rowcount == 1
             print(kind, "OK", moved["technical"], flush=True)
+
+        formats = check_audio_formats(api, db, media)
+        if formats:
+            libraries["formats"] = formats
+        if os.getenv("MYMEDIA_TEST_BROWSER"):
+            check_players(api, libraries, media)
 
         # The downloader hands off finished files only. No external source is configured.
         shows = media / "anime"
@@ -502,3 +505,14 @@ with (
             assert (tools / f"{name}.failed").exists()
         check_tracks(api, db, media)
         check_hls(api, db, media)
+
+
+    # Turning the feature off leaves the catalog available but disables delivery.
+    with server(root, 1, MYMEDIA_NON_VIDEO="0") as api:
+        with urlopen(api.base + "/api/local-media/capabilities", timeout=10) as response:
+            assert json.load(response) == {"enabled": False}
+        (comic,) = api("Catalog", {"libraryId": libraries["comic"]})["items"]
+        assert comic["state"] == "indexed"
+        check_unavailable(api, comic)
+        assert_status(f"{api.base}/api/local-media/{comic['id']}/{comic['revision']}/pages/0", 404)
+        print("Local media disabled OK")

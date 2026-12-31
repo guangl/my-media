@@ -123,6 +123,14 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
+    pub(super) fn begin_switch(&mut self, st: &mut Value, intent: Value) -> Result<()> {
+        self.seal(st)?;
+        st["_switching"] = intent;
+        self.owner.commit(st)?;
+        self.base = self.owner.revision();
+        Ok(())
+    }
+
     pub(super) fn checkpoint(&mut self, st: &mut Value) -> Result<()> {
         self.seal(st)?;
         let saved = self.owner.commit(st);
@@ -183,7 +191,15 @@ pub(crate) fn execute(owner: &Acquisition, b: &Value) -> Result<Value> {
         work.base = owner.revision();
     }
     let mut state = work.base.data.clone();
-    let result = dispatch(&mut work, &mut state, b)?;
+    let result = match dispatch(&mut work, &mut state, b) {
+        Err(e) if owner.revision().data["_switching"].is_object() => {
+            let mut saved = owner.read();
+            super::timeline::recover(&mut saved).inspect_err(|_| owner.shutdown())?;
+            owner.commit(&saved)?;
+            return Err(e);
+        }
+        other => other?,
+    };
     work.seal(&mut state)?;
     if state != owner.revision().data {
         owner.commit(&state)?;

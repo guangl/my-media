@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Button, Group, Paper, SimpleGrid, Stack, UnstyledButton } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CalendarDays, LayoutGrid, List as ListIcon } from "lucide-react";
@@ -11,8 +11,10 @@ import { StepSelect } from "../common/StepSelect";
 import { AirProgress } from "./AirProgress";
 import { ConfirmWork } from "./WorkDetails";
 import { SearchResult } from "./SearchResult";
-import { labels, airSchedule, quarterTitle, indexSubscriptions, groupByWeekday } from "./model";
+import { labels, quarterTitle, indexSubscriptions, groupByWeekday } from "./model";
 import type { Kind, Show, Snapshot, VideoKind } from "./model";
+import { workSearchOptions } from "./queries";
+import { useAirSchedule } from "./weekly/useAirSchedule";
 
 export function WorkSearch({
   kind,
@@ -25,17 +27,9 @@ export function WorkSearch({
 }) {
   const [checking, setChecking] = useState<Show>();
   const [day, setDay] = useState(0);
-  const [now, setNow] = useState(Date.now);
   const [offset, setOffset] = useState(0);
   const [wall, setWall] = useState(false);
-  const schedule = useMemo(() => airSchedule(now), [now]);
-  useEffect(() => {
-    const id = setInterval(() => {
-      const current = Date.now();
-      setNow((last) => (Math.floor(last / 60000) === Math.floor(current / 60000) ? last : current));
-    }, 15000);
-    return () => clearInterval(id);
-  }, []);
+  const schedule = useAirSchedule();
   function chooseSeason(n: number) {
     setOffset(n);
     setDay(0);
@@ -48,19 +42,9 @@ export function WorkSearch({
   const calendar = kind === "anime" && !q;
   const grid = calendar && (wall || offset !== 0);
   const timed = calendar && !wall;
-  const results = useQuery({
-    queryKey: ["subscription-search", kind, q, grid ? season : timed ? schedule.date : null],
-    queryFn: async () => {
-      const rows = await subscriptionRequest<Show[]>("discover", {
-        kind,
-        q,
-        ...(grid ? { season } : {}),
-      });
-      return rows.filter((show) => !show.kind || show.kind === kind);
-    },
-    enabled: calendar || !!q,
-    staleTime: 300000,
-  });
+  const results = useQuery(
+    workSearchOptions(kind, q, grid ? season : timed ? schedule.date : null),
+  );
   const subscriptions = useMemo(() => indexSubscriptions(data.shows, kind), [data.shows, kind]);
   const weekdays = useMemo(
     () => groupByWeekday(timed && results.data ? results.data : []),

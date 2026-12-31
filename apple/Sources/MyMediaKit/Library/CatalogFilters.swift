@@ -50,42 +50,11 @@ struct CatalogRules: Codable, Hashable {
           || (self[key].utf8.count == 4
             && self[key].utf8.allSatisfy { (48...57).contains($0) }
             && (key != "decade" || self[key].hasSuffix("0")))
-      } && values.values.allSatisfy { $0.utf8.count <= 256 && !$0.contains("\0") }
-  }
-}
-
-struct LibraryLists: Codable, Equatable {
-  var current = CatalogRules()
-  var saved: [String: CatalogRules] = [:]
-
-  mutating func select(_ title: String) -> Bool {
-    guard let rules = saved[title] else { return false }
-    current = rules
-    return true
-  }
-
-  mutating func apply(_ rules: CatalogRules, title: String) -> Bool {
-    guard rules.valid, saved[title] == nil else { return false }
-    current = rules
-    if !title.isEmpty { saved[title] = rules }
-    return true
-  }
-
-  static func key(_ address: String, _ library: String) -> String {
-    "MyMedia.filters." + address + "/" + library
-  }
-
-  static func read(
-    _ key: String, from storage: UserDefaults = .standard
-  ) -> Self {
-    guard let data = storage.data(forKey: key),
-      let lists = try? JSONDecoder().decode(Self.self, from: data)
-    else { return Self() }
-    return lists
-  }
-
-  func write(_ key: String, to storage: UserDefaults = .standard) {
-    if let data = try? JSONEncoder().encode(self) { storage.set(data, forKey: key) }
+      }
+      && values.values.allSatisfy {
+        !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          && $0.utf8.count <= 256 && !$0.contains("\0")
+      }
   }
 }
 
@@ -113,32 +82,34 @@ struct CatalogFilters: View {
   let searching: Bool
   @Environment(\.dismiss) private var dismiss
   @State private var draft: CatalogRules
-  @State private var name = ""
+  @State private var name: String
   @State private var panel: FilterPanel
+  @State private var editing: SmartList?
+  @State private var confirmingUpdate = false
+  private let sidebarSaved: ((String) -> Void)?
 
-  init(lists: Binding<LibraryLists>, searching: Bool = false) {
+  init(
+    lists: Binding<LibraryLists>, searching: Bool = false, editing: SmartList? = nil,
+    sidebarSaved: ((String) -> Void)? = nil
+  ) {
+    let rules = editing?.rules ?? lists.wrappedValue.current
     self.searching = searching
+    self.sidebarSaved = sidebarSaved
     _lists = lists
-    _draft = State(initialValue: lists.wrappedValue.current)
-    _panel = State(initialValue: FilterPanel(lists.wrappedValue.current))
+    _editing = State(initialValue: editing)
+    _name = State(initialValue: editing?.id ?? "")
+    _draft = State(initialValue: rules)
+    _panel = State(initialValue: FilterPanel(rules))
   }
 
   var body: some View {
     NavigationStack {
       Form {
-        if !lists.saved.isEmpty {
-          Section("智能列表") {
-            ForEach(lists.saved.keys.sorted(), id: \.self) { key in
-              HStack {
-                Button(key) {
-                  if lists.select(key) { dismiss() }
-                }
-                Spacer()
-                Button("删除", systemImage: "trash", role: .destructive) {
-                  lists.saved.removeValue(forKey: key)
-                }.labelStyle(.iconOnly)
-              }.buttonStyle(MediaButtonStyle(.inline))
-            }
+        if !searching {
+          if editing != nil {
+            nameSection
+          } else if !lists.saved.isEmpty {
+            SmartListRows(lists: $lists, edit: edit)
           }
         }
         MediaChoiceGroup(
@@ -152,24 +123,30 @@ struct CatalogFilters: View {
         case .metadata: metadata
         }
         if !draft.valid && panel != .metadata {
-          MediaNotice("请检查作品资料中的评分和年份，或缩短输入内容。", .error)
+          MediaNotice("请检查评分、年份及输入长度，筛选条件不能只填空格。", .error)
         }
-        if !searching {
-          Section("保存当前条件为智能列表") {
-            TextField("列表名称（可选）", text: $name).mediaField()
-            Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
-              .font(.caption)
-            if lists.saved[title] != nil { MediaNotice("名称已存在，请换一个名称。", .warning) }
-          }
-        }
+        if !searching && editing == nil { nameSection }
       }.formStyle(.grouped)
-        .navigationTitle(searching ? "筛选搜索结果" : "筛选与排序")
+        .id(editing?.id)
+        .navigationTitle(editing != nil ? "编辑智能列表" : searching ? "筛选搜索结果" : "筛选与排序")
         .toolbar {
           ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
           ToolbarItem(placement: .confirmationAction) {
-            Button(title.isEmpty ? "应用" : "保存并应用") {
-              if lists.apply(draft, title: title) { dismiss() }
-            }.disabled(!draft.valid || lists.saved[title] != nil)
+            Button(saveLabel) {
+              if editing != nil { confirmingUpdate = true } else { save() }
+            }
+            .disabled(!draft.valid || lists.nameIssue(title, replacing: editing) != nil)
+            .confirmationDialog(
+              "更新智能列表“\(editing?.id ?? "")”？", isPresented: $confirmingUpdate,
+              titleVisibility: .visible, presenting: editing
+            ) { _ in
+              Button(sidebarSaved == nil ? "更新并应用" : "更新", action: save)
+              Button("取消", role: .cancel) {}
+            } message: { original in
+              Text(
+                "已保存 · \(original.id)\n\(original.rules.smartListSummary)\n\n更新后 · \(title)\n\(draft.smartListSummary)"
+              )
+            }
           }
         }
     }
@@ -180,10 +157,41 @@ struct CatalogFilters: View {
 
   private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  private func filterRow(_ title: String, key: String, options: [MediaOption<String>]) -> some View
-  {
-    MediaSettingRow(title) {
-      MediaFilterChips(title, selection: $draft[key], options: [MediaOption("", "全部")] + options)
+  private var nameSection: some View {
+    Section(editing == nil ? "保存当前条件为智能列表" : "列表名称") {
+      TextField(editing == nil ? "列表名称（可选）" : "输入列表名称", text: $name).mediaField()
+      if let message = lists.nameIssue(title, replacing: editing) {
+        MediaNotice(message, .warning)
+      } else if editing == nil {
+        Text("只保存本库的筛选条件。每次打开时重新查询，搜索词不会保存。")
+          .font(.caption)
+      }
+    }
+  }
+
+  private var saveLabel: String {
+    if sidebarSaved != nil { return "保存" }
+    return title.isEmpty && editing == nil ? "应用" : "保存并应用"
+  }
+
+  private func edit(_ list: SmartList) {
+    name = list.id
+    draft = list.rules
+    panel = FilterPanel(list.rules)
+    editing = list
+  }
+
+  private func save() {
+    guard lists.apply(draft, title: title, replacing: editing, activate: sidebarSaved == nil)
+    else { return }
+    dismiss()
+    sidebarSaved?(title)
+  }
+
+  private func filterRow(_ facet: CatalogFacet) -> some View {
+    let options = [MediaOption("", "全部")] + facet.options.map { MediaOption($0.0, $0.1) }
+    return MediaSettingRow(facet.title) {
+      MediaFilterChips(facet.title, selection: $draft[facet.id], options: options)
     }
   }
 
@@ -209,35 +217,14 @@ struct CatalogFilters: View {
           }
         }
       }
-      filterRow("作品收藏", key: "favorite", options: [.init("yes", "已收藏"), .init("no", "未收藏")])
-      filterRow(
-        "观看状态", key: "watch",
-        options: [.init("new", "未观看"), .init("progress", "观看中"), .init("watched", "已观看")])
-      filterRow("播出状态", key: "status", options: [.init("ended", "已完结"), .init("ongoing", "连载中")])
-      filterRow("缺集", key: "gaps", options: [.init("yes", "有已播缺集"), .init("no", "无已知缺集")])
-      filterRow(
-        "中文字幕", key: "chinese",
-        options: [
-          .init("yes", "有中文字幕"), .init("track", "可切换"), .init("hard", "仅硬字幕"),
-          .init("no", "确认缺中文"), .init("unknown", "待核实"),
-        ])
-      filterRow(
-        "资料来源", key: "provider",
-        options: ["bangumi", "tmdb", "tvmaze", "wikidata", "local"].map { MediaOption($0, $0) })
+      ForEach(CatalogFacet.viewing) { facet in filterRow(facet) }
     }
   }
 
   private var tracks: some View {
     Section("版本与音视频") {
-      filterRow(
-        "分辨率", key: "resolution",
-        options: [
-          .init("4k", "4K 及以上"), .init("1080p", "1080p"), .init("720p", "720p"), .init("sd", "标清"),
-        ])
-      ForEach(
-        [("versions", "多个画质版本"), ("hdr", "HDR"), ("sidecar", "外挂字幕"), ("mandarin", "普通话音轨")],
-        id: \.0
-      ) { option in
+      filterRow(CatalogFacet.resolution)
+      ForEach(CatalogFacet.versions, id: \.0) { option in
         MediaSettingRow(option.1) {
           MediaChoiceGroup(
             option.1, selection: $draft[option.0], options: [("", "不限"), ("yes", "有"), ("no", "无")])
@@ -255,7 +242,7 @@ struct CatalogFilters: View {
       TextField("最高评分（0–10）", text: $draft["maxRating"]).mediaField()
       TextField("年份，如 2025", text: $draft["year"]).mediaField()
       TextField("年代，如 2020", text: $draft["decade"]).mediaField()
-      if !draft.valid { MediaNotice("请检查评分范围、四位年份、年代和输入长度。", .error) }
+      if !draft.valid { MediaNotice("请检查评分、四位年份、年代及输入长度，筛选条件不能只填空格。", .error) }
       TextField("国家或地区", text: $draft["country"]).mediaField()
       TextField("原始语言，如 zh", text: $draft["language"]).mediaField()
       TextField("类型", text: $draft["genres"]).mediaField()

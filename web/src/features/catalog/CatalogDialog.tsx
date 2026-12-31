@@ -1,4 +1,5 @@
 import { UpgradeButton } from "../quality/UpgradeButton";
+import { VersionComparison } from "../versions/VersionComparison";
 import { mediaFacts } from "./mediaFacts";
 import type { ChangeOptions } from "./catalogChanges";
 import type { ActionFeedback } from "../ui/Notice";
@@ -168,6 +169,7 @@ export function CatalogDialog({
                     </div>
                   )}
                 </dl>
+                {!local && <VersionComparison library={lib.id} item={item} />}
               </Tabs.Panel>
             )}
             <Editor

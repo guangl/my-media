@@ -1,20 +1,29 @@
 import { EmptyState } from "../ui/EmptyState";
 import { memo, useCallback, useMemo, useState } from "react";
-import { Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
-import { Check, RotateCcw } from "lucide-react";
+import { ActionIcon, Button, Checkbox, Group, Select, UnstyledButton } from "@mantine/core";
+import { ArrowLeft, CalendarDays, Check, Pin, RotateCcw } from "lucide-react";
+import { Notice } from "../ui/Notice";
+import { usePins } from "./pins/usePins";
+import { updatedAt, watchlist, watchlistOrders, workTitle } from "./watchlist/model";
+import type { WatchlistOrder } from "./watchlist/model";
 import { SearchField } from "../ui/SearchField";
-import type { Item } from "./model";
-import { filterItems, displayTitle, subscriptionFraction, subscriptionProgress } from "./model";
+import type { Item, Snapshot } from "./model";
+import { subscriptionFraction, subscriptionProgress } from "./model";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
+import { Weekly } from "./weekly/Weekly";
+import { followedAnime } from "./weekly/schedule";
 
+import "./watchlist/filters.css";
+
+const attentionHint = "仅显示已启用且状态为「异常」或「待补齐」的作品";
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" });
 
-function options(all: string, values: string[]) {
-  return [
-    { value: "", label: all },
-    ...Array.from(new Set(values)).map((label) => ({ label, value: label })),
-  ];
+function options(all: string, values: string[], selected: string) {
+  // Keep a filter visible when the last matching row changes during a refresh.
+  const labels = new Set(values);
+  if (selected) labels.add(selected);
+  return [{ value: "", label: all }, ...Array.from(labels, (label) => ({ label, value: label }))];
 }
 
 // Selection changes only affect the button state. Keep the artwork, title and date stable.
@@ -27,7 +36,8 @@ export const RowContent = memo(function RowContent({
   selecting: boolean;
   summary?: boolean;
 }) {
-  const date = item.updated ? dateFormat.format(item.updated * 1000) : "";
+  const updated = updatedAt(item);
+  const date = updated ? dateFormat.format(updated) : "";
   const preparation = summary ? undefined : item.preparation;
   const metadata = preparation?.metadata === "已获取" ? undefined : preparation?.metadata;
   const failed = item.status === "异常";
@@ -49,19 +59,19 @@ export const RowContent = memo(function RowContent({
             {item.downloadStatus ?? item.status}
           </span>
         </span>
-        <strong>{item.kind === "movie" ? item.title : displayTitle(item.title)}</strong>
-        {failed ? (
-          <span className="subReason">{item.hint || "请在运行记录中查看失败原因。"}</span>
-        ) : (
-          <span className="subMeta">
+        <strong>{workTitle(item)}</strong>
+        <span className="subMeta">
+          {failed ? (
+            <span className="subReason">{item.hint || "请在运行记录中查看失败原因。"}</span>
+          ) : (
             <span>
               {summary
                 ? subscriptionProgress({ ...item, hint: undefined })
                 : subscriptionProgress(item)}
             </span>
-            {date && <span>{date} 更新</span>}
-          </span>
-        )}
+          )}
+          {date && <span>{date} 更新</span>}
+        </span>
         {fraction !== undefined && (
           <span className="subTrack" aria-hidden>
             <span style={{ width: fraction * 100 + "%" }} />
@@ -89,51 +99,88 @@ export const RowContent = memo(function RowContent({
 const SubscriptionRow = memo(function SubscriptionRow({
   item,
   selected,
+  pinned,
+  togglePin,
   activate,
 }: {
   item: Item;
   selected?: boolean;
+  pinned: boolean;
+  togglePin: (id: string) => void;
   activate: (id: string) => void;
 }) {
   return (
-    <UnstyledButton
-      type="button"
-      className="subRow"
-      data-kind={item.kind}
-      data-state={item.status}
-      aria-pressed={selected}
-      onClick={() => activate(item.id)}
-    >
-      <RowContent item={item} selecting={selected !== undefined} />
-    </UnstyledButton>
+    <div className="subCard">
+      <UnstyledButton
+        type="button"
+        className="subRow"
+        data-kind={item.kind}
+        data-state={item.status}
+        aria-pressed={selected}
+        onClick={() => activate(item.id)}
+      >
+        <RowContent item={item} selecting={selected !== undefined} />
+      </UnstyledButton>
+      {selected === undefined && (
+        <ActionIcon
+          className="subPin"
+          variant="transparent"
+          type="button"
+          size={44}
+          aria-label={(pinned ? "取消置顶 " : "置顶 ") + workTitle(item)}
+          title={pinned ? "取消置顶" : "在此浏览器置顶"}
+          data-pinned={pinned}
+          onClick={() => togglePin(item.id)}
+        >
+          <Pin size={17} fill={pinned ? "currentColor" : "none"} aria-hidden />
+        </ActionIcon>
+      )}
+    </div>
   );
 });
 
+export type SubscriptionView = "list" | "batch" | "weekly";
+
 export function List({
+  attention,
+  setAttention,
   backfill,
   busy,
   hasPeople,
   items,
-  selecting,
-  closeSelection,
+  view,
+  shows,
+  setView,
   open,
   toggle,
 }: {
+  attention: boolean;
+  setAttention: (value: boolean) => void;
   backfill?: () => void;
   busy: boolean;
   hasPeople: boolean;
   items: Item[];
-  selecting: boolean;
-  summary?: boolean;
-  closeSelection: () => void;
+  view: SubscriptionView;
+  shows: Snapshot["shows"];
+  setView: (view: SubscriptionView) => void;
   open: (id: string) => void;
   toggle: (keys: string[], enabled: boolean) => void;
 }) {
+  const selecting = view === "batch";
+  const weekly = view === "weekly";
+  const followed = useMemo(() => followedAnime(items, shows), [items, shows]);
   const [type, setType] = useState("");
   const [status, setStatus] = useState("");
   const [text, setText] = useState("");
+  const [order, setOrder] = useState<WatchlistOrder>("默认排序");
   const [selected, setSelected] = useState(() => new Set<string>());
-  const rows = useMemo(() => filterItems(items, text, type, status), [items, text, type, status]);
+  const { pinned, togglePin, saveFailed } = usePins(items);
+  const [onlyPinned, setOnlyPinned] = useState(false);
+  const { rows, attentionCount } = useMemo(
+    () => watchlist(items, { text, type, status, attention, order, pinned, onlyPinned }),
+    [items, text, type, status, attention, order, pinned, onlyPinned],
+  );
+  const filtered = !!(text || type || status || attention || onlyPinned);
   const missing = items.filter((item) => item.enabled && item.status === "待补齐").length;
   const keys = selected.size ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [];
   const types = useMemo(
@@ -141,16 +188,18 @@ export function List({
       options(
         "全部类型",
         items.map((r) => r.typeName),
+        type,
       ),
-    [items],
+    [items, type],
   );
   const states = useMemo(
     () =>
       options(
         "全部状态",
         items.map((r) => r.status),
+        status,
       ),
-    [items],
+    [items, status],
   );
   const select = useCallback((id: string) => {
     setSelected((current) => {
@@ -159,22 +208,34 @@ export function List({
       return next;
     });
   }, []);
-  return (
-    <div role="region" aria-label="作品订阅">
-      <Group justify="space-between" mih={44} gap="xs">
-        <Group gap="sm">
-          <h2>作品订阅</h2>
-          <span className="subCount" role="status">
-            {text || type || status ? rows.length + " / " : ""}
-            {items.length} 项
-          </span>
-        </Group>
-        {backfill && !selecting && missing > 0 && !text && !type && !status && (
+  const heading = (
+    <Group justify="space-between" mih={44} gap="xs">
+      <Group gap="sm">
+        <h2>{weekly ? "我的追番周历" : "作品订阅"}</h2>
+        <span className="subCount" role="status">
+          {weekly
+            ? followed.length + " 部"
+            : (filtered ? rows.length + " / " : "") + items.length + " 项"}
+        </span>
+      </Group>
+      <Group gap="xs">
+        {!selecting && (followed.length > 0 || weekly) && (
+          <Button
+            variant="default"
+            leftSection={
+              weekly ? <ArrowLeft size={16} aria-hidden /> : <CalendarDays size={16} aria-hidden />
+            }
+            onClick={() => setView(weekly ? "list" : "weekly")}
+          >
+            {weekly ? "返回列表" : "我的追番周历"}
+          </Button>
+        )}
+        {backfill && view === "list" && missing > 0 && !filtered && (
           <Button variant="light" disabled={busy} onClick={backfill}>
             补齐全部（{missing}）
           </Button>
         )}
-        {(text || type || status) && (
+        {!weekly && filtered && (
           <Button
             variant="subtle"
             leftSection={<RotateCcw size={15} aria-hidden />}
@@ -182,13 +243,28 @@ export function List({
               setText("");
               setType("");
               setStatus("");
+              setAttention(false);
+              setOnlyPinned(false);
             }}
           >
             清除筛选
           </Button>
         )}
       </Group>
-      <div className="subFilters">
+    </Group>
+  );
+  if (weekly)
+    return (
+      <div role="region" aria-label="我的追番周历">
+        {heading}
+        <Weekly followed={followed} shows={shows} open={open} />
+      </div>
+    );
+  return (
+    <div role="region" aria-label="作品订阅">
+      {heading}
+      {attention && <span className="subCount watchlistHint">{attentionHint}</span>}
+      <div className="subFilters watchlistFilters">
         <SearchField
           aria-label="搜索订阅"
           placeholder="搜索订阅作品"
@@ -209,7 +285,36 @@ export function List({
           data={states}
           onChange={(v) => setStatus(v || "")}
         />
+        <Select<WatchlistOrder>
+          className="subscriptionOrder"
+          aria-label="订阅排序"
+          allowDeselect={false}
+          data={watchlistOrders}
+          value={order}
+          onChange={(next) => next && setOrder(next)}
+        />
+        <Button
+          variant={attention ? "filled" : "default"}
+          aria-pressed={attention}
+          aria-description={attentionHint}
+          title={attentionHint}
+          disabled={!attention && !attentionCount}
+          onClick={() => setAttention(!attention)}
+        >
+          需要关注 {attentionCount}
+        </Button>
+        <Button
+          variant={onlyPinned ? "light" : "default"}
+          leftSection={<Pin size={16} aria-hidden />}
+          aria-pressed={onlyPinned}
+          onClick={() => setOnlyPinned(!onlyPinned)}
+        >
+          只看置顶
+        </Button>
       </div>
+      {saveFailed && (
+        <Notice kind="warning">浏览器未能保存置顶更改，离开本页后更改可能丢失。</Notice>
+      )}
       {selecting && (
         <Group py="sm">
           <Checkbox
@@ -237,7 +342,7 @@ export function List({
             variant="subtle"
             onClick={() => {
               setSelected(new Set());
-              closeSelection();
+              setView("list");
             }}
           >
             取消
@@ -249,6 +354,8 @@ export function List({
           <SubscriptionRow
             key={r.id}
             item={r}
+            pinned={pinned.has(r.id)}
+            togglePin={togglePin}
             selected={selecting ? selected.has(r.id) : undefined}
             activate={selecting ? select : open}
           />
@@ -256,7 +363,15 @@ export function List({
       </div>
       {!rows.length && (
         <EmptyState>
-          {items.length ? "没有符合条件的订阅" : hasPeople ? "暂无作品订阅" : "暂无订阅"}
+          {onlyPinned && items.length && !items.some((r) => pinned.has(r.id))
+            ? "还没有置顶作品。返回全部订阅后，可点击卡片上的图钉置顶。"
+            : attention && !onlyPinned && !text && !type && !status
+              ? "暂无需要关注的订阅"
+              : items.length
+                ? "没有符合条件的订阅"
+                : hasPeople
+                  ? "暂无作品订阅"
+                  : "暂无订阅"}
         </EmptyState>
       )}
     </div>

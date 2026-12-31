@@ -1,10 +1,25 @@
 // Library music, companion tracks and in-container codecs are distinct sets.
 pub fn music(ext: &str) -> bool {
-    matches!(
-        ext,
-        "flac" | "wav" | "ape" | "aiff" | "aif" | "m4a" | "dsf" | "dff" | "alac"
-    )
+    music_mime(ext).is_some()
 }
+
+/// Known audio files can be indexed even if a particular browser lacks the decoder.
+pub fn music_mime(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "mp3" => "audio/mpeg",
+        "aac" => "audio/aac",
+        "m4a" | "alac" => "audio/mp4",
+        "ogg" | "opus" => "audio/ogg",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        "aiff" | "aif" => "audio/aiff",
+        "ape" => "audio/x-ape",
+        "dsf" => "audio/x-dsf",
+        "dff" => "audio/x-dff",
+        _ => return None,
+    })
+}
+
 pub fn companion(ext: &str) -> bool {
     matches!(
         ext,

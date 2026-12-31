@@ -1,3 +1,5 @@
+import { Link } from "@tanstack/react-router";
+import { isEpisodic, localOnly } from "../libraries/options";
 import { readJson } from "../../api/management";
 import { names } from "./eventLabels";
 import { ReleaseStatus } from "./Release";
@@ -162,8 +164,28 @@ export function Summary({ showRelease }: { showRelease: boolean }) {
                 {Object.entries(lib.pixels ?? {})
                   .map(([k, v]) => k + " × " + v)
                   .join("　")}
-                　HDR {lib.hdr || 0}　缺中文字幕 {lib.no_chinese || 0}
-                　未匹配资料 {lib.unmatched || 0}
+                　HDR {lib.hdr || 0}　未匹配资料 {lib.unmatched || 0}
+              </p>
+              <p>
+                {lib.no_chinese > 0 && !localOnly(lib.kind) ? (
+                  <Link to="/catalog" search={{ library: lib.id, files: "1", review: "captions" }}>
+                    缺中文字幕 {lib.no_chinese} 个文件
+                  </Link>
+                ) : (
+                  <>缺中文字幕 {lib.no_chinese || 0} 个文件</>
+                )}
+                {isEpisodic(lib.kind) && (
+                  <>
+                    　
+                    {lib.gaps > 0 ? (
+                      <Link to="/catalog" search={{ library: lib.id, review: "gaps" }}>
+                        缺 {lib.gaps} 集
+                      </Link>
+                    ) : (
+                      "缺 0 集"
+                    )}
+                  </>
+                )}
               </p>
               <p>
                 最近 24 小时新增 {lib.recent || 0}　离线目录 {lib.offline}　不可用{" "}

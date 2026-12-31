@@ -4,7 +4,7 @@
 use crate::infrastructure::db::{self, Conn, Database, ValueRow};
 use diesel::{QueryResult, result::Error, sql_query, sql_types::BigInt};
 use diesel_async::{AsyncConnection, RunQueryDsl, SimpleAsyncConnection};
-use mymedia_acquisition::Persist;
+use mymedia_acquisition::{PROGRESS_CHANGED, Persist};
 use serde_json::Value;
 use std::{
     sync::{Arc, Mutex},
@@ -16,6 +16,7 @@ use write::Delta;
 mod layout;
 mod models;
 mod read;
+mod switch;
 mod write;
 
 const UNAVAILABLE: &str = "订阅数据库不可用，请检查数据库连接和迁移版本";
@@ -50,6 +51,7 @@ impl Session {
                 if n != 1 {
                     return Err(Error::RollbackTransaction);
                 }
+                switch::transition(c, old, state).await?;
                 delta.apply(c).await?;
                 // Verify the first import before the marker becomes visible.
                 if rev == 0 && read::load(c).await? != *state {
@@ -141,6 +143,9 @@ pub(super) async fn open(
         let result = runtime.block_on(async {
             timeout(Duration::from_secs(90), session.commit(before, state)).await
         });
+        if matches!(result, Ok(Err(Error::NotFound))) && state["_switching"].is_object() {
+            return Err(PROGRESS_CHANGED);
+        }
         if !matches!(result, Ok(Ok(()))) {
             // Never retry an ambiguous commit using the previous in-memory revision.
             session.stopped = true;

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from local_server import repo, server as local_server
 
-SCHEMA = 41
+SCHEMA = 44
 url = os.environ["MYMEDIA_TEST_DATABASE_URL"]
 if not url.startswith(("postgresql://", "postgres://")):
     raise ValueError(

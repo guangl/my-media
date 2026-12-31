@@ -180,6 +180,47 @@ def check_v33(db, scripts):
             assert not db.execute(f"SELECT FROM mymedia.{table}").fetchall()
 
 
+def check_v44(db, sql):
+    # This fixture is isolated from the earlier video-only upgrade inventory.
+    with db.transaction(force_rollback=True):
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (43,)
+        library = db.execute("""INSERT INTO mymedia.library(name,kind,language,roots)
+            VALUES('local progress','music','zh-CN','{/disc}') RETURNING id""").fetchone()[0]
+        item = db.execute("""INSERT INTO mymedia.catalog_item(library_id,root,path,fingerprint,series,
+            season,episode,year,technical,problem,provider,revision,probe_duration,meta_title,locked)
+            VALUES(%s,'/disc','/disc/a.flac','stamp','Disc','','','','','','local',19,12,'自定义','{title}')
+            RETURNING id""", (library,)).fetchone()[0]
+        unit = """INSERT INTO mymedia.catalog_content(item_id,position,title,start_ms)
+            VALUES(%s,1,'曲目',0)"""
+        db.execute(unit, (item,))
+        insert = """INSERT INTO mymedia.local_media_progress(item_id,version,unit_index,position_ms,fraction)
+            VALUES(%s,1,0,0,%s)"""
+        try:
+            with db.transaction():
+                db.execute(sql)
+                db.execute("UPDATE mymedia.schema_version SET version=44")
+                db.execute(insert, (item, 1.25))
+        except psycopg.errors.CheckViolation:
+            pass
+        else:
+            raise AssertionError("invalid fraction should abort the upgrade")
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (43,)
+        for table in ("local_media_progress", "local_media_source"):
+            assert db.execute("SELECT to_regclass(%s)", ("mymedia." + table,)).fetchone() == (None,)
+        db.execute(sql)
+        assert db.execute("""SELECT s.kind,s.revision,c.meta_title,c.locked,t.start_ms
+            FROM mymedia.local_media_source s JOIN mymedia.catalog_item c USING(id)
+            JOIN mymedia.catalog_content t ON t.item_id=c.id WHERE c.id=%s""", (item,)).fetchone() == (
+                "music", 19, "自定义", ["title"], 0)
+        assert not db.execute("SELECT FROM mymedia.local_media_progress").fetchall()
+        db.execute(insert, (item, 0))
+        db.execute("DELETE FROM mymedia.catalog_content WHERE item_id=%s", (item,))
+        db.execute(unit, (item,))
+        assert db.execute("SELECT item_id,version FROM mymedia.local_media_progress").fetchall() == [(item, 1)]
+        db.execute("DELETE FROM mymedia.catalog_item WHERE id=%s", (item,))
+        assert not db.execute("SELECT FROM mymedia.local_media_progress").fetchall()
+
+
 def check_structured_upgrade(db, migrations):
     assert db.info.dbname.startswith("mymedia_test")
     scripts = upgrade_scripts(migrations)
@@ -380,8 +421,51 @@ def check_structured_upgrade(db, migrations):
                     check_relations()
                 assert db.execute("SELECT items FROM mymedia.playlist WHERE id=%s", (item,)).fetchone() == ([item],)
                 assert db.execute("SELECT to_regclass('mymedia.acquisition_state')").fetchone() == (None,)
+            if version == 42:
+                db.execute("INSERT INTO mymedia.acquisition_state(revision) VALUES(17)")
+                db.execute("""INSERT INTO mymedia.acquisition_record(id,relation,model,shape)
+                    VALUES (%s,'root','state','object')""", (item,))
+                for model, fields, values in [
+                    ("show", "title,enabled", ("暂停的订阅", False)),
+                    ("download", "tag,state", ("video-7", "downloading")),
+                    ("receipt", "tag,backup", ("video-6", ".quality-6.bak")),
+                    ("revision", "tag,recorded_at", ("upgrade-6", 1234)),
+                ]:
+                    child = db.execute("""INSERT INTO mymedia.acquisition_record(id,parent_id,relation,model,shape)
+                        VALUES (gen_random_uuid(),%s,%s,%s,'object') RETURNING id""", (item, model, model)).fetchone()[0]
+                    db.execute(f"INSERT INTO mymedia.acquisition_{model}(record_id,{fields}) VALUES (%s,%s,%s)",
+                               (child, *values))
+
+                def check_switch_upgrade():
+                    assert db.execute("""SELECT s.revision,h.title,h.enabled,d.tag,d.state,r.tag,r.backup,
+                        v.tag,v.recorded_at,v.mapped FROM mymedia.acquisition_state s
+                        CROSS JOIN mymedia.acquisition_show h CROSS JOIN mymedia.acquisition_download d
+                        CROSS JOIN mymedia.acquisition_receipt r CROSS JOIN mymedia.acquisition_revision v
+                    """).fetchall() == [(17,"暂停的订阅",False,"video-7","downloading","video-6",
+                                          ".quality-6.bak","upgrade-6",1234,None)]
+                    assert not db.execute("SELECT FROM mymedia.acquisition_switch").fetchall()
+                    assert not db.execute("SELECT FROM mymedia.play_session WHERE superseded").fetchall()
+
+                with db.transaction(force_rollback=True):
+                    db.execute(sql)
+                    check_switch_upgrade()
+                assert db.execute("SELECT to_regclass('mymedia.acquisition_switch')").fetchone() == (None,)
+                assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (41,)
+            if version == 43:
+                with db.transaction(force_rollback=True):
+                    db.execute(sql)
+                    check_switch_upgrade()
+                    assert not db.execute("SELECT FROM mymedia.novel_subscription").fetchall()
+                assert db.execute("SELECT to_regclass('mymedia.novel_chapter')").fetchone() == (None,)
+                assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (42,)
+            if version == 44:
+                check_v44(db, sql)
             db.execute(sql)
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
+            if version in (42, 43, 44):
+                check_switch_upgrade()
+            if version == 43:
+                assert not db.execute("SELECT FROM mymedia.novel_chapter").fetchall()
             if version == 41:
                 check_relations()
             if version == 39:

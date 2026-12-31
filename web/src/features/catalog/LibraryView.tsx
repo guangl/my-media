@@ -1,5 +1,7 @@
 import { EmptyState } from "../ui/EmptyState";
 import { postJson } from "../../api/management";
+import type { Filters } from "./savedFilters/model";
+import { Inventory } from "./inventory/Inventory";
 import { CatalogFilters } from "./CatalogFilters";
 import { useCatalogSelection } from "./useCatalogSelection";
 import type { CatalogPosition } from "./useCatalogSelection";
@@ -18,11 +20,13 @@ import { Button, Group, Select } from "@mantine/core";
 import { CatalogRows } from "./CatalogRows";
 import { api } from "../../api/client";
 import { localOnly } from "../libraries/options";
+import { privateLibrary } from "../libraries/privacy";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
 import { Rules } from "./Rules";
 import { useLibraryCatalog } from "./useLibraryCatalog";
 import { useCatalogTable } from "./useCatalogTable";
 import { useLibraryScan } from "./useLibraryScan";
+import { PlaySelection } from "./LocalViewer";
 import { CatalogDialog } from "./CatalogDialog";
 
 export function LibraryView({
@@ -32,6 +36,7 @@ export function LibraryView({
   files,
   lib,
   initial,
+  initialFilters,
 }: {
   work: CatalogItem | undefined;
   season: string;
@@ -39,9 +44,10 @@ export function LibraryView({
   files: boolean;
   lib: Library;
   initial?: CatalogItem | undefined;
+  initialFilters?: Partial<Filters>;
 }) {
   const client = useQueryClient();
-  const catalog = useLibraryCatalog(lib, work, season, files);
+  const catalog = useLibraryCatalog(lib, work, season, files, initialFilters);
   const { items, view, grouped, first, data, key, setOrder } = catalog;
   const {
     opened,
@@ -79,6 +85,7 @@ export function LibraryView({
     lib.kind === "movie" &&
     !catalog.query &&
     !catalog.caption &&
+    !catalog.active.length &&
     !!sets.query.data?.groups.some((g) => !g.hidden && !g.id.startsWith("av:"));
   const merged = !!(canMerge && (sets.mergeOverride ?? sets.query.data?.collapsed));
   const wall = useMemo(
@@ -142,6 +149,27 @@ export function LibraryView({
             </h2>
           )}
           <Group gap={6}>
+            {!local && (
+              <Inventory
+                key={JSON.stringify(key)}
+                library={lib}
+                blocked={privateLibrary(lib) || first?.provider === "av"}
+                selection={selection}
+                query={catalog.query}
+                criteria={catalog.criteria}
+                literalSearch={first?.literalSearch}
+                context={[
+                  work?.title,
+                  work && season && (season === "0" ? "特别篇" : "第 " + season + " 季"),
+                  grouped && catalog.missingOnly && "缺集作品",
+                  ...catalog.active.map(({ label }) => label),
+                  catalog.captionChoices.find((item) => item.value === catalog.caption)?.label,
+                  catalog.query && "“" + catalog.query + "”",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
+            )}
             {canMerge && (
               <Button
                 variant="subtle"
@@ -178,9 +206,10 @@ export function LibraryView({
           </Group>
         </Group>
         <CatalogFilters
+          lib={lib}
+          selection={selection}
           catalog={catalog}
           table={table}
-          work={!!work}
           local={local}
           scanTip={scanTip}
           busy={busy}
@@ -193,6 +222,7 @@ export function LibraryView({
             <Button variant="subtle" onClick={() => table.resetRowSelection(true)}>
               清空选择
             </Button>
+            {lib.kind === "music" && <PlaySelection lib={lib} selection={selection} />}
             {selection.length > 1 && (
               <>
                 <strong>已选 {selection.length} 项</strong>

@@ -1,25 +1,27 @@
-import { Button, Group, Popover, Progress, Select, Stack } from "@mantine/core";
+import { Button, Group, Popover, Progress, Stack } from "@mantine/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Info, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { subscriptionRequest } from "../../../api/client";
 import type { Snapshot } from "../../subscriptions/model";
-import { searchText } from "../../subscriptions/model";
 import { subscriptionOptions } from "../../subscriptions/queries";
 import { UpgradeButton } from "../../quality/UpgradeButton";
 import { EmptyState } from "../../ui/EmptyState";
 import { Notice } from "../../ui/Notice";
 import { Pager } from "../../ui/Pager";
-import { SearchField } from "../../ui/SearchField";
 import {
   actions,
-  downloadFilters,
   downloadRows,
   downloadTimes,
+  progressJob,
   scanProgress,
   transferProgress,
+  transferSummary,
 } from "./model";
 import type { Download, DownloadGroup } from "./model";
+import { DownloadFilters } from "./filters/DownloadFilters";
+import { defaults, downloadView, localDefaults, taskSource } from "./filters/model";
+import type { Filters } from "./filters/model";
 import "./downloads.css";
 
 const pageSize = 20;
@@ -41,10 +43,8 @@ function DownloadRow({
 }) {
   const { job, title, group, status, detail, action } = row;
   const upgradeId = row.type !== "画质升级" ? job?.movieId : undefined;
-  const progress =
-    job && group !== "已结束" && !job.tag?.startsWith("result-")
-      ? transferProgress(job)
-      : undefined;
+  const transfer = progressJob(row);
+  const progress = transfer && transferProgress(transfer);
   return (
     <article className="downloadRow" data-group={group} aria-label={title}>
       <div className="downloadInfo">
@@ -53,7 +53,7 @@ function DownloadRow({
           <small>
             {[
               row.type,
-              job?.monthly === true ? "月检" : job?.monthly === false ? "手动检查" : undefined,
+              row.type === "画质升级" && taskSource(row),
               job?.downloader,
               ...(job ? downloadTimes(job, date.format) : []),
             ]
@@ -91,10 +91,13 @@ function DownloadRow({
 function QualityScan({
   scan,
   live,
+  showFailures,
 }: {
   scan: NonNullable<Snapshot["qualityScan"]>;
   live: boolean;
+  showFailures: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const progress = scanProgress(scan);
   const status = !live
     ? "已暂停"
@@ -138,6 +141,8 @@ function QualityScan({
           未升级<strong>{progress.unchanged}</strong>
         </div>
         <Popover
+          opened={open}
+          onChange={setOpen}
           width="min(290px, 85vw)"
           position="bottom-end"
           shadow="md"
@@ -146,7 +151,11 @@ function QualityScan({
           returnFocus
         >
           <Popover.Target>
-            <button type="button" aria-label={`月检失败 ${scan.failed} 项，查看说明`}>
+            <button
+              type="button"
+              aria-label={`月检失败 ${scan.failed} 项，查看说明`}
+              onClick={() => setOpen(!open)}
+            >
               <span>
                 累计失败 <Info size={14} aria-hidden />
               </span>
@@ -156,8 +165,22 @@ function QualityScan({
           <Popover.Dropdown>
             <strong>本月累计失败 {scan.failed} 项</strong>
             <p className="scanExplanation">
-              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。未升级包括未匹配到正片、候选不合格和历史排除，可查看最近记录中的原因。在「历史失败」查看已结束的失败记录。后续升级成功也会保留原记录，累计数不回减。单独发起的手动检查不计入月检。
+              资源查询失败、文件不可用、下载超时或新版核验未通过都会计入。后续升级成功不回减累计数。手动检查不计入月检。未匹配到正片、候选不合格或历史排除归入「未升级」。
             </p>
+            <p className="scanExplanation">
+              列表只筛选有月检标记的历史失败记录，旧记录可能缺少标记，数量与本月累计可能不同。
+            </p>
+            <Button
+              variant="light"
+              fullWidth
+              mt="sm"
+              onClick={() => {
+                setOpen(false);
+                showFailures();
+              }}
+            >
+              查看月检失败记录
+            </Button>
           </Popover.Dropdown>
         </Popover>
       </div>
@@ -165,10 +188,14 @@ function QualityScan({
   );
 }
 
-export function Downloads() {
-  const [search, setSearch] = useState("");
-  const [group, setGroup] = useState<DownloadGroup>("全部");
-  const [status, setStatus] = useState("");
+export function Downloads({
+  group,
+  onGroupChange,
+}: {
+  group: DownloadGroup;
+  onGroupChange: (group: DownloadGroup) => void;
+}) {
+  const [filters, setFilters] = useState(localDefaults);
   const [start, setStart] = useState(0);
   const query = useQuery({ ...subscriptionOptions, refetchInterval: 10000 });
   const data = query.data;
@@ -185,13 +212,13 @@ export function Downloads() {
     },
   });
   const rows = useMemo(() => (data ? downloadRows(data) : []), [data]);
-  const text = searchText(search);
-  const matches = rows.filter((row) => searchText(row.title).includes(text));
-  const { groupOptions, statusOptions, selected } = downloadFilters(matches, group, status);
+  const view = useMemo(() => downloadView(rows, { ...filters, group }), [rows, filters, group]);
+  const selected = view.selected;
+  const summary = useMemo(() => transferSummary(selected), [selected]);
   const offset = Math.min(start, Math.max(0, Math.ceil(selected.length / pageSize) - 1) * pageSize);
-  function selectGroup(next: DownloadGroup) {
-    setGroup(next);
-    setStatus("");
+  function changeFilters({ group: next, ...patch }: Partial<Filters>) {
+    if (next && next !== group) onGroupChange(next);
+    setFilters((current) => ({ ...current, ...patch }));
     setStart(0);
   }
   const online = data?.downloader?.connected;
@@ -228,7 +255,13 @@ export function Downloads() {
             <span className="refreshLabel">刷新状态</span>
           </Button>
         </div>
-        {scan && scan.total > 0 && <QualityScan scan={scan} live={!!live} />}
+        {scan && scan.total > 0 && (
+          <QualityScan
+            scan={scan}
+            live={!!live}
+            showFailures={() => changeFilters({ ...defaults, group: "历史失败", source: "月检" })}
+          />
+        )}
         {query.isError ? (
           <Notice kind="error">
             {query.error.message}
@@ -241,47 +274,17 @@ export function Downloads() {
         {mutation.data && <Notice kind="success">{mutation.data}</Notice>}
         {data && (
           <>
-            <div className="downloadFilters">
-              <div className="downloadStates" role="group" aria-label="任务分组">
-                {groupOptions.map(({ value, count, label }) => (
-                  <button
-                    type="button"
-                    key={value}
-                    aria-label={label}
-                    aria-pressed={group === value}
-                    onClick={() => selectGroup(value)}
-                  >
-                    {value} <span>{count}</span>
-                  </button>
-                ))}
+            <DownloadFilters filters={{ ...filters, group }} view={view} change={changeFilters} />
+            {selected.length > 0 && (
+              <div className="downloadSummary" role="group" aria-label="筛选结果传输概况">
+                <span>共 {selected.length} 项</span>
+                <span>下载中 {summary.downloading}</span>
+                <span data-stalled={summary.stalled > 0}>停滞 {summary.stalled}</span>
+                <span>
+                  总速率 <strong>{summary.rate}</strong>
+                </span>
               </div>
-              <Select<DownloadGroup>
-                className="downloadGroupPicker"
-                aria-label="任务分组"
-                value={group}
-                data={groupOptions}
-                onChange={(next) => next && selectGroup(next)}
-              />
-              <Select
-                className="downloadStatePicker"
-                aria-label="具体状态"
-                value={status}
-                data={statusOptions}
-                onChange={(next) => {
-                  setStatus(next ?? "");
-                  setStart(0);
-                }}
-              />
-              <SearchField
-                aria-label="搜索下载任务"
-                placeholder="搜索作品"
-                value={search}
-                onChange={(next) => {
-                  setSearch(next);
-                  setStart(0);
-                }}
-              />
-            </div>
+            )}
             <div className="downloadList">
               {selected.slice(offset, offset + pageSize).map((row) => (
                 <DownloadRow

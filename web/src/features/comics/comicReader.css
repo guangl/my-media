@@ -1,0 +1,148 @@
+.comicReader {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  container-type: inline-size;
+}
+.comicCanvas {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  background-color: light-dark(#e6e9f0, #090b10);
+  outline-offset: -3px;
+}
+.comicCanvas img {
+  margin: auto;
+  flex: none;
+  height: auto;
+  max-width: none;
+  box-shadow: 0 2px 18px #080c181a;
+  user-select: none;
+}
+.comicStatus {
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+.comicTools,
+.comicPaging,
+.comicPosition,
+.comicDisplay,
+.comicTools button {
+  display: flex;
+  align-items: center;
+}
+.comicTools {
+  gap: 18px;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.comicTools button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 7px;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  border-radius: var(--control-radius);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.comicTools button:enabled:is(:hover, :focus-visible) {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+.comicTools button:disabled {
+  cursor: default;
+  color: var(--disabled-ink);
+  opacity: 0.65;
+}
+.comicPaging {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.comicPosition {
+  gap: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.comicPosition input {
+  background-color: var(--control-bg);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: var(--control-radius);
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  height: 40px;
+  width: 6ch;
+  padding: 0;
+}
+.comicPaging input[type="range"] {
+  flex: 1;
+  height: 44px;
+  margin: 0 6px;
+  min-width: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+  touch-action: none;
+}
+.comicPaging output {
+  pointer-events: none;
+  position: absolute;
+  bottom: calc(100% + 14px);
+  right: 4px;
+  padding: 5px 12px;
+  background: var(--ink);
+  color: var(--surface);
+  border-radius: 8px;
+}
+.comicDisplay {
+  justify-content: space-between;
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.comicDisplay .comicZoomReset {
+  min-width: 6ch;
+  color: var(--accent);
+}
+@container (max-width: 720px) {
+  .comicTools {
+    flex-direction: column-reverse;
+    gap: 0;
+    padding: 3px 8px;
+  }
+  .comicDisplay,
+  .comicPaging {
+    width: 100%;
+    max-width: 460px;
+    padding: 0;
+    border: 0;
+  }
+  .comicTools button {
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .comicPaging output {
+    bottom: calc(100% + 56px);
+  }
+}

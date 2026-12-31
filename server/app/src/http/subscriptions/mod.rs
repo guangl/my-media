@@ -1,8 +1,8 @@
 use crate::{
     infrastructure::{accepts_gzip, db::Database},
     library::prefetch,
-    subscriptions,
-    tasks::subscription_prefetch,
+    novels, subscriptions,
+    tasks::{background, subscription_prefetch},
 };
 use axum::{
     Json, Router,
@@ -25,6 +25,7 @@ fn allowed(action: &str) -> bool {
     matches!(
         action,
         "state"
+            | "retrySubtitle"
             | "quality"
             | "discover"
             | "subscribe"
@@ -63,9 +64,20 @@ fn failure(message: &str) -> Response {
 
 pub(super) fn routes(database: Arc<Database>) -> Router {
     Router::new()
+        .route("/api/subscriptions/novels", post(novel))
         .route("/api/subscriptions/collection", post(collection))
         .route("/api/subscriptions/{action}", post(forward))
         .with_state(database)
+}
+
+async fn novel(
+    State(database): State<Arc<Database>>,
+    Json(input): Json<novels::Input>,
+) -> Response {
+    match novels::handle(&database, input).await {
+        Ok(result) => ([("cache-control", "no-store")], Json(result)).into_response(),
+        Err(reason) => failure(reason),
+    }
 }
 
 async fn collection(
@@ -136,6 +148,22 @@ async fn relay(
     gzip: bool,
 ) -> Response {
     scrub(&mut payload);
+    if action == "retrySubtitle" {
+        if let Some(pool) = database.configured()
+            && let Some((item, prefix)) =
+                subscriptions::caption_retry_target(pool, owner, &payload).await
+            && background::retry_caption(pool, &item, &prefix)
+                .await
+                .is_ok()
+        {
+            return (
+                [("cache-control", "no-store")],
+                Json(json!({"queued":true})),
+            )
+                .into_response();
+        }
+        return failure("字幕任务已变化或文件暂时无法核对，请刷新");
+    }
     let mut rescan = None;
     if action == "quality" {
         if !matches!(
@@ -200,6 +228,7 @@ async fn relay(
     {
         for job in jobs.values_mut().filter_map(Value::as_object_mut) {
             job.remove("movieId");
+            job.remove("playableId");
             job.remove("readiness");
         }
     }

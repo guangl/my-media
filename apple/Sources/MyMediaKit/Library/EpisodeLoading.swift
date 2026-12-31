@@ -14,6 +14,10 @@ extension Clip {
     ["", "anime", "series", "documentary"].contains(libraryKind)
   }
 
+  func isEpisode(of work: Clip) -> Bool {
+    !id.isEmpty && libraryID == work.libraryID && series == work.series && workKey == work.workKey
+  }
+
   var supportsEpisodes: Bool {
     episodicLibrary && !series.isEmpty
   }
@@ -28,6 +32,29 @@ extension Clip {
 }
 
 extension EpisodeSection {
+  /// For a full batch or the finder, fetch a compact index without changing the detail rail.
+  static func index(
+    for work: Clip, season: String?,
+    fetch: (CatalogClient.Request) async throws -> CatalogClient.Page
+  ) async throws -> [Clip] {
+    let result = try await load(library: work.libraryID, clip: work, compact: true) { original in
+      var request = original
+      if let season, UInt16(season) != nil {
+        request.criteria = [
+          .with {
+            $0.key = "season"
+            $0.value = season
+          }
+        ]
+      }
+      var page = try await fetch(request)
+      // Catalog workKey criteria refer to collection identities, not episode work keys.
+      page.items.removeAll { !$0.isEpisode(of: work) || (season != nil && $0.season != season) }
+      return page
+    }
+    return result.rows
+  }
+
   static func load(
     client: PlaybackClient, library: String, clip: Clip,
     compact: Bool = false
@@ -35,16 +62,12 @@ extension EpisodeSection {
     async throws
     -> (rows: [Clip], last: Clip?)
   {
-    try await load(library: library, clip: clip) { original in
-      var request = original
-      request.episodeIndex = compact
-      request.displayOnly = request.episodeIndex
-      return try await CatalogClient(client.address).fetch(request)
-    }
+    try await load(
+      library: library, clip: clip, compact: compact, fetch: CatalogClient(client.address).fetch)
   }
 
   static func load(
-    library: String, clip: Clip,
+    library: String, clip: Clip, compact: Bool = false,
     fetch: (Mymedia_V1_CatalogRequest) async throws -> Mymedia_V1_CatalogResponse
   ) async throws -> (rows: [Clip], last: Clip?) {
     guard clip.supportsEpisodes else { return ([], nil) }
@@ -55,10 +78,14 @@ extension EpisodeSection {
     req.exactSeries = clip.series
     req.query = clip.series
     req.sort = "last_watch_desc"
+    req.episodeIndex = compact
+    req.displayOnly = compact
     var items: [Clip] = []
     var seen = Set<String>()
+    var cursors = Set<String>()
     repeat {
       try Task.checkCancellation()
+      guard cursors.insert(req.after).inserted else { throw URLError(.badServerResponse) }
       let page = try await fetch(req)
       for row in page.items where row.series == clip.series {
         guard clip.workKey.isEmpty || row.workKey.isEmpty || row.workKey == clip.workKey,
@@ -208,6 +235,10 @@ struct EpisodeWindow {
   var seasons: [Season] = []
   var previous = ""
   var following = ""
+
+  static func selectsEpisode(_ anchor: String) -> Bool {
+    !anchor.isEmpty && !anchor.hasPrefix("start:")
+  }
 
   static func request(library: String, clip: Clip, anchor: String) -> Mymedia_V1_CatalogRequest {
     .with {

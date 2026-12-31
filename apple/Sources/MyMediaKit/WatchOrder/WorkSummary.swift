@@ -3,6 +3,14 @@ import MyMediaTransport
 import MyMediaUI
 import SwiftUI
 
+extension Clip {
+  // A playlist or episode picker refers to one file's cut, even for a series.
+  var itemViewingStatus: LibraryViewingStatus {
+    if progress.watched { return .finished }
+    return progress.position.isFinite && progress.position > 0 ? .watching : .unwatched
+  }
+}
+
 enum LibraryViewingStatus: String {
   case unwatched = "未看"
   case watching = "观看中"
@@ -22,8 +30,7 @@ enum LibraryViewingStatus: String {
       }
       return status
     }
-    if clip.progress.watched { return .finished }
-    return clip.progress.position > 0 ? .watching : .unwatched
+    return clip.itemViewingStatus
   }
 }
 

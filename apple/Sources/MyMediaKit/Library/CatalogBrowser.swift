@@ -256,10 +256,19 @@ extension CatalogBrowser {
       } else if loading {
         catalogPlaceholder
       } else if failed {
-        MediaRetry("读取片库失败，重试") {
-          loading = true
-          retry += 1
-        }.frame(maxHeight: .infinity)
+        if phoneSearch && !query.rules.values.isEmpty {
+          MediaEmptyState(
+            "无法筛选搜索结果", systemImage: "icloud.slash",
+            description: Text("组合筛选需要连接家庭媒体库。清除筛选后可搜索本机缓存。")
+          ) {
+            MediaRetry("重试") { retryLibrary() }
+          }
+        } else {
+          MediaRetry("读取片库失败，重试") {
+            loading = true
+            retry += 1
+          }.frame(maxHeight: .infinity)
+        }
       } else if pages.items.isEmpty {
         MediaEmptyState(
           query.search.isEmpty ? "暂无匹配条目" : "没有找到相关内容",

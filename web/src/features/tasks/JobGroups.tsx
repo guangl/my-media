@@ -1,7 +1,10 @@
 import { More } from "../common/More";
-import { Checkbox, Progress, Text, Stack } from "@mantine/core";
+import { EmptyState } from "../ui/EmptyState";
+import { Button, Checkbox, Progress, Text, Stack } from "@mantine/core";
+import { useState } from "react";
+import { batchLimit, canSelect, pageSize } from "./focus/model";
 import type { Row } from "./queue";
-import { names, states, bucket, groups, remaining, jobDuration } from "./queue";
+import { names, states, bucket, remaining, jobDuration } from "./queue";
 import type { useJobQueue } from "./useJobQueue";
 
 function WorkProgress({ row }: { row: Row }) {
@@ -34,56 +37,91 @@ function WorkProgress({ row }: { row: Row }) {
 }
 type Props = Pick<
   ReturnType<typeof useJobQueue>,
-  "rows" | "pages" | "setPages" | "extra" | "kind" | "busy" | "selected" | "setSelected"
+  | "sections"
+  | "focus"
+  | "failures"
+  | "pages"
+  | "setPages"
+  | "extra"
+  | "kind"
+  | "controlBusy"
+  | "selected"
+  | "setSelected"
 >;
 export function JobGroups({
-  rows,
+  sections,
+  focus,
+  failures: { matches },
   pages,
   setPages,
   extra,
   kind,
-  busy,
+  controlBusy,
   selected,
   setSelected,
 }: Props) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const tokens = new Set(selected.map((row) => row.control));
   return (
     <>
-      {" "}
-      {groups.map(([key, title]) => {
-        const items = rows?.filter((row) => bucket(row.status) === key);
-        if (!items?.length) return null;
-        const total = items[0].available ?? items.length;
-        const offset = 100 * (1 + pages.filter((p) => p.group === key).length);
-        const next = extra[pages.findIndex((p) => p.group === key && p.offset === offset - 100)];
+      {sections.map(({ key, title, items, total }) => {
+        const offset = pageSize * (1 + pages.filter((p) => p.group === key).length);
+        const next = extra.find((q, i) => pages[i].group === key && (q.isError || q.isPending));
+        const chosen = selected.some((row) => bucket(row.status) === key);
+        function load() {
+          if (next?.isError) void next.refetch();
+          else
+            setPages((old) =>
+              old.some((p) => p.group === key && p.offset === offset)
+                ? old
+                : [...old, { group: key, offset }],
+            );
+        }
+        const open =
+          chosen ||
+          (expanded[key] ??
+            (focus !== "all" ||
+              key === "running" ||
+              key === "attention" ||
+              (key === "queued" && items.length <= 5)));
         return (
-          <details
-            key={kind + key}
-            className={"jobGroup " + key}
-            open={
-              key === "running" || key === "attention" || (key === "queued" && items.length <= 5)
-            }
-          >
-            <summary>
-              {title} <span>{total}</span>
+          <details key={kind + key} className={"jobGroup " + key} open={open}>
+            <summary
+              onClick={(event) => {
+                event.preventDefault();
+                // A partial batch must never survive hiding a selected group.
+                if (chosen) setSelected([]);
+                setExpanded((old) => ({ ...old, [key]: !open }));
+              }}
+            >
+              {title} <span>{matches ? items.length : total}</span>
+              {!matches && total > pageSize && (
+                <small>
+                  已加载 {items.length} 项，共 {Math.ceil(total / pageSize)} 页
+                </small>
+              )}
             </summary>
+            {matches && !items.length && <EmptyState>已加载的任务中没有此类失败</EmptyState>}
             {items.map((row) => (
               <div
                 className="jobEntry"
                 key={row.control ?? row.updated + row.source}
                 style={{ overflowWrap: "anywhere" }}
               >
-                {row.control && key !== "done" && (
+                {canSelect(row) && (
                   <Checkbox
                     aria-label={"选择 " + row.source}
-                    disabled={busy || (selected.length >= 100 && !selected.includes(row.control))}
-                    checked={selected.includes(row.control)}
-                    onChange={() => {
-                      const token = row.control;
-                      if (token)
-                        setSelected((prev) =>
-                          prev.includes(token) ? prev.filter((v) => v !== token) : [...prev, token],
-                        );
-                    }}
+                    disabled={
+                      controlBusy || (selected.length >= batchLimit && !tokens.has(row.control))
+                    }
+                    checked={tokens.has(row.control)}
+                    onChange={() =>
+                      setSelected((prev) =>
+                        tokens.has(row.control)
+                          ? prev.filter((v) => v.control !== row.control)
+                          : [...prev, row],
+                      )
+                    }
                   />
                 )}
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -136,21 +174,21 @@ export function JobGroups({
                 </div>
               </div>
             ))}
-            {(offset < total || next?.isError) && (
-              <More
-                busy={!!next?.isPending}
-                failed={!!next?.isError}
-                load={() => {
-                  if (next?.isError) void next.refetch();
-                  else
-                    setPages((old) =>
-                      old.some((p) => p.group === key && p.offset === offset)
-                        ? old
-                        : [...old, { group: key, offset }],
-                    );
-                }}
-              />
-            )}
+            {(offset < total || next?.isError || next?.isPending) &&
+              (matches ? (
+                <div className="loadMore">
+                  <Button
+                    variant="subtle"
+                    loading={next?.isPending}
+                    disabled={controlBusy && !next?.isError}
+                    onClick={load}
+                  >
+                    {next?.isError ? "加载失败，点击重试" : "加载更多需要处理的任务"}
+                  </Button>
+                </div>
+              ) : (
+                <More busy={!!next?.isPending} failed={!!next?.isError} load={load} />
+              ))}
           </details>
         );
       })}

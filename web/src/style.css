@@ -153,6 +153,29 @@ nav a.active {
   flex: none;
   stroke-width: 1.8;
 }
+.librarySearchLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: var(--control-radius);
+  color: var(--muted);
+  font-size: 14px;
+  background: var(--bg);
+  white-space: nowrap;
+}
+.librarySearchLink:is(:hover, .active) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (min-width: 801px) and (max-width: 1170px), (max-width: 370px) {
+  .librarySearchLink span {
+    display: none;
+  }
+}
 .host {
   text-align: right;
   max-width: 18%;
@@ -429,10 +452,6 @@ body .mantine-Drawer-title {
 body .mantine-Drawer-close {
   min-width: 44px;
   min-height: 44px;
-}
-.libraryPicker {
-  width: min(340px, 100%);
-  margin-bottom: 16px;
 }
 .results {
   padding: 0;
@@ -950,9 +969,9 @@ body .mantine-Modal-header {
   background: var(--surface);
 }
 
-@media (min-width: 801px) and (max-width: 1060px) {
+@media (min-width: 801px) and (max-width: 1120px) {
   nav a {
-    padding: 10px 8px;
+    padding: 10px clamp(4px, 1vw - 4px, 8px);
     gap: 5px;
     white-space: nowrap;
   }

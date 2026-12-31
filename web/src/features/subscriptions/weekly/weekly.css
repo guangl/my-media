@@ -1,0 +1,20 @@
+.weeklyDay .subGrid {
+  gap: 10px;
+}
+.weeklyDay button.subRow {
+  padding: 12px;
+  gap: 12px;
+  contain-intrinsic-block-size: auto 90px;
+}
+.weeklyDay .subRow .subCover {
+  width: 60px;
+  height: 88px;
+}
+.weeklyDay .subInfo {
+  gap: 5px;
+}
+.weeklyDay time {
+  color: var(--blue);
+  font-size: 16px;
+  font-weight: 650;
+}

@@ -42,6 +42,16 @@ struct SearchSuggestions: View {
   }
 }
 
+extension CatalogQuery {
+  static func filteredWorkSearch(_ term: String, library: String?, rules: CatalogRules) -> Self {
+    var query = workSearch(term, library: library)
+    // Search is ranked by the service. A library wall's sort or state must never accompany it.
+    query.rules.values = rules.values
+    query.globalCriteria = query.allLibraries && !rules.values.isEmpty
+    return query
+  }
+}
+
 struct CatalogSearch: View {
   let client: PlaybackClient
   let selected: Mymedia_V1_Library
@@ -49,7 +59,7 @@ struct CatalogSearch: View {
   @Binding var library: String
   let search: String
   var allLibraries = false
-  @State private var lists = LibraryLists()
+  @State private var searchLists = LibraryLists()
   @State private var editing = false
   private var storageKey: String { LibraryLists.key(client.address, library) }
   #if os(iOS)
@@ -78,7 +88,42 @@ struct CatalogSearch: View {
     }
   }
 
+  private func searchControls(browsing: Bool) -> some View {
+    let filters = searchLists.current
+    return HStack(spacing: 10) {
+      if browsing {
+        librarySelector
+      } else {
+        Text(allLibraries ? "全部媒体库" : selected.name)
+          .lineLimit(1).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if !filters.values.isEmpty {
+        Button("清除 \(filters.values.count) 项筛选") { searchLists.current = CatalogRules() }
+          .buttonStyle(MediaButtonStyle(.inline))
+          .accessibilityHint(filters.smartListSummary)
+      }
+      Button(
+        "筛选搜索结果",
+        systemImage: filters.values.isEmpty
+          ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+      ) { editing = true }.buttonStyle(MediaButtonStyle(.icon))
+    }.padding(.horizontal)
+  }
+
   var body: some View {
+    if phoneSearch {
+      // Browsing the search tab must not edit the library's saved filters.
+      browser(lists: $searchLists)
+        .onChange(of: storageKey) { searchLists = LibraryLists() }
+    } else {
+      StoredLibraryLists(storageKey) { lists in
+        browser(lists: lists)
+      }.id(storageKey)
+    }
+  }
+
+  @ViewBuilder private func browser(lists binding: Binding<LibraryLists>) -> some View {
+    let lists = binding.wrappedValue
     let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
     let query: CatalogQuery =
       if term.isEmpty {
@@ -87,39 +132,25 @@ struct CatalogSearch: View {
         } else {
           CatalogQuery.desktopLibrary(library, kind: selected.kind, rules: lists.current)
         }
+      } else if phoneSearch {
+        CatalogQuery.filteredWorkSearch(
+          term, library: allLibraries ? nil : library, rules: lists.current)
       } else {
         CatalogQuery.workSearch(term, library: allLibraries ? nil : library)
       }
-    if term.isEmpty && phoneSearch {
-      HStack {
-        librarySelector
-        Button(
-          "筛选与排序",
-          systemImage: lists.current == CatalogRules()
-            ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
-        ) {
-          editing = true
-        }.buttonStyle(MediaButtonStyle(.icon))
-      }.padding(.horizontal)
-    }
+    if phoneSearch { searchControls(browsing: term.isEmpty) }
     Group {
       CatalogBrowser(
         client: client, kind: selected.kind, query: query,
         smartList: term.isEmpty && !editing
           && lists.saved.values.contains(lists.current),
-        phoneRules: !phoneSearch && term.isEmpty ? $lists.current : nil,
+        phoneRules: !phoneSearch && term.isEmpty ? binding.current : nil,
         editFilters: { editing = true }, sectionName: "搜索", expanded: phoneSearch,
         phoneSearch: phoneSearch || !term.isEmpty
       )
       .id(query)
     }
-    .onChange(of: storageKey, initial: true) { lists = LibraryLists.read(storageKey) }
-    .onChange(of: lists) { lists.write(storageKey) }
-    .mediaSheet(
-      isPresented: $editing,
-      content: {
-        CatalogFilters(lists: $lists)
-      })
+    .mediaSheet(isPresented: $editing) { CatalogFilters(lists: binding, searching: phoneSearch) }
   }
 }
 
@@ -285,7 +316,6 @@ struct LibraryTiles: View {
     let source: Mymedia_V1_Library
     let count: String?
     let expanded: Bool
-    @State private var lists: LibraryLists
     @State private var editing = false
 
     init(client: PlaybackClient, source: Mymedia_V1_Library, count: String?, expanded: Bool = false)
@@ -294,20 +324,19 @@ struct LibraryTiles: View {
       self.client = client
       self.source = source
       self.count = count
-      _lists = State(
-        initialValue: LibraryLists.read(LibraryLists.key(client.address, source.id)))
     }
 
     var body: some View {
-      let query = CatalogQuery.libraryWall(source.id, kind: source.kind, rules: lists.current)
-      CatalogBrowser(
-        client: client, kind: source.kind, query: query,
-        smartList: !editing && lists.saved.values.contains(lists.current),
-        phoneRules: $lists.current, editFilters: { editing = true },
-        sectionName: source.name, sectionCount: count, expanded: expanded
-      ).id(query)
-        .mediaSheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
-        .onChange(of: lists) { lists.write(LibraryLists.key(client.address, source.id)) }
+      StoredLibraryLists(LibraryLists.key(client.address, source.id)) { $lists in
+        let query = CatalogQuery.libraryWall(source.id, kind: source.kind, rules: lists.current)
+        CatalogBrowser(
+          client: client, kind: source.kind, query: query,
+          smartList: !editing && lists.saved.values.contains(lists.current),
+          phoneRules: $lists.current, editFilters: { editing = true },
+          sectionName: source.name, sectionCount: count, expanded: expanded
+        ).id(query)
+          .mediaSheet(isPresented: $editing) { CatalogFilters(lists: $lists) }
+      }
     }
   }
 #endif

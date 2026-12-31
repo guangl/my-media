@@ -7,6 +7,8 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+mod episodes;
+
 pub fn av_mode(st: &Value) -> String {
     match var("AV_SOURCE").as_str() {
         "" => "javdb-javbus".into(),
@@ -190,9 +192,24 @@ pub(crate) fn summary(
 pub(super) fn receipt(st: &Value, tag: &str, j: &Value) -> Option<[u64; 4]> {
     let key = s(&j["key"]);
     let owner = &st["shows"][key]["kind"];
-    let kind = s(&j["kind"]);
     let r = &st["history"][key][j["n"].to_string()];
-    if !matches!(kind, "movie" | "series") || j["kind"] != *owner {
+    // Older anime jobs inherit their kind from the subscription. A retained
+    // copy manifest can supply the missing device only for the exact receipt.
+    if owner == "anime" && j.get("kind").is_none_or(|kind| kind == "anime") {
+        if r.get("device").is_none() {
+            let mut targets = rows(&j["_copies"]).iter().filter(|copy| {
+                copy[2] == r["path"]
+                    && rows(&copy[3]).len() == 4
+                    && rows(&copy[3])[1..] == *rows(&r["identity"])
+            });
+            let mut recovered = r.as_object()?.clone();
+            recovered.insert("device".to_owned(), targets.next()?[3][0].clone());
+            if targets.next().is_some() {
+                return None;
+            }
+            return proof(tag, j, &Value::Object(recovered));
+        }
+    } else if !matches!(s(owner), "movie" | "series") || j["kind"] != *owner {
         return None;
     }
     proof(tag, j, r)
@@ -317,7 +334,16 @@ impl Acquisition {
                     out["seen"][k] = st["seen"][k].clone()
                 }
                 if v["kind"] == "anime" && !st["history"][k].is_null() {
-                    out["history"][k] = st["history"][k].clone()
+                    out["history"][k] = st["history"][k].clone();
+                    if let Some(history) = out["history"][k].as_object_mut() {
+                        for row in history.values_mut() {
+                            let mut receipt = Some(row);
+                            while let Some(entry) = receipt {
+                                remove(entry, "device");
+                                receipt = entry.get_mut("previous");
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -357,7 +383,7 @@ impl Acquisition {
                 job["title"] = st["shows"][key]["title"].clone();
             } else if compact {
                 for k in ["title", "path", "n"] {
-                    if j.get(k).is_some() && (k != "n" || kind == "series") {
+                    if j.get(k).is_some() && (k != "n" || matches!(kind, "series" | "anime")) {
                         job[k] = j[k].clone()
                     }
                 }
@@ -371,12 +397,25 @@ impl Acquisition {
                     remove(&mut job, "url")
                 }
             }
+            // Legacy imports may lack the scheduler's transfer identity.
+            if !j["_legacyShow"].is_object() && (j["_expected"].is_string() || j["_xl"].is_object())
+            {
+                job["downloader"] = json!(downloads::engine(j));
+            }
             out["jobs"][tag] = job;
             if b["_readiness"] == true
                 && let Some(identity) = receipt(st, tag, j)
             {
                 out["_deliveries"][tag] = json!(identity);
             }
+        }
+        if let Some(key) = b["key"].as_str()
+            && matches!(
+                st["shows"][key]["kind"].as_str(),
+                Some("anime" | "series" | "movie")
+            )
+        {
+            out["detail"] = episodes::detail(st, key);
         }
         quality::snapshot(st, &mut out);
         out

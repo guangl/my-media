@@ -151,7 +151,21 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
                     button("管理版本").click()
                     with page.expect_event("load"):
                         button("合并为同一剪辑").click()
-                    assert len(read()["versions"]) == 2
+                    before = read(device="Mac")
+                    assert len(before["versions"]) == 2 and before["recommended"] == high
+                    # The production file tab can compare the two versions without changing them.
+                    page.goto(api.base + "/catalog?" + urlencode(dict(library=lib, item=low)))
+                    page.get_by_role("tab", name="文件", exact=True).click()
+                    page.get_by_text("同一剪辑版本对比", exact=True).click()
+                    table = page.get_by_role("table", name="版本参数对比")
+                    for size in ("160 × 90", "640 × 360"):
+                        table.get_by_text(size, exact=True).wait_for()
+                    assert table.get_by_text("H264", exact=True).count() == 2
+                    page.get_by_role("switch", name="只看差异").click()
+                    assert not table.get_by_text("H264", exact=True).count()
+                    after = read(device="Mac")
+                    assert after["preferred"] == before["preferred"]
+                    assert after["recommended"] == high and len(after["versions"]) == 2
                     page.goto(components + "&versions&item=" + low)
                     button("管理版本").click()
                     button("拆出此版本").wait_for()

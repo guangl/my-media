@@ -86,6 +86,7 @@ struct FavoriteLibrary: View {
             catalog: CatalogClient(store.client.address), compact: compact)
         }
       }
+      .scrollDismissesKeyboard(.immediately)
       .overlay {
         if favorites.isEmpty {
           ShelfSyncState(store: store) { MediaFavoritesEmptyState() }
@@ -133,6 +134,7 @@ struct FavoriteCollection: View {
   var compact = false
   @Environment(\.cinemaStyle) private var style
   @Environment(\.colorScheme) private var scheme
+  @State var filter = FavoriteFilter()
   @State private var preview: [Clip] = []
 
   private var spacing: CGFloat { CGFloat(style.spacing) }
@@ -143,13 +145,29 @@ struct FavoriteCollection: View {
   }
 
   var body: some View {
-    let works = favorites.filter { $0.kind == "work" }
-    let people = favorites.filter { $0.kind == "person" }
-    let featured = favorites.count == 1 ? people.first : nil
+    let matches = filter.results(in: favorites, cards: cards)
+    let works = matches.filter { $0.kind == "work" }
+    let people = matches.filter { $0.kind == "person" }
+    let featured = favorites.count == 1 && !filter.filtering ? people.first : nil
     let inset = compact ? 16 : Cinema.inset
     VStack(alignment: .leading, spacing: compact ? 24 : 32) {
       if !store.message.isEmpty { ShelfSyncNotice(store: store) }
-      if let person = featured {
+      if favorites.count > 1 || filter.filtering {
+        FavoriteControls(
+          filter: $filter,
+          mixed: favorites.contains { $0.kind == "work" }
+            && favorites.contains { $0.kind == "person" }
+        )
+      }
+      if matches.isEmpty {
+        if loading && filter.scope != .people {
+          MediaLoading("正在读取收藏").frame(maxWidth: .infinity)
+        } else {
+          MediaEmptyState("没有匹配的收藏", systemImage: "magnifyingglass") {
+            Button("查看全部收藏") { filter.showAll() }
+          }
+        }
+      } else if let person = featured {
         personLink(person, featured: true)
           .padding(.vertical, compact ? 8 : 24)
           .frame(maxWidth: .infinity)

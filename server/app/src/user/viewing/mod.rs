@@ -61,8 +61,8 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
                 // can only update the same offline session, never an unrelated one.
                 let created = sql_query(
                     "INSERT INTO mymedia.play_session AS p
-                    (id,file_id,item_id,device,duration,watch_key,started_at)
-                    SELECT $1::uuid,file_id,item_id,device,duration,watch_key,to_timestamp($3)
+                    (id,file_id,item_id,device,duration,watch_key,started_at,superseded)
+                    SELECT $1::uuid,file_id,item_id,device,duration,watch_key,to_timestamp($3),superseded
                     FROM mymedia.play_session WHERE id=$2::uuid AND item_id=$4::uuid
                     AND to_timestamp($3) <= now()+interval '5 minutes'
                     ON CONFLICT(id) DO UPDATE SET id=p.id
@@ -90,6 +90,7 @@ pub async fn handle(pool: &db::Db, r: WatchStateRequest) -> Result<WatchStateRes
             ), applied AS (
               INSERT INTO mymedia.resume AS r(watch_key,item_id,session,started,position,watched,speed,audio,subtitle)
               SELECT watch_key,item_id,id,started_at,position,watched,speed,audio,subtitle FROM saved
+              WHERE NOT superseded AND NOT EXISTS(SELECT FROM mymedia.acquisition_switch sw WHERE sw.item_id=saved.item_id::text)
               ON CONFLICT(watch_key) DO UPDATE SET item_id=excluded.item_id,session=excluded.session,
               position=excluded.position,started=excluded.started,watched=excluded.watched,updated=now(),
               speed=excluded.speed,audio=excluded.audio,subtitle=excluded.subtitle

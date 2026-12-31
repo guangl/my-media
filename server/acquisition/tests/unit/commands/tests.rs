@@ -41,6 +41,10 @@ fn deduplicates_events_and_notifications_on_separate_schedules() {
     st["jobs"] = json!({"other":{"key":"x","_retryAt":1}});
     super::reset(&mut st, "old");
     assert_eq!(st["jobs"]["other"]["_retryAt"], 1);
+    st["jobs"]["other"]["_swap"] = json!({"next":{"tag":"pending"}});
+    super::reset(&mut st, "x");
+    assert_eq!(st["jobs"]["other"]["_swap"]["cancel"], true);
+    assert!(st["jobs"]["other"].get("_retryAt").is_none());
     with_env(&[("WEBHOOK", "https://notify.invalid")], || {
         event(&mut st, "x", "new", true);
         event(&mut st, "x", "new", true);
@@ -245,6 +249,10 @@ fn preflight_is_read_only_and_cutover_requires_explicit_handoff() {
                 assert!(app.command("preflight", &body).is_err());
                 app.command("pause", &json!({})).unwrap();
                 assert!(app.command("cutover", &body).is_err());
+                app.command("start", &json!({"stopped":true})).unwrap();
+                assert_eq!(app.read()["live"], true);
+                assert_eq!(app.read()["interval"], 20);
+                assert_eq!(app.command("unknown", &json!({})), Err("未知操作"));
             },
         );
     });

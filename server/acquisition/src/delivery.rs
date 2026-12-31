@@ -2,7 +2,9 @@
 use crate::{
     Acquisition, Result,
     model::{self, busy, matches},
-    num, releases, remove, rows, s, var,
+    num,
+    quality::subtitles::synchronize,
+    releases, remove, rows, s, var,
 };
 pub(crate) use media_organizer_core::disk::delivery::identity;
 use media_organizer_core::{
@@ -27,6 +29,7 @@ use tempfile::TempDir;
 use unicode_normalization::UnicodeNormalization;
 
 pub(crate) mod feature;
+mod replay;
 
 const IO: &str = "媒体暂时无法读写";
 fn io_error(_: io::Error) -> &'static str {
@@ -766,6 +769,10 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
     let present = inventory(show)?.contains(&n);
     let mut backup = String::new();
     let mut upgrade = None;
+    let replayable = old.is_null() && kind != "av" && prepared.is_none() && show["enabled"] == true;
+    if dest.exists() && replayable {
+        return replay::receipt(j, &source, &dest, &library, &plan.subtitles);
+    }
     if present || dest.exists() {
         let prior = identity(&dest).map_err(|_| CONFLICT)?;
         if kind != "anime"
@@ -779,7 +786,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
                 != 1
             || Path::new(s(&old["path"])) != dest
             || rows(&prior)[1..] != *rows(&old["identity"])
-            || num(&probe(&dest)?["height"]) > num(&spec["height"])
+            || old.get("device").is_some_and(|device| *device != prior[0])
         {
             return Err(CONFLICT);
         }
@@ -787,16 +794,38 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
             .join(format!(".{}.bak", s(&j["tag"])))
             .to_string_lossy()
             .into_owned();
+        // Feed upgrades have no catalogue binding for an atomic resume change.
+        // Leave alternate edits to the catalogue-bound quality worker.
+        let current = probe(&dest)?;
+        if Path::new(&backup).exists()
+            || num(&current["height"]) > num(&spec["height"])
+            || synchronize(
+                &dest,
+                &src,
+                current["duration"].as_f64().ok_or(CONFLICT)?,
+                spec["duration"].as_f64().ok_or(CONFLICT)?,
+            )
+            .is_err()
+        {
+            return Err(CONFLICT);
+        }
         upgrade = Some(prior);
     }
     let mut staged = vec![];
     let mut copies = vec![];
     for (f, path) in plan.subtitles {
+        if path.exists() && replayable {
+            let original = identity(f)?;
+            let published = replay::confirm(j, &original, &path)?;
+            copies.push(json!([f, original, path, published]));
+            continue;
+        }
         if path.exists() || staged.iter().any(|(_, p)| *p == path) {
             return Err("字幕冲突");
         }
         let stamp = identity(f)?;
         let tmp = stage(f, &path)?;
+        replay::bind(tmp.as_file(), j, &stamp)?;
         let metadata = tmp.as_file().metadata().map_err(io_error)?;
         verify_copy(f, stamp.clone(), metadata.len())?;
         copies.push(json!([f, stamp, path, metadata_identity(&metadata)]));
@@ -820,6 +849,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
         stat.mtime_nsec(),
     );
     disk::mark(tmp.as_file(), subscription_core::ORGANIZED_PATH, &receipt);
+    replay::bind(tmp.as_file(), j, &original)?;
     verify_install(
         show,
         &folder,
@@ -846,9 +876,7 @@ pub fn install(show: &Value, j: &Value, old: &Value, ready: Option<Prepared>) ->
     if kind != "av" {
         receipt["_organized"] = json!(relative);
     }
-    if kind != "anime" {
-        receipt["device"] = current[0].clone()
-    }
+    receipt["device"] = current[0].clone();
     Ok(receipt)
 }
 pub fn rollback(st: &mut Value, key: &str, n: i64) -> Result<()> {

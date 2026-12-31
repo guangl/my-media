@@ -152,6 +152,8 @@
         result = ["detail": "测试服务暂不可用"]
       } else if action == "state" {
         result = state
+      } else if action == "novels" {
+        result = ["books": []]
       } else if action == "discover" {
         result = discovery(body)
       } else if action == "seasons" {

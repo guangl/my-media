@@ -5,6 +5,8 @@ use uuid::Uuid;
 
 pub(super) fn child(parent: &str, key: &str) -> Option<&'static str> {
     Some(match (parent, key) {
+        ("control", "_switching") => "switch",
+        ("switch", "prior" | "next") => "list:item",
         ("control", "_quality") => "quality",
         ("control", "_pendingMigration") => "pending",
         ("control", "_personalFeed") => "credential",

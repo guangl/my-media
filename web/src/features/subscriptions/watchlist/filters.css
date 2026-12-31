@@ -1,0 +1,26 @@
+.watchlistHint {
+  flex: 1;
+}
+.subFilters.watchlistFilters {
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(130px, 14%)) auto auto;
+}
+@media (max-width: 1160px) {
+  .subFilters.watchlistFilters {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .watchlistFilters > .searchField {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 900px) {
+  .watchlistFilters .subscriptionOrder {
+    grid-column: 1 / -1;
+  }
+  .watchlistHint {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .subFilters.watchlistFilters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

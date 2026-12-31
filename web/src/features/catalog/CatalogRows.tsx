@@ -1,5 +1,5 @@
 import { codecs } from "./mediaFacts";
-import { localArtwork } from "../common/artwork";
+import { catalogThumbnail, localArtwork } from "../common/artwork";
 import { info } from "../libraries/fields";
 import { Poster } from "../common/Poster";
 import { Checkbox, UnstyledButton } from "@mantine/core";
@@ -8,7 +8,7 @@ import type { Row } from "@tanstack/react-table";
 import type { SyntheticEvent } from "react";
 
 import type { CatalogItem } from "../../gen/mymedia/v1/system_pb";
-import { states } from "../libraries/options";
+import { localOnly, states } from "../libraries/options";
 
 export const catalogFeatures = tableFeatures({
   rowSelectionFeature,
@@ -26,11 +26,8 @@ export function usesMoviePoster(item: CatalogItem, kind: string) {
 export function catalogImage(item: CatalogItem, kind: string) {
   const privateMovie = usesNumberedJacket(item);
   const artwork = privateMovie ? info(item, "poster") : item.episode ? info(item, "still") : "";
-  const episode = !privateMovie && !!item.episode;
   const preferred = localArtwork(artwork);
-  // A series poster is not an episode still. Only fall back to an extracted frame.
-  const thumbnail = episode && !item.thumbnail.startsWith("/images/catalog/") ? "" : item.thumbnail;
-  const fallback = (!privateMovie && thumbnail) || "/art/" + kind + ".svg";
+  const fallback = catalogThumbnail(item) || "/art/" + kind + ".svg";
   return {
     referrerPolicy: "no-referrer" as const,
     src: preferred || fallback,
@@ -105,7 +102,13 @@ export function CatalogRows({
             <span>{episode ? episode + "　" + (info(i, "episodeTitle") || i.title) : title}</span>
           </UnstyledButton>
           <p title={i.path}>{i.path}</p>
-          <p>{privateMovie ? year || caption : caption || i.externalId || codecs(i)}</p>
+          <p>
+            {localOnly(kind)
+              ? i.technical
+              : privateMovie
+                ? year || caption
+                : caption || i.externalId || codecs(i)}
+          </p>
           {info(i, "episodeSummary") && <p className="episodeIntro">{info(i, "episodeSummary")}</p>}
           {(["error", "held", "missing", "offline"].includes(i.state) ||
             (!i.playable && i.state !== "indexed")) && (

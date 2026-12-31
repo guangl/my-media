@@ -440,6 +440,62 @@ def check_subtitle_batches(db, item, source):
             cur.execute(f"DEALLOCATE batch_{name}")
 
 
+def migration_status(node):
+    # Health is live while the startup worker holds the migration lock.
+    deadline = time.monotonic() + 10
+    status = node("GetStatus")
+    while status["database"] == "busy" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        status = node("GetStatus")
+    return status
+
+
+def check_v42_layouts(db, root, migrations):
+    # Two development builds recorded v42 with different tables. Start the real
+    # migrator on each layout so neither can skip a step or replay a CREATE.
+    scripts = upgrade_scripts(migrations)
+    for progress in (False, True):
+        with db.transaction():
+            db.execute((migrations / "0038_initial.sql").read_text())
+            for sql in scripts[38:41]:
+                db.execute(sql)
+            db.execute(scripts[43] if progress else scripts[41])
+            db.execute("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES('Original',5)")
+            db.execute("UPDATE mymedia.schema_version SET version=42")
+            db.execute("INSERT INTO mymedia.upgrade_log(previous,target,build) VALUES(41,42,'preview')")
+            if progress:
+                item = db.execute("""WITH l AS (
+                    INSERT INTO mymedia.library(name,kind,language,roots,retired)
+                    VALUES('Archive','music','zh-CN','{}',true) RETURNING id
+                ) INSERT INTO mymedia.catalog_item(library_id,root,path,fingerprint,series,season,
+                    episode,year,technical,problem,provider)
+                    SELECT id,'/disc','/disc/a.flac','stamp','Disc','','','','','','local' FROM l
+                    RETURNING id""").fetchone()[0]
+                db.execute("""INSERT INTO mymedia.local_media_progress
+                    (item_id,version,unit_index,position_ms,fraction) VALUES(%s,7,0,9800,0)""", (item,))
+                db.execute("ALTER TABLE mymedia.acquisition_revision ADD COLUMN mapped boolean")
+        if progress:
+            # The late switch failure must roll back v43 and preserve the cursor.
+            with server(root, 44) as broken:
+                assert migration_status(broken)["database"] == "incompatible"
+            assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (42,)
+            assert db.execute("SELECT to_regclass('mymedia.novel_chapter')").fetchone() == (None,)
+            db.execute("ALTER TABLE mymedia.acquisition_revision DROP COLUMN mapped")
+        with server(root, 45 if progress else 46) as upgraded:
+            status = migration_status(upgraded)
+            assert status.get("initialized"), status
+        assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (SCHEMA,)
+        assert db.execute("SELECT previous,target FROM mymedia.upgrade_log ORDER BY id").fetchall() == [
+            (i, i + 1) for i in range(41, SCHEMA)]
+        assert not db.execute("SELECT FROM mymedia.novel_chapter").fetchall()
+        assert not db.execute("SELECT FROM mymedia.acquisition_switch").fetchall()
+        assert not db.execute("SELECT FROM mymedia.play_session WHERE superseded").fetchall()
+        assert not db.execute("SELECT FROM mymedia.acquisition_revision WHERE mapped").fetchall()
+        rows = db.execute("SELECT item_id,version,position_ms FROM mymedia.local_media_progress").fetchall()
+        assert rows == ([(item, 7, 9800)] if progress else [])
+        db.execute("DROP SCHEMA mymedia CASCADE")
+
+
 with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() as tmp:
     if (
         not __debug__
@@ -479,18 +535,13 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         VALUES(%s,'legacy','done','receipt')""", (legacy,))
     db.execute("CREATE TABLE mymedia.favorite_clock(test int)")
     with server(root, 41) as broken:
-        assert broken("GetStatus")["database"] == "incompatible"
+        assert migration_status(broken)["database"] == "incompatible"
         assert db.execute("SELECT version FROM mymedia.schema_version").fetchone() == (1,)
         assert db.execute("SELECT count(*) FROM mymedia.upgrade_log").fetchone() == (1,)
     db.execute("DROP TABLE mymedia.favorite_clock")
     with server(root, 42) as first, server(root, 43) as second:
         for node in [first, second]:
-            # Health is live while the startup worker holds the migration lock.
-            deadline = time.monotonic() + 10
-            status = node("GetStatus")
-            while status["database"] == "busy" and time.monotonic() < deadline:
-                time.sleep(0.05)
-                status = node("GetStatus")
+            status = migration_status(node)
             assert status.get("initialized"), status
         assert db.execute("SELECT server_name FROM mymedia.settings").fetchone() == ("Original",)
         assert db.execute("SELECT identity FROM mymedia.favorite_clock").fetchall() == [("alex",)]
@@ -525,6 +576,7 @@ with psycopg.connect(url, autocommit=True) as db, tempfile.TemporaryDirectory() 
         db.execute(migration)
         assert db.execute("SELECT playback_cache_mib FROM mymedia.settings").fetchone() == (budget,)
     db.execute("DROP SCHEMA mymedia CASCADE")
+    check_v42_layouts(db, root, migrations)
     with server(root, 1) as first, server(root, 2) as second:
         first("Configure", config, 403, "https://example.invalid")
         first("Configure", {"apply": False})

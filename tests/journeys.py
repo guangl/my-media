@@ -138,6 +138,60 @@ class Journeys(unittest.TestCase):
             play = api("Playback", dict(itemId=item, player="apple"))
             self.assertEqual((play["playbackCacheMode"], play["playbackCacheMib"]), ("hybrid", 320))
 
+    def test_web_viewing(self):
+        with server(self.root, 1) as api, self.browser("viewing") as page:
+            _, (item,) = self.library(api, "观看", "Lagoon.S01E03.mp4", kind="series")
+            play = api("Playback", dict(itemId=item, player="apple", device="Mac"))
+            api("WatchState", dict(action="progress", session=play["session"], sequence=1,
+                                   position=19.25, elapsed=18))
+            page.goto(api.base + "/viewing")
+            tabs = page.get_by_role("group", name="观看管理", exact=True)
+            card = page.locator(".continuingCard").filter(has_text="Lagoon")
+            expect(card).to_contain_text("00:19")
+            card.get_by_text("添加书签").click()
+            expect(page.get_by_label("开始时间")).to_have_value("19.25")
+            page.get_by_label("书签名称").fill("灯塔初现")
+            page.get_by_text("保存书签", exact=True).click()
+            expect(card).to_contain_text("已添加书签")
+            tabs.get_by_text("书签").click()
+            page.wait_for_url("**/viewing?page=bookmarks")
+            page.reload()
+            mark = page.locator(".bookmarkRow").filter(has_text="灯塔初现")
+            expect(mark).to_contain_text("S1E3")
+            self.assertEqual(api("WatchState", dict(action="bookmarks", itemId=item))["bookmarks"][0]["start"], 19.25)
+
+            tabs.get_by_text("片单").click()
+            page.get_by_text("新建片单", exact=True).click()
+            page.get_by_label("片单名称").fill("周日放映")
+            page.get_by_label("搜索本地视频").fill("Lagoon")
+            page.get_by_role("button", name="选择 Lagoon").click()
+            page.get_by_text("保存片单", exact=True).click()
+            page.get_by_role("button", name="编辑片单 周日放映").wait_for()
+            lists = api("Shelf", dict(action="list"))["playlists"]
+            self.assertEqual([p["items"] for p in lists if p["title"] == "周日放映"], [[item]])
+
+            tabs.get_by_text("收藏").click()
+            page.get_by_role("button", name="收藏作品").click()
+            page.get_by_label("搜索本地视频").fill("Lagoon")
+            page.get_by_role("button", name="选择 Lagoon").click()
+            page.get_by_text("确认收藏").click()
+            page.get_by_text("已收藏作品").wait_for()
+            self.assertIn(item, [f.get("itemId") for f in api("Shelf", dict(action="list"))["favorites"]])
+
+            tabs.get_by_text("记录").click()
+            row = page.locator(".historyEntry").filter(has_text="Lagoon")
+            row.get_by_role("checkbox").check()
+            page.get_by_text("隐藏所选（1）").click()
+            page.get_by_text("确认隐藏").click()
+            page.get_by_text("已隐藏 1 条观看记录。").wait_for()
+            self.assertFalse(api("WatchState", dict(action="history", itemId=item)).get("records"))
+            tabs.get_by_text("进度").click()
+            card.get_by_text("移出续播").click()
+            page.get_by_text("确认移出").click()
+            expect(card).to_have_count(0)
+            self.assertNotIn(item, api("Shelf", dict(action="home")).get("continuing", []))
+            self.assertEqual(api("WatchState", dict(action="resume", itemId=item))["records"][0]["position"], 19.25)
+
     def test_move_preserves_watch_state(self):
         with server(self.root, 1) as api:
             library, (item,) = self.library(api, "整理", "Rain.mp4")

@@ -127,7 +127,7 @@ class Fixture(BaseHTTPRequestHandler):
 def adapters(base, seen):
     with peer("integrations", MYMEDIA_INTEGRATIONS_TOKEN=TOKEN, QB_URL=base, QB_USER="account",
               MYMEDIA_QBITTORRENT_URL=base, MYMEDIA_QBITTORRENT_USERNAME="reader",
-              QB_PASSWORD="secret", MYMEDIA_RELEASE_URL=base + "/release",
+              QB_PASSWORD="secret", MYMEDIA_NOVEL_ORIGINS=base, MYMEDIA_RELEASE_URL=base + "/release",
               MYMEDIA_APPRISE_KEY="demo", MYMEDIA_APPRISE_URL=base, WEBHOOK=base + "/redirect",
               WEBHOOK_AUTHORIZATION="external", XUNLEI_URL=base, XUNLEI_API_KEY="xl",
               MYMEDIA_METADATA_TRANSLATION_URL=base + "/translate",
@@ -147,6 +147,9 @@ def adapters(base, seen):
         assert json.loads(base64.b64decode(result["payload"]))["tag_name"] == "v9.1.0"
         assert result["mediaType"] == "application/json"
         assert "Authorization" not in seen[-1][1]
+        call(url, ADAPTER, {"operation": "novel", "verb": "GET", "query": base + "/novel?id=3"})
+        assert seen[-1][0] == "/novel?id=3" and "Authorization" not in seen[-1][1]
+        call(url, ADAPTER, {"operation": "novel", "verb": "GET", "query": "http://localhost/other"}, status=400)
         result, headers = rpc("qb/api/v2/auth/login")
         assert "SID=one" in headers["Set-Cookie"] and b"username=account" in seen[-1][2]
         cookies = headers.get_all("Set-Cookie")

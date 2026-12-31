@@ -96,6 +96,40 @@ fn keyword_search_omits_calendar_and_rejects_malformed_lists() {
 }
 
 #[test]
+fn blank_anime_search_supplies_the_calendar_only_for_anime() {
+    with_env(CONFIG, || {
+        with_http(
+            |req| {
+                let body: Value =
+                    serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+                let args: Value =
+                    serde_json::from_str(body["parametersJson"].as_str().unwrap()).unwrap();
+                let calendar = &args["query"]["Calendar"];
+                if calendar[0]["kind"] == "anime" {
+                    assert_eq!(calendar[1], json!([{"id":7}]));
+                } else {
+                    assert_eq!(calendar[1], json!([]));
+                }
+                reply(json!({"resultJson":"[]"}))
+            },
+            || {
+                assert_eq!(
+                    discover(&json!({"kind":"anime","q":" "}), &|| vec![json!({"id":7})]).unwrap(),
+                    json!([])
+                );
+                assert_eq!(
+                    discover(&json!({"kind":"movie"}), &|| panic!(
+                        "movie requested calendar"
+                    ))
+                    .unwrap(),
+                    json!([])
+                );
+            },
+        )
+    })
+}
+
+#[test]
 fn host_reuses_verified_manifests() {
     let cache = ManifestCache::default();
     assert!(cache.read("a", &|| Err("来源请求超时")).is_err());

@@ -2,8 +2,8 @@ use crate::infrastructure::telemetry;
 use crate::mymedia::v1::ConfigureRequest;
 use connectrpc::ConnectError;
 pub(crate) use database::Database;
-use diesel::sql_types::{Integer, Text};
-use diesel::{QueryableByName, sql_query};
+use diesel::sql_types::{Bool, Integer, Text};
+use diesel::{QueryableByName, dsl::sql, select, sql_query};
 use diesel_async::{AsyncConnection, SimpleAsyncConnection};
 use diesel_async::{
     AsyncPgConnection, RunQueryDsl,
@@ -50,10 +50,14 @@ const LEGACY: &str = concat!(
     "\n",
     include_str!("../../../../migrations/legacy/upgrade_33_38.sql"),
 );
+const QUALITY_SWITCH: &str = include_str!("../../../../migrations/0042_quality_switch.sql");
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../../migrations/0039_module_facts.sql"),
     include_str!("../../../../migrations/0040_av_actresses.sql"),
     include_str!("../../../../migrations/0041_acquisition.sql"),
+    QUALITY_SWITCH,
+    include_str!("../../../../migrations/0043_novel_subscriptions.sql"),
+    include_str!("../../../../migrations/0044_local_media_progress.sql"),
 ];
 pub const CURRENT: i32 = BASELINE + MIGRATIONS.len() as i32;
 
@@ -253,9 +257,24 @@ async fn initialize(c: &mut AsyncPgConnection, req: Option<&ConfigureRequest>) -
         if v == 0 && req.is_none() {
             return Ok(());
         }
+        // A development build installed local progress as v42. Keep its data
+        // and upgrade log, applying the missing switch schema at v44 instead.
+        let progress_at_42 = v == 42
+            && select(sql::<Bool>(
+                "to_regclass('mymedia.local_media_progress') IS NOT NULL
+                 AND to_regclass('mymedia.local_media_source') IS NOT NULL
+                 AND to_regclass('mymedia.acquisition_switch') IS NULL",
+            ))
+            .get_result::<bool>(conn)
+            .await?;
         let mut previous = v;
-        for (target, sql) in migration_steps(v)? {
-            conn.batch_execute(sql).await?;
+        for (target, step) in migration_steps(v)? {
+            let statement = if target == 44 && progress_at_42 {
+                QUALITY_SWITCH
+            } else {
+                step
+            };
+            conn.batch_execute(statement).await?;
             if previous == 0 {
                 let req = req.ok_or(diesel::result::Error::RollbackTransaction)?;
                 sql_query("INSERT INTO mymedia.settings(server_name,cache_gib) VALUES($1,$2)")

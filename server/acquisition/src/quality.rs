@@ -4,7 +4,7 @@ use crate::discovery::quality_episode;
 use crate::{
     Acquisition, Result,
     delivery::{self, identity, probe},
-    downloads::{self, Qb},
+    downloads::{self, Qb, engine},
     entries, feeds, id, merge, model, now, num, project, recovery, releases, remove, rows, s,
     xunlei,
 };
@@ -24,7 +24,8 @@ use tests::statvfs;
 
 pub(crate) mod cleanup;
 pub(crate) mod failover;
-mod subtitles;
+pub(crate) mod subtitles;
+pub(crate) mod timeline;
 mod transaction;
 
 pub fn public(job: &Value) -> Value {
@@ -57,14 +58,6 @@ pub fn public(job: &Value) -> Value {
     }
     v
 }
-fn engine(job: &Value) -> &'static str {
-    if job["_xl"].is_object() {
-        "迅雷"
-    } else {
-        "qBittorrent"
-    }
-}
-
 pub fn snapshot(st: &Value, out: &mut Value) {
     let jobs = &st["_upgrades"];
     let queue = &st["_quality"];
@@ -594,6 +587,7 @@ fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
         return Err("分辨率降低，已保留原版");
     }
     if (duration - new["duration"].as_f64().unwrap_or_default()).abs() > (duration * 0.01).min(60.0)
+        && !(automatic && new["_verifiedEdit"] == true)
         && !(automatic
             && new["_verifiedExtension"] == true
             && new["duration"].as_f64().unwrap_or_default() > duration)
@@ -652,8 +646,12 @@ fn record(st: &mut Value, k: &str, prior: &Value, new: Value, tag: &str, saved: 
     if let Some(saved) = saved {
         revisions.push(json!({"original":saved,"current":new,"tag":tag}));
         remove(&mut st["_upgrades"], k)
-    } else {
-        revisions.pop();
+    } else if let Some(restored) = revisions.pop()
+        && let Some(previous) = revisions.last_mut()
+        && previous["current"] == restored["original"]
+    {
+        // Restoration stages a fresh inode. Keep the verified older link usable.
+        previous["current"] = new;
     }
     st["_revisions"][k] = json!(revisions)
 }
@@ -1459,7 +1457,15 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         return Ok(json!({"current":current,"job":public(&j)}));
     }
     if op == "status" && j.is_null() {
-        return Ok(json!({"current":current,"restore":revision}));
+        let result = rows(&st["_quality"]["recent"])
+            .iter()
+            .find(|r| r["movieId"] == k);
+        let mapped = rows(&st["_revisions"][k])
+            .last()
+            .is_some_and(|r| r["mapped"] == true);
+        return Ok(
+            json!({"current":current,"restore":revision,"mapped":mapped,"reason":result.map(|r|s(&r["state"]))}),
+        );
     }
     let library_kind = library_kind(item);
     delivery::guard(library_kind)?;
@@ -1544,14 +1550,35 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             Ok(())
         };
         verify_backup()?;
+        let edit = if rows(&st["_revisions"][k])
+            .last()
+            .is_some_and(|r| r["mapped"] == true)
+        {
+            Some(timeline::compare(
+                &path,
+                &src,
+                &current,
+                &probe(&src)?,
+                item,
+            )?)
+        } else {
+            None
+        };
         let staged = disk::stage(&src, &path)?;
         let rollback = disk::UpgradeBackup::prepare(&path, &prior)?;
         work.install(st, verify_backup)?;
+        if let Some(edit) = &edit {
+            work.begin_switch(
+                st,
+                timeline::intent(item, &path, tag, &prior, &staged, edit, true)?,
+            )?;
+        }
         let (new, _) = rollback.install(
             staged,
             &path,
             &path.with_file_name(format!(".quality-{tag}.replaced")),
         )?;
+        remove(st, "_switching");
         record(st, k, &prior, new, tag, None);
         return Ok(json!({"changed":true}));
     }
@@ -1829,11 +1856,28 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             subtitles::recover_language(&path, &src, &current, &mut actual);
             subtitles::verify_extension(&path, &src, &current, &mut actual);
         }
+        let duration = current["duration"].as_f64().unwrap_or_default();
+        let updated = actual["duration"].as_f64().unwrap_or_default();
+        let edit = if automatic
+            && item.get("resumeCount").is_some()
+            && subtitles::needs_mapping(
+                &path,
+                &src,
+                duration,
+                updated,
+                item["resumePosition"].as_f64(),
+            ) {
+            let edit = timeline::compare(&path, &src, &current, &actual, item)?;
+            actual["_verifiedEdit"] = json!(true);
+            Some(edit)
+        } else {
+            None
+        };
         // Check the downloaded file before adding any previous tracks or fonts.
         safe(&current, &actual, &j, automatic)?;
-        Ok((src, checked, actual))
+        Ok((src, checked, actual, edit))
     };
-    let (src, checked, actual) = match verify() {
+    let (src, checked, actual, edit) = match verify() {
         Err(e) if automatic && !temporary(e) && identity(&path)? == prior => {
             work.seal(st)?;
             return Ok(rejected_video(st, k, e));
@@ -1847,7 +1891,12 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     verify_replacement(op, &j, &src, &checked)?;
     let tag = s(&j["tag"]);
     let backup = path.with_file_name(format!(".quality-{tag}.bak"));
-    let tmp = match subtitles::stage(&path, &src, &current, &actual, &j, automatic) {
+    let stage = if let Some(edit) = &edit {
+        edit.stage(&path, &src, &current, &actual, &j)
+    } else {
+        subtitles::stage(&path, &src, &current, &actual, &j, automatic)
+    };
+    let tmp = match stage {
         Err(e) if automatic && !temporary(e) && identity(&path)? == prior => {
             work.seal(st)?;
             return Ok(rejected_video(st, k, e));
@@ -1857,7 +1906,14 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     delivery::mark_movie(&show, tmp.as_file());
     let rollback = disk::UpgradeBackup::prepare(&path, &prior)?;
     work.install(st, || verify_replacement(op, &j, &src, &checked))?;
+    if let Some(edit) = &edit {
+        work.begin_switch(
+            st,
+            timeline::intent(item, &path, tag, &prior, &tmp, edit, false)?,
+        )?;
+    }
     let (new, saved) = rollback.install(tmp, &path, &backup)?;
+    remove(st, "_switching");
     cleanup::published(st, &j, library_kind, json!([&src, checked, &path, new]));
     let outcome = if automatic {
         finish(st, k, "已升级", true)
@@ -1865,6 +1921,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         json!({"changed":true})
     };
     record(st, k, &prior, new, tag, Some(&saved));
+    if edit.is_some() {
+        timeline::mark(st, k);
+    }
     Ok(outcome)
 }
 fn temporary(reason: &str) -> bool {
@@ -2033,7 +2092,7 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             } else {
                 operate(work, st, b)
             };
-            if outcome == Err(transaction::STALE) {
+            if outcome == Err(transaction::STALE) || st["_switching"].is_object() {
                 return outcome;
             }
             let original = if outcome.is_err() && st["_upgrades"][k].is_object() {

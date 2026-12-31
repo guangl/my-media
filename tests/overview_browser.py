@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from urllib.error import HTTPError
+from urllib.parse import parse_qs
 from urllib.request import Request, urlopen
 
 import psycopg
@@ -104,6 +105,93 @@ def playback(page, api, db, media):
     read(b)
     api("WatchState", {"action": "close", "session": b["session"]})
     print("failed task, diagnostics, CPU/RSS and playback 404/206 OK")
+
+
+def attention(page, address):
+    # Exercise the lazy overview and the real router without changing any queue.
+    work = dict(id="work", kind="anime", title="灯塔", typeName="番剧", enabled=True,
+                status="待补齐", progress="2 / 4 集", updated=1, image="")
+    state = dict(kinds=["anime"], live=True, preview=False, interval=10,
+                 items=[work, dict(work, id="other", title="远方", status="已完成")],
+                 events=[dict(at=1, text="灯塔 · 缺少第 3 集")], shows={}, jobs={},
+                 downloader=dict(connected=True), upgrades=[
+                     dict(title="星夜", state="下载超时", tag="result-1", at=1,
+                          progress=0, failed=True, version=dict(title="1080p")),
+                 ])
+    row = dict(kind="deep", status="failed", control=None, source="movie.mp4",
+               updated="2026-12-31T12:00:00Z", detail="解码异常", available=101)
+    queue = [row] + [dict(row, source=f"other-{i}.mp4", detail="画面异常", control=str(i))
+                     for i in range(100)]
+    requests = []
+    offline = True
+
+    def subscription(route):
+        requests.append("state")
+        assert route.request.post_data_json == {"compact": True}
+        if offline:
+            return route.fulfill(status=503, json={"detail": "服务不可用"})
+        route.fulfill(json=state)
+
+    def background(route):
+        assert route.request.method == "GET"
+        requests.append(route.request.url.split("?")[-1])
+        offset = int(parse_qs(requests[-1]).get("offset", ["0"])[0])
+        route.fulfill(json=dict(limits=[], recent=queue[offset:offset + 100]))
+
+    page.route("**/api/subscriptions/state", subscription)
+    page.route("**/manage/background?*", background)
+    page.goto(address)
+    toggle = page.get_by_text("订阅与任务排查", exact=True)
+    toggle.wait_for()
+    assert not requests
+    toggle.click()
+    panel = page.get_by_role("region", name="订阅与任务排查")
+    panel.get_by_text("无法读取订阅，请检查订阅服务。").wait_for()
+    deep = panel.get_by_role("link", name="深度检查 101")
+    deep.wait_for()
+    assert sorted(requests) == ["bucket=attention", "state"], requests
+    offline = False
+    panel.get_by_role("button", name="刷新排查结果").click()
+    flagged = panel.get_by_role("link", name="需要关注的作品 1")
+    flagged.wait_for()
+    page.route("**/manage/background?*", lambda route: route.fulfill(status=503), times=1)
+    panel.get_by_role("button", name="刷新排查结果").click()
+    panel.get_by_text("无法读取后台任务，请稍后重试。").wait_for()
+    flagged.wait_for()
+    assert "灯塔" not in panel.inner_text() and "movie.mp4" not in panel.inner_text()
+    for width in (390, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    flagged.click()
+    page.get_by_role("button", name="需要关注 1", pressed=True).wait_for()
+    assert "远方" not in page.get_by_role("region", name="作品订阅").inner_text()
+    page.get_by_role("button", name="清除筛选").click()
+    page.get_by_text("远方", exact=True).wait_for()
+    assert "focus" not in page.url
+    page.go_back()
+    deep.click()
+    page.get_by_role("button", name="需要处理 101", pressed=True).wait_for()
+    page.get_by_text("失败 · 解码异常").wait_for()
+    assert "kind=deep" in requests
+    page.go_back()
+    panel.get_by_role("link", name="画质升级历史失败 1").click()
+    history = page.get_by_role("button", name="历史失败 1", pressed=True)
+    history.wait_for()
+    page.reload()
+    history.wait_for()
+    page.get_by_role("button", name="清除筛选").click()
+    page.get_by_role("button", name="全部 2", pressed=True).wait_for()
+    assert "group" not in page.url
+    page.go_back()
+    panel.get_by_role("link", name="查看订阅运行记录").click()
+    page.get_by_text("灯塔 · 缺少第 3 集").wait_for()
+    page.go_back()
+    panel.wait_for()
+    toggle.click()
+    panel.wait_for(state="detached")
+    page.unroute("**/api/subscriptions/state", subscription)
+    page.unroute("**/manage/background?*", background)
+    print("lazy task overview, independent recovery and filtered navigation OK")
 
 
 def logs(page, db):
@@ -275,6 +363,7 @@ with (
             """)
             playback(page, api, db, media)
             logs(page, db)
+            attention(page, api.base)
             if save:
                 save()
             browser.close()

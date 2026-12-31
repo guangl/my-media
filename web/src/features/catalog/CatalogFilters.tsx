@@ -1,14 +1,20 @@
 import { useState } from "react";
-import { Button, Group, Menu, Select, Tooltip } from "@mantine/core";
-import { Ellipsis, RefreshCw } from "lucide-react";
+import { Button, Group, Menu, Modal, Select, Text, Tooltip } from "@mantine/core";
+import { Bookmark, Download, Ellipsis, ListFilter, RefreshCw, X } from "lucide-react";
+import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+import { InventoryExport } from "./inventory/InventoryExport";
+import { CriteriaDialog } from "./criteria/CriteriaDialog";
+import { updateCriterion } from "./criteria/model";
+import { SavedFilters } from "./savedFilters/SavedFilters";
 import { SearchField } from "../ui/SearchField";
 import type { useLibraryCatalog } from "./useLibraryCatalog";
 import type { useCatalogTable } from "./useCatalogTable";
 
 type Props = {
+  lib: Library;
+  selection: CatalogItem[];
   catalog: ReturnType<typeof useLibraryCatalog>;
   table: ReturnType<typeof useCatalogTable>;
-  work: boolean;
   local: boolean;
   scanTip: boolean;
   busy: boolean;
@@ -18,9 +24,10 @@ type Props = {
 };
 
 export function CatalogFilters({
+  lib,
+  selection,
   catalog,
   table,
-  work,
   local,
   scanTip,
   busy,
@@ -29,11 +36,18 @@ export function CatalogFilters({
   clearNotice,
 }: Props) {
   // Keep the draft local so typing never rebuilds the grid or changes a selection.
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(catalog.query);
+  const [exporting, setExporting] = useState(false);
+  const [criteriaOpen, showCriteria] = useState(false);
+  const [presetsOpen, showPresets] = useState(false);
   const {
     items,
     grouped,
+    active,
+    filters,
+    setFilters,
     captionChoices,
+    filterScope,
     caption,
     setCaption,
     missingOnly,
@@ -78,6 +92,7 @@ export function CatalogFilters({
           (captionChoices.length > 1 ? (
             <Select
               aria-label="中文字幕"
+              w="min(12.5rem, 50vw)"
               value={caption}
               data={[{ value: "", label: "全部字幕状态" }, ...captionChoices]}
               onChange={(next) => {
@@ -98,7 +113,19 @@ export function CatalogFilters({
               </Button>
             )
           ))}
-        <Group gap={6}>
+        {!local && (
+          <Button
+            type="button"
+            variant={active.length ? "light" : "default"}
+            leftSection={<ListFilter size={17} aria-hidden />}
+            aria-haspopup="dialog"
+            disabled={busy}
+            onClick={() => showCriteria(true)}
+          >
+            组合筛选
+          </Button>
+        )}
+        <Group gap={6} wrap="nowrap">
           <Button type="submit" variant="filled">
             查询
           </Button>
@@ -107,21 +134,29 @@ export function CatalogFilters({
               aria-label="排序方式"
               allowDeselect={false}
               value={sort}
-              data={[
-                ...(work ? [{ value: "episode_asc", label: "集数顺序" }] : []),
-                { value: "pinyin_asc", label: "名称 · 升序" },
-                { value: "pinyin_desc", label: "名称 · 降序" },
-                { value: "added_desc", label: "入库时间 · 最新" },
-                { value: "added_asc", label: "入库时间 · 最早" },
-                { value: "filmed_desc", label: "拍摄时间 · 最新" },
-                { value: "filmed_asc", label: "拍摄时间 · 最早" },
-              ]}
+              w="10.5rem"
+              data={filterScope.sorts}
               onChange={(next) => {
                 setOrder(next ?? "");
                 clearNotice();
               }}
             />
           )}
+          <Tooltip label="常用筛选" withArrow>
+            <Button
+              type="button"
+              variant="default"
+              aria-label="常用筛选"
+              aria-haspopup="dialog"
+              disabled={busy}
+              onClick={() => showPresets(true)}
+            >
+              <Bookmark size={18} aria-hidden />
+              <Text span inherit visibleFrom="sm" ml={6}>
+                常用筛选
+              </Text>
+            </Button>
+          </Tooltip>
           <Tooltip
             opened={scanTip}
             label={<span role="status">扫描已提交，可在概览页查看。</span>}
@@ -146,12 +181,99 @@ export function CatalogFilters({
                       {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
                     </Menu.Item>
                   )}
+                  <Menu.Item
+                    leftSection={<Download size={15} />}
+                    disabled={!items.length && !selection.length}
+                    onClick={() => setExporting(true)}
+                  >
+                    导出清单
+                  </Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </span>
           </Tooltip>
         </Group>
       </form>
+      {exporting && (
+        <InventoryExport
+          key={JSON.stringify(catalog.key)}
+          lib={lib}
+          pendingSearch={search.trim() !== catalog.query}
+          catalog={catalog}
+          selection={selection}
+          close={() => setExporting(false)}
+        />
+      )}
+      {active.length > 0 && (
+        <Group gap={6} mb="md" aria-label="已应用的组合筛选" role="group">
+          {active.map(({ key, label }) => (
+            <Button
+              key={key}
+              type="button"
+              variant="light"
+              aria-label={"移除条件“" + label + "”"}
+              rightSection={<X size={15} aria-hidden />}
+              onClick={() => {
+                reset();
+                setFilters(updateCriterion(filters, key, null));
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </Group>
+      )}
+      <Modal
+        title="组合筛选"
+        opened={criteriaOpen}
+        onClose={() => showCriteria(false)}
+        size="lg"
+        closeButtonProps={{ "aria-label": "关闭组合筛选" }}
+        centered
+      >
+        {criteriaOpen && (
+          <CriteriaDialog
+            initial={filters}
+            apply={(next) => {
+              reset();
+              setFilters(next);
+              showCriteria(false);
+            }}
+          />
+        )}
+      </Modal>
+      <Modal
+        title="常用筛选"
+        opened={presetsOpen}
+        onClose={() => showPresets(false)}
+        closeButtonProps={{ "aria-label": "关闭" }}
+        centered
+      >
+        {presetsOpen && (
+          <SavedFilters
+            key={filterScope.key}
+            scope={filterScope}
+            current={{
+              query: search.trim(),
+              caption,
+              missingOnly: grouped && missingOnly,
+              sort: grouped ? "" : sort,
+              criteria: active.length ? filters : undefined,
+            }}
+            draft={search.trim() !== catalog.query}
+            apply={(next) => {
+              reset();
+              setSearch(next.query);
+              setQuery(next.query);
+              setCaption(next.caption);
+              setFilters(next.criteria ?? {});
+              if (grouped) setMissingOnly(next.missingOnly);
+              else setOrder(next.sort);
+              showPresets(false);
+            }}
+          />
+        )}
+      </Modal>
       {!grouped && sort.startsWith("filmed_") && <p>没有拍摄日期时按发行日期或年份排序。</p>}
     </>
   );

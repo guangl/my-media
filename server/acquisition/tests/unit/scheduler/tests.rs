@@ -17,9 +17,13 @@ use crate::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    env,
     fs::{self, File},
     path::Path,
+    process::Command,
     sync::atomic::Ordering,
+    thread,
+    time::{Duration, Instant},
 };
 
 fn anime() -> Value {
@@ -322,6 +326,68 @@ fn advance_selects_a_single_archive_file_before_starting_or_verifying() {
 }
 
 #[test]
+fn completed_archive_is_verified_before_the_only_receipt_is_written() {
+    // The archive thread uses the default relative stage. Isolate its working
+    // directory without changing cwd or environment for parallel tests.
+    if env::var_os("MYMEDIA_TEST_ARCHIVE_CWD").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let name =
+            "scheduler::tests::completed_archive_is_verified_before_the_only_receipt_is_written";
+        let result = Command::new(env::current_exe().unwrap())
+            .current_dir(dir.path())
+            .env("MYMEDIA_TEST_ARCHIVE_CWD", "1")
+            .args(["--exact", name])
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && report.contains("1 passed"),
+            "{report} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    mounted(|app, base| {
+        let stage = env::current_dir().unwrap().join("downloads");
+        fs::create_dir(&stage).unwrap();
+        fs::write(stage.join(".media-subscriptions-root"), []).unwrap();
+        let qb = Qb::connect(1).unwrap();
+        let mut st = initial(&app);
+        let mut show = archive::show();
+        show["enabled"] = json!(true);
+        st["shows"]["s"] = show;
+        let data = b"test";
+        let source = stage.join("j/abc/Ocean.mp4");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, data).unwrap();
+        merge(
+            &mut st["jobs"]["j"],
+            json!({"url":"https://archive.org/download/abc/abc_archive.torrent","_file":{"path":"abc/Ocean.mp4","size":data.len(),"sha1":"a94a8fe5ccb19ba61c4c0873d391e987982fbbd3"}}),
+        );
+        probe_stub(base);
+        with_env(
+            &[
+                ("STAGE", stage.to_str().unwrap()),
+                ("TEST_MEDIA_PATH", base.to_str().unwrap()),
+            ],
+            || {
+                advance(&app, &qb, &mut st, "j", &[completed()]).unwrap();
+                assert_eq!(st["jobs"]["j"]["state"], "核验文件");
+                assert!(st["history"]["s"]["1"].is_null());
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while st["jobs"]["j"]["state"] == "核验文件" {
+                    assert!(Instant::now() < deadline);
+                    thread::sleep(Duration::from_millis(5));
+                    advance(&app, &qb, &mut st, "j", &[completed()]).unwrap();
+                }
+                assert_eq!(st["jobs"]["j"]["state"], "完成");
+                assert_eq!(fs::read(s(&st["history"]["s"]["1"]["path"])).unwrap(), data);
+            },
+        );
+    });
+}
+
+#[test]
 fn tries_public_archive_only_when_seeded_primary_results_are_unavailable() {
     mounted(|app, _| {
         let mut st = app.read();
@@ -433,6 +499,14 @@ fn considers_season_packs_only_for_verified_whole_unoccupied_seasons() {
                 "skip" => show["skip"] = json!([1]),
                 "excluded" => show["_exclude"] = json!([HASH]),
                 _ => {}
+            }
+            if mode == "all" {
+                let disabled = season_results(mode, || {
+                    with_env(&[("VIDEO_SEASON_PACKS", "0")], || {
+                        review(&app, &st, "s", &show).unwrap()
+                    })
+                });
+                assert!(disabled.picks.is_empty());
             }
             let r = season_results(mode, || review(&app, &st, "s", &show).unwrap());
             assert_eq!(!r.picks.is_empty(), mode == "all", "{mode} {:?}", r.info);
@@ -1914,4 +1988,78 @@ fn prefers_translatable_tracks_over_raw_at_equal_resolution() {
     assert!(super::priority(&chinese, true) > super::priority(&foreign, true));
     assert!(super::priority(&foreign, true) > super::priority(&raw, true));
     assert!(super::priority(&raw, false) > super::priority(&foreign, false));
+}
+
+#[test]
+fn repeated_delivery_after_restart_does_not_repeat_the_notification() {
+    with_env(&[("WEBHOOK", "http://localhost.invalid")], || {
+        let mut st = json!({"shows":{"a":{"title":"海岸","notify":true}},"events":[],"outbox":[],"notes":{}});
+        let mut legacy = st.clone();
+        super::record_receipt(&mut legacy, "a", 6, json!({"device":1}));
+        super::record_receipt(&mut legacy, "a", 8, json!({"identity":[7,8,9]}));
+        assert_eq!(legacy["history"]["a"]["6"]["device"], 1);
+        let receipt = json!({"path":"S02E07","url":"fixture","device":1,"identity":[7,8,9]});
+        super::record_receipt(&mut st, "a", 7, receipt.clone());
+        st["notes"] = json!({});
+        st["events"][0]["at"] = json!(0);
+        super::record_receipt(&mut st, "a", 7, receipt);
+        assert_eq!(st["events"].as_array().unwrap().len(), 1);
+        assert_eq!(st["outbox"].as_array().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn ani_rss_handoff_uses_the_same_gap_and_never_dispatches_with_a_pending_transfer() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = service(&temp, true, false);
+    let mut st = app.read();
+    let mut show = anime();
+    show["total"] = json!(12);
+    st["inventory"]["Show/1"] = json!([
+        "Show S01E01.mkv",
+        "Show S01E02.mkv",
+        "Show S01E03.mkv",
+        "Show S01E04.mkv",
+        "Show S01E05.mkv",
+        "Show S01E06.mkv",
+        "Show S01E08.mkv",
+        "Show S00E07.mkv",
+        "Show S02E07.mkv"
+    ]);
+    st["status"]["s"] = json!({"aired":[1,2,3,4,5,6,7,8]});
+    let feed = rss(&[
+        (7, "[A] Show 07 1080p", HASH),
+        (7, "[B] Show 07 1080p", HASH),
+        (8, "Show 08", SECOND),
+    ]);
+    let feed = feed.replace(
+        "<item>",
+        "<item><pubDate>Mon, 16 Jan 2023 12:00:00 +0000</pubDate>",
+    );
+    with_http(
+        move |_| raw(feed.clone()),
+        || {
+            let r = review(&app, &st, "s", &show).unwrap();
+            assert_eq!(r.info["decisions"][0]["at"], 1673870400);
+            assert_eq!(r.info["gaps"], json!([7]));
+            assert_eq!(r.picks.keys().copied().collect::<Vec<_>>(), [7]);
+            for state in [
+                "提交中",
+                "等待下载器确认",
+                "stoppedDL",
+                "downloading",
+                "核验文件",
+            ] {
+                st["jobs"]["owner"] =
+                    json!({"key":"s","tag":"owner","n":7,"state":state,"_expected":HASH});
+                assert!(review(&app, &st, "s", &show).unwrap().picks.is_empty());
+            }
+            st["jobs"] = json!({});
+            st["inventory"]["Show/1"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("Show S01E07.mkv"));
+            assert!(review(&app, &st, "s", &show).unwrap().picks.is_empty());
+        },
+    );
 }

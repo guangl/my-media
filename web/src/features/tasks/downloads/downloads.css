@@ -84,9 +84,50 @@
   font-size: 14px;
   color: var(--muted);
 }
+.downloadScope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.downloadCriteria,
+#downloadOptions,
+.downloadReasons {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.downloadReasons {
+  display: grid;
+  gap: 8px;
+}
+.downloadSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 14px;
+}
+.downloadSummary {
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.downloadSummary [data-stalled="true"] {
+  color: var(--amber);
+}
+.downloadSummary strong {
+  color: var(--ink);
+}
+.downloadOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 12px;
+}
 .downloadFilters {
   display: grid;
-  grid-template-columns: 1fr 190px clamp(200px, 22cqi, 270px);
+  grid-template-columns: 1.3fr 1.1fr 1fr 1.1fr 1fr 1.6fr;
   align-items: center;
   gap: 12px;
 }
@@ -119,10 +160,12 @@
   color: var(--accent);
   font-weight: 600;
 }
-.downloadFilters .downloadGroupPicker {
+.downloadScope .downloadGroupPicker,
+.downloadReasons .downloadReasonPicker {
   display: none;
 }
-.downloadFilters .downloadStatePicker input {
+.downloadScope input,
+.downloadFilters input {
   text-overflow: ellipsis;
 }
 @media (pointer: fine) {
@@ -139,16 +182,29 @@
     gap: 16px;
   }
   .downloadFilters {
-    grid-template-columns: minmax(130px, 160px) minmax(170px, 210px) minmax(180px, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .downloadFilters .downloadStates {
+}
+@container (max-width: 760px) {
+  .downloadScope .downloadStates {
     display: none;
   }
-  .downloadFilters .downloadGroupPicker {
+  .downloadScope .downloadGroupPicker {
     display: block;
+    width: 148px;
   }
 }
 @container (max-width: 540px) {
+  .downloadReasons .filterChips,
+  .downloadScope .mantine-Button-section {
+    display: none;
+  }
+  .downloadReasons .downloadReasonPicker {
+    display: block;
+  }
+  .downloadScope .downloadGroupPicker {
+    width: 132px;
+  }
   .downloadPanel .queueHeader {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -188,14 +244,11 @@
     grid-template-columns: 1fr 1fr 1.4fr 1fr;
   }
   .downloadFilters {
-    grid-template-columns: 2fr 3fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
   }
-  .downloadFilters .searchField {
-    grid-column: 1 / -1;
-  }
 }
-@container (max-width: 292px) {
+@container (max-width: 250px) {
   .downloadFilters {
     grid-template-columns: minmax(0, 1fr);
   }

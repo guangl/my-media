@@ -111,7 +111,7 @@ class CoverageTests(unittest.TestCase):
             partial = json.loads((root / "duplicates.json").read_text())
             for suite in (
                 "browser", "overview-browser", "captions", "subtitles", "segments",
-                "journeys-edit", "journeys-library", "journeys-settings",
+                "journeys-edit", "journeys-library", "journeys-settings", "journeys-viewing",
                 "versions", "movie-sets", "m2", "catalog-works", "catalog-10000", "catalog-100000",
             ):
                 (root / f"{suite}.json").write_text(json.dumps(partial))

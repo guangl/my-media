@@ -40,7 +40,7 @@ fn transfer_timing_rejects_missing_streams_and_falls_back_for_empty_lists() {
 #[test]
 fn transfer_remux_keeps_verified_extension_and_original_subtitles() {
     let dir = tempdir().unwrap();
-    let base = dir.path();
+    let base = &dir.path().canonicalize().unwrap();
     let old = base.join("old.mkv");
     let src = base.join("source.mkv");
     fs::write(&old, b"old").unwrap();

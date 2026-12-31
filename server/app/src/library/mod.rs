@@ -58,6 +58,10 @@ pub fn local_only(kind: &str) -> bool {
     metadata_providers::refresh::scan::local_only(kind)
 }
 
+pub(crate) fn non_video_enabled() -> bool {
+    std::env::var("MYMEDIA_NON_VIDEO").as_deref() == Ok("1")
+}
+
 pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     if r.name.trim().is_empty()
         || r.name.len() > 160
@@ -71,7 +75,7 @@ pub async fn create(db: &db::Db, r: CreateLibraryRequest) -> Result<String> {
     {
         return Err(invalid("请检查媒体库名称、类型和语言"));
     }
-    if local_only(&r.kind) && std::env::var("MYMEDIA_NON_VIDEO").as_deref() != Ok("1") {
+    if local_only(&r.kind) && !non_video_enabled() {
         return Err(invalid("当前仅开放电影、电视剧、番剧和纪录片建库"));
     }
     let naming = library_template(&r.kind);
