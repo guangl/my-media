@@ -8,6 +8,7 @@ from .harness import Scenario
 
 def catalog_filters(ui: Scenario):
     scan_rules(ui)
+    saved_filters(ui)
     page = ui.page
     props = dict(lib=library, files=True, season="")
     rows = [
@@ -88,6 +89,93 @@ def catalog_filters(ui: Scenario):
             expect(page.get_by_role("alert").filter(has_text="媒体目录离线")).to_be_visible()
         else:
             page.wait_for_function("requests.filter(([k])=>k==='catalog').length>=2")
+
+
+def saved_filters(ui: Scenario):
+    page = ui.page
+    props = dict(lib=library, files=True, season="")
+    rpc = dict(catalog=dict(items=[item]), scanRules=dict())
+    http = {"/manage/catalog-filters/a": [dict(caption="track"), dict(caption="hard")]}
+    initial = dict(query="  银河  ", caption="track", sort="added_desc", missingOnly=True)
+    ui.mount("LibraryView", dict(props, initialFilters=initial), rpc, http)
+    search = page.get_by_role("textbox", name="查找", exact=True)
+    expect(search).to_have_value("银河")
+    assert ui.calls("catalog")[0]["criteria"] == [dict(key="chinese", value="track")]
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True)
+
+    open_views = button("常用筛选")
+    dialog = page.get_by_role("dialog", name="常用筛选")
+    name = dialog.get_by_label("筛选名称")
+    search.fill("  星河  ")
+    open_views.click()
+    expect(dialog).to_contain_text("“星河” · 可切换中文 · 入库时间 · 最新")
+    name.fill(" ")
+    expect(button("保存并应用")).to_be_disabled()
+    name.fill("  观影  ")
+    name.press("Enter")
+    expect(dialog).not_to_be_visible()
+    expect(search).to_have_value("星河")
+    open_views.click()
+    name.fill("观影")
+    button("更新并应用").click()
+
+    # Saved file filters never bleed into the grouped work list.
+    ui.reload()
+    ui.mount("LibraryView", dict(props, files=False, initialFilters=initial), rpc, http)
+    request = ui.calls("catalog")[0]
+    assert request["criteria"] == [dict(key="gaps", value="yes"), dict(key="chinese", value="track")]
+    assert request["sort"] == ""
+    open_views.click()
+    expect(dialog).to_contain_text("已保存 · 0")
+    expect(dialog).to_contain_text("“银河” · 缺集 · 可切换中文")
+    button("关闭").click()
+
+    ui.mount("LibraryView", props, rpc, http)
+    selected = page.locator('[data-item-id="a"] input[type=checkbox]')
+    selected.check()
+    open_views.click()
+    button("应用筛选 观影").click()
+    expect(search).to_have_value("星河")
+    expect(selected).not_to_be_checked()
+    request = ui.calls("catalog")[-1]
+    assert request["query"] == "星河" and request["sort"] == "added_desc"
+    assert request["criteria"] == [dict(key="chinese", value="track")]
+    open_views.click()
+    button("删除筛选 观影").click()
+    button("取消").click()
+    button("删除筛选 观影").click()
+    button("确认删除筛选 观影").click()
+    expect(dialog).to_contain_text("已保存 · 0")
+    button("重置筛选").click()
+    expect(search).to_have_value("")
+    expect(page.get_by_role("combobox", name="排序方式")).to_have_value("名称 · 升序")
+
+    # When a browser refuses writes, keep the dialog and its draft open for retry.
+    page.evaluate("""() => { Storage.prototype.setItem = () => { throw new Error('quota'); }; }""")
+    open_views.click()
+    name.fill("未保存")
+    button("保存并应用").click()
+    expect(dialog.get_by_role("alert")).to_contain_text("无法读写常用筛选")
+    expect(name).to_have_value("未保存")
+    ui.reload()
+
+    # Blocking local storage must not prevent a normal search or resetting filters.
+    page.evaluate("""() => {
+        const get = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+            if (key.startsWith("mymedia:catalog-views:")) throw new Error("blocked")
+            return get.call(this, key);
+        }
+    }""")
+    ui.mount("LibraryView", dict(props, initialFilters=initial), rpc, http)
+    open_views.click()
+    expect(dialog.get_by_role("alert")).to_contain_text("无法读写常用筛选")
+    expect(name).to_have_count(0)
+    button("重置筛选").click()
+    expect(search).to_have_value("")
+    ui.reload()
 
 
 def scan_rules(ui: Scenario):

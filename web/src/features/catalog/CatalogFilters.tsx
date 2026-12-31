@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Button, Group, Menu, Select, Tooltip } from "@mantine/core";
 import { Ellipsis, RefreshCw } from "lucide-react";
+import { catalogFilters, fileSortOptions } from "./views/filters";
+import { SavedFilters } from "./views/SavedFilters";
 import { SearchField } from "../ui/SearchField";
 import type { useLibraryCatalog } from "./useLibraryCatalog";
 import type { useCatalogTable } from "./useCatalogTable";
@@ -29,7 +31,8 @@ export function CatalogFilters({
   clearNotice,
 }: Props) {
   // Keep the draft local so typing never rebuilds the grid or changes a selection.
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(catalog.query);
+  const [viewsOpen, setViewsOpen] = useState(false);
   const {
     items,
     grouped,
@@ -105,16 +108,12 @@ export function CatalogFilters({
           {!grouped && (
             <Select
               aria-label="排序方式"
+              w="clamp(154px, 38vw, 202px)"
               allowDeselect={false}
               value={sort}
               data={[
                 ...(work ? [{ value: "episode_asc", label: "集数顺序" }] : []),
-                { value: "pinyin_asc", label: "名称 · 升序" },
-                { value: "pinyin_desc", label: "名称 · 降序" },
-                { value: "added_desc", label: "入库时间 · 最新" },
-                { value: "added_asc", label: "入库时间 · 最早" },
-                { value: "filmed_desc", label: "拍摄时间 · 最新" },
-                { value: "filmed_asc", label: "拍摄时间 · 最早" },
+                ...fileSortOptions,
               ]}
               onChange={(next) => {
                 setOrder(next ?? "");
@@ -122,36 +121,66 @@ export function CatalogFilters({
               }}
             />
           )}
-          <Tooltip
-            opened={scanTip}
-            label={<span role="status">扫描已提交，可在概览页查看。</span>}
-            withArrow
-          >
-            <span>
-              <Menu position="bottom-end">
-                <Menu.Target>
-                  <Button variant="default" aria-label="更多操作">
-                    <Ellipsis size={18} />
-                  </Button>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Item leftSection={<RefreshCw size={15} />} disabled={busy} onClick={rescan}>
-                    重新扫描
-                  </Menu.Item>
-                  {!grouped && (
+          <Group gap={6} wrap="nowrap">
+            {!work && (
+              <Button type="button" variant="default" onClick={() => setViewsOpen(true)}>
+                常用筛选
+              </Button>
+            )}
+            <Tooltip
+              opened={scanTip}
+              label={<span role="status">扫描已提交，可在概览页查看。</span>}
+              withArrow
+            >
+              <span>
+                <Menu position="bottom-end">
+                  <Menu.Target>
+                    <Button variant="default" aria-label="更多操作">
+                      <Ellipsis size={18} />
+                    </Button>
+                  </Menu.Target>
+                  <Menu.Dropdown>
                     <Menu.Item
-                      disabled={!items.length}
-                      onClick={() => table.toggleAllPageRowsSelected()}
+                      leftSection={<RefreshCw size={15} />}
+                      disabled={busy}
+                      onClick={rescan}
                     >
-                      {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
+                      重新扫描
                     </Menu.Item>
-                  )}
-                </Menu.Dropdown>
-              </Menu>
-            </span>
-          </Tooltip>
+                    {!grouped && (
+                      <Menu.Item
+                        disabled={!items.length}
+                        onClick={() => table.toggleAllPageRowsSelected()}
+                      >
+                        {table.getIsAllPageRowsSelected() ? "取消全选" : "选择已加载"}
+                      </Menu.Item>
+                    )}
+                  </Menu.Dropdown>
+                </Menu>
+              </span>
+            </Tooltip>
+          </Group>
         </Group>
       </form>
+      {!work && (
+        <SavedFilters
+          opened={viewsOpen}
+          close={() => setViewsOpen(false)}
+          libraryId={catalog.libraryId}
+          grouped={grouped}
+          local={local}
+          current={catalogFilters({ query: search, caption, missingOnly, sort }, grouped, local)}
+          apply={(filters) => {
+            reset();
+            setSearch(filters.query);
+            setQuery(filters.query);
+            setMissingOnly(filters.missingOnly);
+            setCaption(filters.caption);
+            setOrder(filters.sort);
+            setViewsOpen(false);
+          }}
+        />
+      )}
       {!grouped && sort.startsWith("filmed_") && <p>没有拍摄日期时按发行日期或年份排序。</p>}
     </>
   );

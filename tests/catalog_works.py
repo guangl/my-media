@@ -1,4 +1,5 @@
 """Check work pagination, alternate files and numeric episode ordering."""
+import csv
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -189,6 +190,24 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             still = "/images/tmdb/w500/episode.jpg"
             page.route("**" + still, lambda route: route.fulfill(
                 content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="500" height="281"/>'))
+            # Summary counts episodes, while the catalog lists the owning work.
+            page.goto(api.base)
+            page.get_by_text("运行统计与数据库升级记录", exact=True).click()
+            page.get_by_role("link", name="缺 1 集", exact=True).click()
+            page.get_by_text("缺 S02E03", exact=True).wait_for()
+            assert page.locator(".workCard").count() == 1
+            page.get_by_role("button", name="分集核对", exact=True).click()
+            page.get_by_text("S02E03", exact=True).wait_for()
+            with page.expect_download() as download:
+                page.get_by_role("button", name="导出缺集 CSV").click()
+            with download.value.path().open(encoding="utf-8-sig", newline="") as data:
+                header, gap = csv.reader(data)
+                assert dict(zip(header, gap))["季集"] == "S02E03" and gap[0] == "番剧"
+            page.get_by_role("button", name="关闭分集核对").click()
+            page.get_by_role("link", name="按文件查看").click()
+            page.get_by_role("combobox", name="排序方式").wait_for()
+            page.get_by_role("link", name="按作品查看").click()
+            page.get_by_role("combobox", name="作品范围").wait_for()
             page.goto(api.base + "/options?library=" + lib)
             page.wait_for_url("**/catalog?library=" + lib)
             cards = page.locator(".workCard")
@@ -317,6 +336,13 @@ with psycopg.connect(url, autocommit=True) as db, TemporaryDirectory() as tmp:
             page.get_by_role("button",name="保存命名模板").click()
             page.get_by_text("命名模板已保存").wait_for()
             assert "Season {season}" in api("ListLibraries")["libraries"][0]["naming"]
+            db.execute("""UPDATE mymedia.catalog SET probe_present=true, probe_caption_review='missing'
+                       WHERE id=%s""", (episode_id,))
+            page.goto(api.base)
+            page.get_by_text("运行统计与数据库升级记录", exact=True).click()
+            page.get_by_role("link", name="缺中文字幕 1 个文件").click()
+            page.locator(f'[data-item-id="{episode_id}"]').wait_for()
+            assert page.locator("[data-item-id]").count() == 1
             if save:
                 save()
             browser.close()

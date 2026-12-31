@@ -430,10 +430,6 @@ body .mantine-Drawer-close {
   min-width: 44px;
   min-height: 44px;
 }
-.libraryPicker {
-  width: min(340px, 100%);
-  margin-bottom: 16px;
-}
 .results {
   padding: 0;
   background: none;

@@ -8,6 +8,7 @@ export const Route = createFileRoute("/catalog")({
   ): {
     library?: string;
     files?: string | undefined;
+    review?: "gaps" | "captions";
     work?: string | undefined;
     season?: string | undefined;
     item?: string | undefined;
@@ -16,6 +17,7 @@ export const Route = createFileRoute("/catalog")({
       ? {
           files: String(v.files) === "1" ? "1" : undefined,
           library: v.library,
+          review: v.review === "gaps" || v.review === "captions" ? v.review : undefined,
           work:
             typeof v.work === "string" && v.work.startsWith(v.library + "/") ? v.work : undefined,
           season: /^\d{1,5}$/.test(String(v.season)) ? String(v.season) : undefined,
@@ -25,11 +27,18 @@ export const Route = createFileRoute("/catalog")({
 });
 
 function CatalogRoute() {
-  const { library: lib, files, item, work, season } = Route.useSearch();
+  const { library: lib, files, item, work, season, review } = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
     <Catalog
       files={!!files}
+      initialFilters={
+        review === "captions"
+          ? { caption: "no" }
+          : review === "gaps"
+            ? { missingOnly: true }
+            : undefined
+      }
       item={item}
       work={work}
       season={season ?? ""}
@@ -37,7 +46,7 @@ function CatalogRoute() {
         void navigate({
           replace: true,
           resetScroll: false,
-          search: { library, files, work, season: season || undefined, item },
+          search: { library, files, review, work, season: season || undefined, item },
         })
       }
       lib={lib}

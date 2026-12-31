@@ -1,7 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Select } from "@mantine/core";
+import { Group, Select } from "@mantine/core";
 import { api } from "../../api/client";
+import { EpisodeReport } from "../episodes/EpisodeReport";
+import { isEpisodic } from "../libraries/options";
+import type { CatalogFilterValues } from "./views/filters";
 import { Notice } from "../ui/Notice";
 import { catalogWorkKey } from "./Works";
 import type { CatalogPosition } from "./useCatalogSelection";
@@ -14,6 +17,7 @@ export function Catalog({
   files,
   lib,
   item,
+  initialFilters,
   onLibraryChange,
 }: {
   work: string | undefined;
@@ -22,6 +26,7 @@ export function Catalog({
   files: boolean;
   lib?: string;
   item?: string | undefined;
+  initialFilters?: Partial<CatalogFilterValues>;
   onLibraryChange: (value: string) => void;
 }) {
   const libs = useQuery({ queryKey: ["libraries"], queryFn: () => api.listLibraries({}) });
@@ -63,13 +68,26 @@ export function Catalog({
       </div>
       {selected ? (
         <>
-          <Select
-            className="libraryPicker"
-            aria-label="当前媒体库"
-            data={list.map((l) => ({ value: l.id, label: l.name + " · " + l.language }))}
-            value={selected.id}
-            onChange={(next) => onLibraryChange(next ?? "")}
-          />
+          <Group gap="sm" mb="md">
+            <Select
+              w="min(340px, 100%)"
+              aria-label="当前媒体库"
+              data={list.map((l) => ({ value: l.id, label: l.name + " · " + l.language }))}
+              value={selected.id}
+              onChange={(next) => onLibraryChange(next ?? "")}
+            />
+            {isEpisodic(selected.kind) && !work && (
+              <>
+                <EpisodeReport key={selected.id} library={selected} />
+                <Link
+                  to="/catalog"
+                  search={{ library: selected.id, files: files ? undefined : "1" }}
+                >
+                  {files ? "按作品查看" : "按文件查看"}
+                </Link>
+              </>
+            )}
+          </Group>
           {(item && target.isPending) || (work && series.isPending) ? (
             <Notice>正在加载条目…</Notice>
           ) : (
@@ -77,7 +95,8 @@ export function Catalog({
               {item && !initial && <Notice kind="warning">当前条目已不可用。</Notice>}
               <LibraryView
                 files={files}
-                key={String(files) + selected.id}
+                key={JSON.stringify([files, selected.id, initialFilters])}
+                initialFilters={lib === selected.id ? initialFilters : undefined}
                 work={series.data ?? undefined}
                 season={season}
                 position={position}

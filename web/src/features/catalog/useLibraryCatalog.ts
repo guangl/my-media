@@ -3,6 +3,9 @@ import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { readJson } from "../../api/management";
 import type { CatalogItem, Library } from "../../gen/mymedia/v1/system_pb";
+import { isEpisodic, localOnly } from "../libraries/options";
+import { captionOptions, catalogFilters } from "./views/filters";
+import type { CatalogFilterValues } from "./views/filters";
 import { mergeCatalogPages } from "./catalogRowsState";
 
 const emptyPage: CatalogItem[] = [];
@@ -12,14 +15,16 @@ export function useLibraryCatalog(
   work: CatalogItem | undefined,
   season: string,
   files: boolean,
+  initialFilters: Partial<CatalogFilterValues> = {},
 ) {
-  const [query, setQuery] = useState("");
-  const [caption, setCaption] = useState("");
-  const [missingOnly, setMissingOnly] = useState(false);
-  const episodic = ["anime", "series", "documentary"].includes(lib.kind);
+  const episodic = isEpisodic(lib.kind);
   const view = episodic && !files ? "works" : "files";
   const grouped = view === "works" && !work;
-  const [order, setOrder] = useState("");
+  const initial = catalogFilters(work ? {} : initialFilters, grouped, localOnly(lib.kind));
+  const [query, setQuery] = useState(initial.query);
+  const [caption, setCaption] = useState(initial.caption);
+  const [missingOnly, setMissingOnly] = useState(initial.missingOnly);
+  const [order, setOrder] = useState(work ? "" : initial.sort);
   const sort = order || (work ? "episode_asc" : "pinyin_asc");
   const key = [lib.id, view, work?.workKey, season, grouped && missingOnly, query, sort, caption];
   const data = useInfiniteQuery({
@@ -65,12 +70,7 @@ export function useLibraryCatalog(
     },
   });
   const available = options.data;
-  const captionChoices = [
-    { value: "track", label: "可切换中文" },
-    { value: "hard", label: "仅中文硬字幕" },
-    { value: "no", label: "缺中文字幕" },
-    { value: "unknown", label: "尚未检出中文" },
-  ].filter(
+  const captionChoices = captionOptions.filter(
     ({ value }) =>
       value === caption ||
       options.isError ||
@@ -82,6 +82,7 @@ export function useLibraryCatalog(
     [data.data, grouped],
   );
   return {
+    libraryId: lib.id,
     items,
     view,
     grouped,

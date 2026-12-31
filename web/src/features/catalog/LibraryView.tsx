@@ -1,5 +1,6 @@
 import { EmptyState } from "../ui/EmptyState";
 import { postJson } from "../../api/management";
+import type { CatalogFilterValues } from "./views/filters";
 import { CatalogFilters } from "./CatalogFilters";
 import { useCatalogSelection } from "./useCatalogSelection";
 import type { CatalogPosition } from "./useCatalogSelection";
@@ -32,6 +33,7 @@ export function LibraryView({
   files,
   lib,
   initial,
+  initialFilters,
 }: {
   work: CatalogItem | undefined;
   season: string;
@@ -39,9 +41,10 @@ export function LibraryView({
   files: boolean;
   lib: Library;
   initial?: CatalogItem | undefined;
+  initialFilters?: Partial<CatalogFilterValues>;
 }) {
   const client = useQueryClient();
-  const catalog = useLibraryCatalog(lib, work, season, files);
+  const catalog = useLibraryCatalog(lib, work, season, files, initialFilters);
   const { items, view, grouped, first, data, key, setOrder } = catalog;
   const {
     opened,
