@@ -21,7 +21,13 @@ extension PlayerScreen {
     locked || visible || dragging || keepControls || player.info == nil
   }
 
-  @ViewBuilder func phoneControls(showBars: Bool) -> some View {
+  func phoneControls(showBars: Bool) -> some View {
+    phoneControls(showBars: showBars) { skipAction }
+  }
+
+  @ViewBuilder func phoneControls<Control: View>(
+    showBars: Bool, @ViewBuilder skipControl: @escaping () -> Control
+  ) -> some View {
     if !playerPanelPresented && !player.temporary {
       GeometryReader { proxy in
         let inset = PhoneHeaderLayout.margin
@@ -60,7 +66,7 @@ extension PlayerScreen {
               .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
           } else if player.info != nil {
             // Reserve the transport row even when the controls fade out.
-            skipAction
+            skipControl()
               .padding(.trailing, 20)
               .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
               .offset(y: proxy.size.width < 600 ? 72 : 0)

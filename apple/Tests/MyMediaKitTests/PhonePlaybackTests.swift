@@ -13,6 +13,32 @@ import Testing
 #endif
 
 #if os(iOS)
+  // ImageRenderer can omit the entire glass layer, including its label.
+  // Capture the mounted controls at one pixel per point for the bounds checks.
+  @MainActor private func controlSnapshot(
+    _ screen: PlayerScreen, shown: Bool, size: CGSize
+  ) -> UIImage {
+    // The layer retains the glyphs but omits the glass backdrop. Trace the
+    // real button frame so labels of different lengths share the same target.
+    let content = screen.phoneControls(showBars: shown) {
+      screen.skipAction.border(.white)
+    }.frame(width: size.width, height: size.height).background(.black)
+    let host = UIHostingController(rootView: content)
+    host.safeAreaRegions = []
+    let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+    window.rootViewController = host
+    window.isHidden = false
+    defer { window.isHidden = true }
+    window.layoutIfNeeded()
+    host.view.layoutIfNeeded()
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.preferredRange = .standard
+    return UIGraphicsImageRenderer(size: size, format: format).image { context in
+      host.view.layer.render(in: context.cgContext)
+    }
+  }
+
   @Test @MainActor func onlyMarkedSkipsAndUndoAppearWhenPlaybackBarsToggle() throws {
     let client = PlaybackClient(address: "file:///test")
     let model = PlayerModel(client: client, downloads: nil)
@@ -26,9 +52,7 @@ import Testing
       var target: CGRect?
       for shown in [false, true] {
         func render(_ name: String) throws -> CGImage {
-          let content = screen.phoneControls(showBars: shown)
-            .frame(width: size.width, height: size.height).background(.black)
-          let image = try #require(ImageRenderer(content: content).uiImage)
+          let image = controlSnapshot(screen, shown: shown, size: size)
           let file = "\(name)-\(Int(size.width))-\(shown).png"
           Attachment.record(try #require(image.pngData()), named: file)
           return try #require(image.cgImage)
@@ -54,9 +78,12 @@ import Testing
         model.jumpOrigin = 0
         let undoJump = try render("undo-jump")
         #expect(try changedControlBounds(from: undo, to: undoJump).isNull)
+        #expect(try !changedControlBounds(from: skip, to: undo).isNull)
         for image in [skip, undo, undoJump] {
           let bounds = try changedControlBounds(from: empty, to: image)
-          #expect(bounds.width > 80 && bounds.height < 60 && bounds.minX > size.width / 2)
+          #expect(
+            bounds.width > 80 && bounds.height < 60 && bounds.minX > size.width / 2,
+            "Changed bounds: \(bounds)")
           target = target ?? bounds
           #expect(bounds == target)
         }
