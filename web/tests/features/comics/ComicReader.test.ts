@@ -13,6 +13,7 @@ function render(index: number, total: number) {
     total,
     index,
     onIndexChange: () => {},
+    report: () => {},
     source: "/api/local-media/volume/1/pages/",
   });
   const html = renderToStaticMarkup(createElement(MantineProvider, { children }));

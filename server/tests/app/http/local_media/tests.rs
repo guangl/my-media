@@ -1,4 +1,4 @@
-use super::{Indexed, book, capabilities, stream_audio};
+use super::{Indexed, book, capabilities, progress::Update, stream_audio};
 use crate::{infrastructure::db::Database, library, media};
 use axum::{
     body::{Body, to_bytes},
@@ -89,7 +89,7 @@ async fn reports_the_creation_gate_and_rejects_invalid_requests_before_database_
     );
     let db = Arc::new(Database::default());
     assert!(matches!(
-        Indexed::load(&db, "/tmp/book.txt", 1, "novel", 0).await,
+        Indexed::load(&db, "/tmp/book.txt", 1, Some("novel"), 0).await,
         Err(StatusCode::BAD_REQUEST)
     ));
     assert_eq!(
@@ -97,5 +97,20 @@ async fn reports_the_creation_gate_and_rejects_invalid_requests_before_database_
             .await
             .unwrap_err(),
         StatusCode::NOT_FOUND
+    );
+}
+
+#[test]
+fn accepts_named_progress_fields_only_once() {
+    for invalid in [
+        r#"[0,0,0,0]"#,
+        r#"{"index":1,"version":1,"positionMs":0,"fraction":0,"extra":0}"#,
+        r#"{"index":1,"version":1,"positionMs":0,"fraction":0,"index":2}"#,
+    ] {
+        assert!(serde_json::from_str::<Update>(invalid).is_err());
+    }
+    assert!(
+        serde_json::from_str::<Update>(r#"{"index":1,"version":1,"positionMs":0,"fraction":0.5}"#)
+            .is_ok()
     );
 }

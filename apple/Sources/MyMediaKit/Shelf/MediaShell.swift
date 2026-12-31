@@ -215,6 +215,7 @@ public struct MediaShell: View {
         let replaying = !ProgressJournal.shared.pending(client.address).isEmpty
         await ProgressJournal.shared.flush(client)
         await OfflineMarks.shared.flush(client)
+        await LocalProgressJournal.shared.flush(client.address)
         if !store.pending.isEmpty { await store.sync() }
         if ContinuousClock.now >= nextRefresh || replaying {
           try? await DownloadStore.shared?.refreshPositions(client.address, fetch: client.clips)
@@ -337,7 +338,7 @@ extension MediaShell {
         if !libraries.isEmpty {
           Section {
             ForEach(libraries, id: \.id) { lib in
-              entry(.collection(lib.id), lib.name, lib.kind == "movie" ? "film" : "tv")
+              entry(.collection(lib.id), lib.name, LocalMediaIcon.sidebar(lib.kind))
             }
           } header: {
             Text("资料库").foregroundStyle(sidebarInk.opacity(0.65))

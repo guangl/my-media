@@ -53,11 +53,11 @@ struct Thumbnail: View {
               image.resizable().aspectRatio(contentMode: fill ? .fill : .fit)
             }
           } else {
-            Image(systemName: "film").foregroundStyle(.tertiary)
+            Image(systemName: LocalMediaIcon.symbol(clip.libraryKind)).foregroundStyle(.tertiary)
           }
         }
       } else {
-        Image(systemName: "film").font(.title2)
+        Image(systemName: LocalMediaIcon.symbol(clip.libraryKind)).font(.title2)
       }
     }
   }

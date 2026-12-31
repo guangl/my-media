@@ -1,5 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { localMediaOptions, readChapter } from "../../src/api/localMedia";
+import {
+  localMediaOptions,
+  readChapter,
+  readProgress,
+  writeProgress,
+} from "../../src/api/localMedia";
 
 const signal = new AbortController().signal;
 afterEach(() => vi.unstubAllGlobals());
@@ -32,4 +37,30 @@ test.each([
     async () => new Response("error", { status, headers: { "Content-Type": "text/html" } }),
   );
   await expect(readChapter("/chapter", signal)).rejects.toThrow(error);
+});
+
+test("progress read and keepalive writes are revision scoped with conflict bodies", async () => {
+  const item = { id: "file/item", revision: "2" };
+  const value = { version: 2, index: 3, fraction: 0, positionMs: 3200 };
+  const other = { ...value, version: 3, index: 1, positionMs: 1245 };
+  const send = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(value))
+    .mockResolvedValueOnce(Response.json(other, { status: 409 }))
+    .mockResolvedValueOnce(Response.json(value))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  vi.stubGlobal("fetch", send);
+  expect(await readProgress(item)).toEqual(value);
+  expect(await writeProgress(item, value)).toEqual({ current: other, conflict: true });
+  expect(send).toHaveBeenCalledWith(
+    "/api/local-media/file%2Fitem/2/progress",
+    expect.objectContaining({
+      method: "PUT",
+      keepalive: true,
+      redirect: "error",
+      body: JSON.stringify(value),
+    }),
+  );
+  await expect(writeProgress(item, value)).rejects.toThrow("版本");
+  await expect(readProgress(item)).rejects.toThrow();
 });

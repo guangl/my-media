@@ -45,6 +45,7 @@ function AudioSession(props: LocalPlayerProps) {
     time,
     bounds,
     play,
+    pause,
     seek,
     select,
     repeat,
@@ -68,7 +69,7 @@ function AudioSession(props: LocalPlayerProps) {
   function step(target: ReturnType<typeof trackStep>) {
     if (!target) return;
     if (target.changeFile) {
-      player.current?.pause();
+      pause();
       target.changeFile();
     } else select(target.index);
   }
@@ -123,7 +124,7 @@ function AudioSession(props: LocalPlayerProps) {
             className="musicPlay"
             aria-label={playing ? "暂停" : "播放"}
             disabled={!ready}
-            onClick={() => (playing ? player.current!.pause() : play())}
+            onClick={playing ? pause : play}
           >
             {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
           </button>

@@ -12,13 +12,12 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { rememberUnit } from "../localMedia/player";
 import type { ComicReaderProps } from "../localMedia/player";
 import { pageForKey, pageFromInput, swipeKey } from "./navigation";
 import "./comicReader.css";
 
 function ComicPage({
-  item,
+  report,
   page,
   url,
   active,
@@ -26,7 +25,7 @@ function ComicPage({
   fitWidth,
 }: {
   url: string;
-  item: ComicReaderProps["item"];
+  report: ComicReaderProps["report"];
   page: number;
   active: boolean;
   zoom: number;
@@ -35,8 +34,8 @@ function ComicPage({
   const [aspect, setAspect] = useState<number | null>(null);
   useLayoutEffect(() => {
     // A preload or a failed image must not move the saved page.
-    if (active && aspect) rememberUnit(item, page);
-  }, [item, page, active, aspect]);
+    if (active && aspect) report({ index: page });
+  }, [report, page, active, aspect]);
   if (aspect === 0) {
     return (
       active && (
@@ -72,7 +71,14 @@ function ComicPage({
   );
 }
 
-export function ComicReader({ item, total, index, onIndexChange, source }: ComicReaderProps) {
+export function ComicReader({
+  item,
+  total,
+  index,
+  onIndexChange,
+  source,
+  report,
+}: ComicReaderProps) {
   const [rtl, setRtl] = useLocalStorage({
     key: "mymedia:comic:rtl:" + item.id,
     defaultValue: false,
@@ -152,7 +158,7 @@ export function ComicReader({ item, total, index, onIndexChange, source }: Comic
             active={page === index}
             zoom={zoom}
             fitWidth={fitWidth}
-            item={item}
+            report={report}
             page={page}
           />
         ))}

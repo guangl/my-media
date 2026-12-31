@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  audioPosition,
   cueTime,
   resumeTime,
   trackAt,
@@ -51,4 +52,11 @@ test("manual skips follow CUE order, then the queue, then the local repeat mode"
   expect(trackStep(1, 1, true)).toBeUndefined();
   expect(trackStep(-1, 3, false)).toBeUndefined();
   expect(trackStep(3, 3, false)).toBeUndefined();
+});
+
+test("audio progress and CUE number come from one millisecond sample within the probed duration", () => {
+  expect(audioPosition(tracks, 59.13299, 300)).toEqual({ index: 0, positionMs: 59132 });
+  expect(audioPosition(tracks, 59.133, 300)).toEqual({ index: 1, positionMs: 59133 });
+  expect(audioPosition(tracks, 300.5, 300)).toEqual({ index: 3, positionMs: 300000 });
+  expect(audioPosition(tracks, 1.999, 0)).toEqual({ index: 0, positionMs: 1999 });
 });

@@ -1,3 +1,5 @@
+import { localMediaPath, progressSchema } from "../../api/localMedia";
+import type { MediaIdentity, Progress } from "../../api/localMedia";
 import type { CatalogItem, ContentUnit, Library } from "../../gen/mymedia/v1/system_pb";
 
 type Navigation = {
@@ -5,39 +7,51 @@ type Navigation = {
   index: number;
   onIndexChange: (index: number) => void;
   source: string;
+  report: (
+    value: { index: number; positionMs?: number; fraction?: number },
+    immediate?: boolean,
+  ) => void;
 };
 export type ComicReaderProps = Navigation & { total: number };
 export type LocalPlayerProps = Navigation & {
   lib: Library;
   units: ContentUnit[];
   resume: boolean;
+  initial?: Progress;
   autoPlay?: boolean;
   onFinish?: () => void;
   onPreviousFile?: () => void;
 };
 
-export function mediaSource(kind: string, item: Pick<CatalogItem, "id" | "revision">) {
-  const base =
-    "/api/local-media/" +
-    encodeURIComponent(item.id) +
-    "/" +
-    encodeURIComponent(item.revision) +
-    "/";
+export function mediaSource(kind: string, item: MediaIdentity) {
+  const base = localMediaPath(item);
   if (kind === "music") return base + "audio";
   if (kind === "comic") return base + "pages/";
   return base + "chapters/";
 }
 
-type Identity = Pick<CatalogItem, "id" | "revision">;
-const positionKey = (item: Identity) => "mymedia:unit:" + item.id;
+const positionKey = (item: MediaIdentity) => "mymedia:unit:" + item.id;
 
-export function lastUnit(item: Identity, total: number) {
+export function storedUnit(item: MediaIdentity, total: number) {
   try {
     const raw = localStorage.getItem(positionKey(item));
     if (raw !== null) {
-      const { revision, index } = JSON.parse(raw);
+      const { revision, index, progress, pending, unconfirmed } = JSON.parse(raw);
       if (revision === item.revision && Number.isInteger(index) && index >= 0 && index < total) {
-        return index as number;
+        const value = progressSchema.safeParse(progress).data;
+        const request = progressSchema.safeParse(unconfirmed).data;
+        return {
+          index: index as number,
+          progress: value?.index === index ? value : undefined,
+          pending: pending === true,
+          unconfirmed:
+            pending === true &&
+            request &&
+            request.index < total &&
+            request.version === value?.version
+              ? request
+              : undefined,
+        };
       }
     }
   } catch {
@@ -46,9 +60,22 @@ export function lastUnit(item: Identity, total: number) {
   return undefined;
 }
 
-export function rememberUnit(item: Identity, index: number) {
+export function lastUnit(item: MediaIdentity, total: number) {
+  return storedUnit(item, total)?.index;
+}
+
+export function rememberUnit(
+  item: MediaIdentity,
+  index: number,
+  progress?: Progress,
+  pending = false,
+  unconfirmed?: Progress,
+) {
   try {
-    localStorage.setItem(positionKey(item), JSON.stringify({ revision: item.revision, index }));
+    localStorage.setItem(
+      positionKey(item),
+      JSON.stringify({ revision: item.revision, index, progress, pending, unconfirmed }),
+    );
   } catch {
     // The controls also work in browsers without persistent storage.
   }

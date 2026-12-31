@@ -44,19 +44,21 @@
 - **入库与订阅**。片屿从目录接收视频。主服务可直接编排订阅，兼容原有独立服务，供 [Web](web/src/features/subscriptions) 和 [Apple](apple/Sources/MyMediaKit/Subscriptions) 共用，支持番剧日历、电影和按季追剧。电影可按片名、导演或演员订阅，电视剧也可按演员订阅。连接方式、资源来源与旧订阅迁移见[影视订阅](docs/影视订阅.md)。整理顺序、语言和就绪判定见[从订阅到播放](docs/订阅到播放.md)。启用后，能访问片屿的用户都能管理订阅，请仅在可信网络使用。
 - **播放与同步**。优先原文件直放，必要时换封装、转换音轨或准备兼容副本。同一剪辑的不同画质共用进度，不同剪辑各自记录。离线可浏览缓存资料，只能播放已下载内容，回到局域网后由服务端合并记录。
 
-### Web 音乐与阅读预览
+### 音乐、漫画和小说
 
-在主服务设置 `MYMEDIA_NON_VIDEO=1` 后重启。使用 [Compose](deploy/compose.yaml) 时设置同名变量并重新创建主服务容器。在 Web「媒体库 → 添加媒体库」选择音乐、漫画或小说，选取目录并创建。扫描完成后打开文件名，可从头播放或阅读，也可点目录中的具体曲目、页面或章节。三种库仅使用本地识别。
+在主服务设置 `MYMEDIA_NON_VIDEO=1` 后重启。使用 [Compose](deploy/compose.yaml) 时设置同名变量并重新创建主服务容器。在 Web「媒体库 → 添加媒体库」选择音乐、漫画或小说，选取目录并创建。扫描完成后，可在 Web、Mac 或 iPhone 上打开同一个库，选择文件，从头开始或点目录中的曲目、页面或章节。三种库仅使用本地识别。
 
 | 类型 | 文件与操作 |
 | --- | --- |
-| 音乐 | 扫描 FLAC、WAV、AIFF、ALAC、APE、DSF、DFF、MP3、M4A、AAC、Ogg 和 Opus。浏览器直接播放原文件，可跳转和循环。同名单文件 CUE 提供分轨。勾选多个文件后点「播放所选」，按勾选顺序连播已索引文件，顶部可切换文件。 |
-| 漫画 | CBZ 中的 JPEG、PNG、WebP 和 AVIF 按文件名自然排序。可用方向键或左右滑动翻页、输入页码、拖动进度、切换阅读方向、适宽和缩放。每页最多 32 MiB。 |
+| 音乐 | 扫描 FLAC、WAV、AIFF、ALAC、APE、DSF、DFF、MP3、M4A、AAC、Ogg 和 Opus。同名单文件 CUE 提供分轨。支持跳转、循环和跨文件播放。Web 勾选多个文件后点「播放所选」。Apple 点「从此文件开始连播」，从当前文件按已加载列表的顺序播放，排到末尾后再播放前面的文件。队列上限为 100 个文件。 |
+| 漫画 | CBZ 中的 JPEG、PNG、WebP 和 AVIF 按文件名自然排序。可用方向键或左右滑动翻页、输入页码、切换阅读方向、适宽和缩放。每页最多 32 MiB。 |
 | 小说 | TXT 支持按中文标题分卷分章，无标题时按全文读取，上限 64 MiB。EPUB 按书脊顺序提取 XHTML 纯文本，每章最多 4 MiB。图片章节或无法解析的格式会提示错误。支持搜索目录、字号、行距和阅读主题。 |
 
-打开过的文件可通过「继续收听」或「继续阅读」回到上次位置。进度按条目和版本保存在当前浏览器，不同步到其他设备。关闭开关后仍可扫描和查看目录，新建这三类库、播放和阅读入口关闭。此预览仅适用于 Web，独立于 Apple 影视播放记录。主服务无账号鉴权，请仅在可信网络使用。
+在另一台设备连接同一个片屿服务，打开同一条目，选择「继续收听」或「继续阅读」。音乐记录曲目和文件内的毫秒位置，漫画记录页码，小说记录章节和章内比例。不同字号和屏幕尺寸会影响文字排版。已打开的播放器不会自动跳转到其他设备的位置。若提示进度冲突，请重新打开条目读取最新记录。Apple 详情也可点「刷新进度」。
 
-音频能否播放取决于浏览器解码能力，不作转码。浏览器阻止自动播放时请点播放。配置了 `MYMEDIA_INSPECTOR_URL` 时请同步更新[检测服务](server/inspector/README.md)，旧版会拒绝有损音频。若文件或 CUE 已变化，请重新扫描再从目录打开。
+进度按条目在服务端共享。当前没有用户账号，同一服务器的使用者共用一份记录，请仅在可信网络使用。临时断网时，Apple 保存待同步的进度并在连接恢复后重试。Web 会在阅读器或播放器恢复联网、重新获得焦点或下次打开条目时检查版本。旧浏览器中已有的进度可在服务端没有记录时继续使用。字号、配色和阅读方向等偏好留在本机。关闭开关后仍可扫描、查看目录，建库、播放、阅读和进度接口关闭，已有进度保留。
+
+音频直接使用浏览器或系统 AVPlayer 解码，未做转码。能够扫描的格式不一定能在当前设备播放。浏览器阻止自动播放时请点播放。配置了 `MYMEDIA_INSPECTOR_URL` 时请同步更新[检测服务](server/inspector/README.md)，旧版会拒绝有损音频。若文件或 CUE 已变化，请重新扫描再从目录打开。
 
 ## 架构与开发顺序
 
@@ -201,6 +203,8 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 画质升级 | [媒体库绑定与每月调度](server/app/src/subscriptions/quality)、[选版和核验](server/acquisition/src/quality.rs)、[下载凭据与并发写回](server/acquisition/src/quality/transaction.rs)、[下载目录清理](server/acquisition/src/quality/cleanup.rs)、[下载选片](server/acquisition/src/downloads/selection.rs)、[正片识别](server/acquisition/src/delivery/feature.rs)、[字幕和字体保留](server/acquisition/src/quality/subtitles.rs)、[手动按钮](web/src/features/quality)、[任务进度](web/src/features/tasks/downloads)、[使用说明](docs/影视订阅.md#画质升级) |
 | 订阅网关与联调 | [删除源文件时核对关联订阅](server/app/src/subscriptions/removal)、[订阅预取与候选缓存](server/app/src/tasks/subscription_prefetch/mod.rs)、[操作白名单和本地调用](server/app/src/http/subscriptions/mod.rs)、[网关测试](server/tests/app/http/subscriptions/tests.rs)、[临时服务](tests/local_server.py)、[跨服务联调](tests/subscriptions_stack.py)、[人物订阅联调](tests/subscriptions_people.py)、[目录交付验收](tests/subscriptions_intake.py)、[就绪核验](tests/subscriptions_readiness.py)、[随片校时](tests/subscription_timing.py)、[Swift 网关测试](apple/Tests/MyMediaKitTests/SubscriptionGatewayTests.swift)、[影视订阅测试](apple/Tests/MyMediaKitTests/MediaSubscriptionTests.swift)、[原生控件回归](apple/Tests/MyMediaKitTests/SubscriptionInteractionTests.swift) |
 | Web 订阅 | [页面与操作](web/src/features/subscriptions/Subscriptions.tsx)、[列表](web/src/features/subscriptions/List.tsx)、[类型入口](web/src/features/subscriptions/MediaTypes.tsx)、[影视搜索](web/src/features/subscriptions/VideoSearch.tsx)、[订阅前核对资料](web/src/features/subscriptions/WorkDetails.tsx)、[人物与作品](web/src/features/subscriptions/people/PersonSearch.tsx)、[人物订阅管理](web/src/features/subscriptions/people/People.tsx)、[检索参数](web/src/features/subscriptions/videoDiscovery.ts)、[检索与放送日历](web/src/features/subscriptions/WorkSearch.tsx)、[运行记录](web/src/features/subscriptions/SubscriptionEvents.tsx)、[分组与筛选](web/src/features/subscriptions/model.ts)、[订阅设置](web/src/features/subscriptions/SubscriptionSettings.tsx)、[列表测试](tests/subscriptions_browser.py)、[影视回归](tests/subscriptions_video.py)、[设置回归](tests/subscriptions_settings.py) |
+| Apple 音乐与阅读 | [文件目录](apple/Sources/MyMediaKit/Library/LocalIndex.swift)、[打开与进度同步](apple/Sources/MyMediaKit/LocalMedia)、[音乐](apple/Sources/MyMediaKit/Music)、[漫画](apple/Sources/MyMediaKit/Comics)、[小说](apple/Sources/MyMediaKit/Novels)、[同步测试](apple/Tests/MyMediaKitTests/LocalMediaSyncTests.swift)、[iPhone 界面回归](apple/Tests/MyMediaKitTests/PhoneLocalMediaTests.swift) |
+| 共享进度 | [服务端接口](server/app/src/http/local_media/progress.rs)、[条件写入](server/app/src/user/local_progress)、[迁移](server/migrations/0042_local_media_progress.sql)、[跨设备回归](tests/local_media_progress.py) |
 | Web 音乐与阅读 | [扫描与章节解析](server/app/src/ingestion/scanner/contents)、[原件与分页接口](server/app/src/http/local_media)、[本地媒体请求](web/src/api/localMedia.ts)、[共享入口](web/src/features/catalog/LocalViewer.tsx)、[目录与进度](web/src/features/localMedia)、[音乐](web/src/features/music)、[漫画](web/src/features/comics)、[小说](web/src/features/novels)、[集成测试](tests/local_media.py)、[取流检查](tests/local_media_delivery.py)、[浏览器验收](tests/local_media_browser.py) |
 | Web 片库 | [页面](web/src/features/catalog/LibraryView.tsx)、[查询与分页](web/src/features/catalog/useLibraryCatalog.ts)、[筛选表单](web/src/features/catalog/CatalogFilters.tsx)、[选择与操作反馈](web/src/features/catalog/useCatalogSelection.ts)、[共用海报](web/src/features/common/Poster.tsx)、[扫描状态](web/src/features/catalog/useLibraryScan.ts)、[表格](web/src/features/catalog/useCatalogTable.ts)、[分页与选择](web/src/features/catalog/catalogRowsState.ts)、[批量修改和重试](web/src/features/catalog/catalogChanges.ts)、[编辑弹窗](web/src/features/catalog/CatalogDialog.tsx)、[详情](web/src/features/catalog/MediaSummary.tsx)、[目录](web/src/features/catalog/Contents.tsx) |
 | Apple 订阅 | [页面](apple/Sources/MyMediaKit/Subscriptions/SubscriptionsView.swift)、[服务请求](apple/Sources/MyMediaKit/Subscriptions/SubscriptionService.swift)、[状态与索引](apple/Sources/MyMediaKit/Subscriptions/SubscriptionModel.swift)、[时间计算](apple/Sources/MyMediaKit/Subscriptions/AirSchedule.swift)、[日历](apple/Sources/MyMediaKit/Subscriptions/AirPicker.swift)、[影视搜索](apple/Sources/MyMediaKit/Subscriptions/MediaSubscriptionSearch.swift)、[作品资料与订阅编辑](apple/Sources/MyMediaKit/Subscriptions/SubscriptionDetails.swift)、[添加订阅](apple/Sources/MyMediaKit/Subscriptions/AddSubscription.swift)、[搜索栏与列表](apple/Sources/MyMediaKit/Subscriptions/SubscriptionDesign.swift)、[订阅封面插画](apple/Sources/MyMediaKit/Subscriptions/SubscriptionLandscape.swift)、[人物封面](apple/Sources/MyMediaKit/Subscriptions/People/PersonCover.swift)、[人物检索与管理](apple/Sources/MyMediaKit/Subscriptions/People/)、[人物订阅测试](apple/Tests/MyMediaKitTests/PersonSubscriptionTests.swift)、[身份与检索参数](apple/Sources/MyMediaKit/Subscriptions/MediaSubscriptionQuery.swift)、[番剧搜索](apple/Sources/MyMediaKit/Subscriptions/SubscriptionSearch.swift)、[设置](apple/Sources/MyMediaKit/Subscriptions/SubscriptionSettings.swift) |
@@ -381,10 +385,10 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
 | MYMEDIA_SUBSCRIPTIONS_ENABLED | 设为 1 启用主服务的 PostgreSQL 订阅调度，新库默认暂停 |
 | MYMEDIA_SUBSCRIPTIONS_STATE | 仅用于[导入旧状态](docs/影视订阅.md#启用和迁移)的绝对路径，导入后可移除 |
-| MYMEDIA_NON_VIDEO | 默认关闭。设为 1 后启用[音乐与阅读预览](#web-音乐与阅读预览)，开放本地库建库及同源内容访问 |
+| MYMEDIA_NON_VIDEO | 默认关闭。设为 1 后启用[音乐与阅读预览](#音乐漫画和小说)，开放本地库建库、内容访问和进度同步 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-升级前请备份 PostgreSQL 专用库和应用数据目录，按[数据卷和迁移](docs/服务端管理.md#数据卷和迁移)复制配置、托管字幕与图片。空库依次执行 [v38 建库基线](server/migrations/0038_initial.sql)、[v39 迁移](server/migrations/0039_module_facts.sql)、[v40 女优身份迁移](server/migrations/0040_av_actresses.sql) 和 [v41 订阅、片单与续作迁移](server/migrations/0041_acquisition.sql)，记录 `0 → 38 → 39 → 40 → 41`。原 v1 至 v40 库会自动[升级至 v41](docs/服务端管理.md#初始化与访问)，保留个人记录。早于原 v1 基线的开发库须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
+升级前请备份 PostgreSQL 专用库和应用数据目录，按[数据卷和迁移](docs/服务端管理.md#数据卷和迁移)复制配置、托管字幕与图片。空库依次执行 [v38 建库基线](server/migrations/0038_initial.sql)、[v39 迁移](server/migrations/0039_module_facts.sql)、[v40 女优身份迁移](server/migrations/0040_av_actresses.sql)、[v41 订阅、片单与续作迁移](server/migrations/0041_acquisition.sql) 和 [v42 音乐与阅读进度迁移](server/migrations/0042_local_media_progress.sql)，记录 `0 → 38 → 39 → 40 → 41 → 42`。原 v1 至 v41 库会自动[升级至 v42](docs/服务端管理.md#初始化与访问)，保留个人记录。早于原 v1 基线的开发库须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
 
 派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 
@@ -461,7 +465,7 @@ uv run --no-project --with docker python tests/release.py
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 swiftlint lint --strict
-xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Appearance,Downloads,FileActions,Library,MovieSets,Phone,Playback,Shelf,Status,Subscriptions,Tasks,Versions,WatchOrder} Tests
+xcrun swift-format lint --strict --recursive Sources/MyMedia Sources/MyMediaKit/{Appearance,Comics,Downloads,FileActions,Library,LocalMedia,MovieSets,Music,Novels,Phone,Playback,Shelf,Status,Subscriptions,Tasks,Versions,WatchOrder} Tests
 xcrun xcodebuild -project Phone/MyMedia.xcodeproj -scheme MyMediaPhone -destination 'generic/platform=iOS' -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO build
 ```
 

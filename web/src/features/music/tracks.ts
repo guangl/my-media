@@ -24,6 +24,13 @@ export function trackAt(units: Cue[], seconds: number) {
   return lo;
 }
 
+export function audioPosition(units: Cue[], seconds: number, measuredSeconds: number) {
+  const elapsed = Math.floor(seconds * 1000 + 1e-6);
+  const limit = Math.round(measuredSeconds * 1000);
+  const positionMs = limit > 0 ? Math.min(elapsed, limit) : elapsed;
+  return { index: trackAt(units, positionMs / 1000), positionMs };
+}
+
 export function cueTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return "–:––";
   const whole = Math.floor(seconds);

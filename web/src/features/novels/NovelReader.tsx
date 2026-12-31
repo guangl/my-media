@@ -76,6 +76,8 @@ export function NovelReader({
   index,
   onIndexChange,
   resume,
+  initial,
+  report,
 }: LocalPlayerProps) {
   const [appearance, setAppearance] = useState(loadAppearance);
   const [panel, setPanel] = useState<"directory" | "settings" | null>(null);
@@ -142,6 +144,8 @@ export function NovelReader({
               item={item}
               index={index}
               resume={resume}
+              initial={initial}
+              report={report}
               title={unit.title}
               parts={chapter.data}
               size={appearance.size}

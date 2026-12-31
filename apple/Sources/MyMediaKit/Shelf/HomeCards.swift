@@ -150,10 +150,11 @@ struct HomeCards: View {
         width: row.grid ? nil : (resume ? landscape : posterWidth),
         alignment: .leading)
       Group {
-        if library != nil && ["music", "novel", "comic"].contains(clip.libraryKind) {
+        if ["music", "novel", "comic"].contains(clip.libraryKind) {
           NavigationLink {
             LocalIndex(
-              client: store.client, library: clip.libraryID, item: clip, kind: clip.libraryKind)
+              client: store.client, library: clip.libraryID, item: clip, kind: clip.libraryKind,
+              related: items)
           } label: {
             tile
           }

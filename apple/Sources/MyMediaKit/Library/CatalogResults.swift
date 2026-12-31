@@ -77,7 +77,7 @@ extension CatalogBrowser {
           let source = clip.libraryID.isEmpty ? query.library : clip.libraryID
           let type = clip.libraryKind.isEmpty ? kind : clip.libraryKind
           if ["music", "novel", "comic"].contains(type) {
-            LocalIndex(client: client, library: source, item: clip, kind: type)
+            LocalIndex(client: client, library: source, item: clip, kind: type, related: wall.clips)
           } else {
             ClipDetail(
               client: client, library: source, clip: clip,

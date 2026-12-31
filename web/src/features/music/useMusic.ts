@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { rememberUnit } from "../localMedia/player";
 import type { LocalPlayerProps } from "../localMedia/player";
-import { resumeTime, trackAt, trackBounds, trackStart } from "./tracks";
+import { audioPosition, resumeTime, trackAt, trackBounds, trackStart } from "./tracks";
 
 function remember(key: string, time: number) {
   try {
@@ -26,6 +25,8 @@ export function useMusic({
   index,
   onIndexChange,
   resume,
+  initial,
+  report,
   autoPlay,
   onFinish,
 }: LocalPlayerProps) {
@@ -33,6 +34,8 @@ export function useMusic({
   const player = useRef<HTMLAudioElement>(null);
   const active = useRef(index);
   const pendingSeek = useRef<number | null>(null);
+  const latestTime = useRef<number | null>(null);
+  const finished = useRef(false);
   const [duration, setDuration] = useState(item.measuredSeconds);
   const [time, setTime] = useState(() => trackStart(units[index]));
   const [ready, setReady] = useState(false);
@@ -51,6 +54,7 @@ export function useMusic({
       pendingSeek.current = null;
       if (audio.currentTime !== seconds) audio.currentTime = seconds;
     }
+    latestTime.current = seconds;
     setTime(seconds);
   }, []);
 
@@ -61,7 +65,9 @@ export function useMusic({
       return;
     }
     const { start, end } = trackBounds(units, index, length);
-    const target = resume ? resumeTime(previous(storageKey), start, end) : start;
+    const saved = initial ? String(initial.positionMs / 1000) : previous(storageKey);
+    const target =
+      latestTime.current ?? (resume ? resumeTime(saved, index === 0 ? 0 : start, end) : start);
     setDuration(length);
     seek(target);
     setReady(true);
@@ -83,22 +89,32 @@ export function useMusic({
     return () => audio.pause();
   }, [source]);
 
-  useEffect(() => {
-    if (ready) rememberUnit(item, index);
-  }, [ready, item, index]);
+  const persist = useCallback(
+    (audio: HTMLAudioElement, immediate = false) => {
+      if (audio.error || audio.readyState === 0) return;
+      const seconds = finished.current
+        ? trackStart(units[0])
+        : (pendingSeek.current ?? audio.currentTime);
+      if (!Number.isFinite(seconds) || seconds < 0) return;
+      latestTime.current = seconds;
+      remember(storageKey, seconds);
+      // Derive both values from the same clock sample, even between timeupdate events.
+      report(audioPosition(units, seconds, item.measuredSeconds), immediate);
+    },
+    [report, storageKey, units, item.measuredSeconds],
+  );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
     const audio = player.current!;
-    const save = () => {
-      if (!audio.error) remember(storageKey, pendingSeek.current ?? audio.currentTime);
-    };
+    const save = () => persist(audio, true);
+    persist(audio);
     window.addEventListener("pagehide", save);
     return () => {
       window.removeEventListener("pagehide", save);
       save();
     };
-  }, [storageKey, ready]);
+  }, [persist, ready]);
 
   // A timeupdate can arrive several tenths of a second after a CUE boundary.
   useEffect(() => {
@@ -124,6 +140,15 @@ export function useMusic({
     });
   }, []);
 
+  function pause() {
+    const audio = player.current;
+    if (!audio) return;
+    audio.pause();
+    // The queued pause event may arrive after a failed request resets the clock.
+    // Take the user's exact stop position before yielding to the browser.
+    if (ready && !audio.ended) persist(audio, true);
+  }
+
   const select = useCallback(
     (next: number, startPlayback = false) => {
       active.current = next;
@@ -135,7 +160,14 @@ export function useMusic({
   );
 
   function update(audio: HTMLAudioElement) {
-    if (!ready || audio.ended || audio.seeking || audio.error || pendingSeek.current !== null)
+    if (
+      !ready ||
+      audio.readyState === 0 ||
+      audio.ended ||
+      audio.seeking ||
+      audio.error ||
+      pendingSeek.current !== null
+    )
       return;
     const seconds = audio.currentTime;
     if (repeat === "one" && seconds >= bounds.end) {
@@ -147,7 +179,8 @@ export function useMusic({
       active.current = current;
       onIndexChange(current);
     }
-    if (Math.floor(seconds) !== Math.floor(time)) remember(storageKey, seconds);
+    if (Math.floor(seconds) !== Math.floor(time)) persist(audio);
+    latestTime.current = seconds;
     setTime(seconds);
   }
 
@@ -172,6 +205,7 @@ export function useMusic({
     select,
     seek,
     play,
+    pause,
     bounds,
     time,
     events: {
@@ -180,6 +214,7 @@ export function useMusic({
       },
       onSeeked: () => {
         if (pendingSeek.current !== null) seek(pendingSeek.current);
+        else if (ready && player.current) persist(player.current);
       },
       onTimeUpdate: () => {
         if (player.current) update(player.current);
@@ -191,13 +226,15 @@ export function useMusic({
         setPlaying(false);
         setWaiting(false);
         const audio = player.current;
-        if (ready && audio && !audio.error)
-          remember(storageKey, pendingSeek.current ?? audio.currentTime);
+        if (ready && audio && !audio.ended) persist(audio, true);
       },
       onEnded: () => {
         if (!player.current?.ended) return;
-        if (repeat === "off" && onFinish) onFinish();
-        else select(repeat === "one" ? index : 0, repeat !== "off");
+        if (repeat === "off" && onFinish) {
+          finished.current = true;
+          persist(player.current, true);
+          onFinish();
+        } else select(repeat === "one" ? index : 0, repeat !== "off");
       },
       onError: () => {
         if (!player.current?.error) return;

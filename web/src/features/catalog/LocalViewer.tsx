@@ -1,11 +1,14 @@
 import { Button, Modal } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useCallback, useId, useState } from "react";
 import { ListMusic } from "lucide-react";
 import { localMediaOptions } from "../../api/localMedia";
 import { api } from "../../api/client";
 import type { CatalogItem, ContentUnit, Library } from "../../gen/mymedia/v1/system_pb";
 import { loadUnits, mediaSource } from "../localMedia/player";
+import { checkpoint } from "../localMedia/progress";
+import type { Checkpoint } from "../localMedia/progress";
+import { useProgress } from "../localMedia/useProgress";
 import { Notice } from "../ui/Notice";
 
 const ComicReader = lazy(() =>
@@ -70,11 +73,7 @@ export function LocalViewer({
 }: Props) {
   const [file, setFile] = useState(0);
   const item = queue?.[file] ?? initial;
-  const [index, setIndex] = useState(start);
-  function changeFile(next: number) {
-    setIndex(0);
-    setFile(next);
-  }
+  const viewer = useId();
   const comic = lib.kind === "comic";
   const music = lib.kind === "music";
   const directory = useQuery({
@@ -90,8 +89,15 @@ export function LocalViewer({
     staleTime: Infinity,
     gcTime: 30000,
   });
-  const navigation = { item, index, onIndexChange: setIndex, source: mediaSource(lib.kind, item) };
-  const Player = music ? MusicPlayer : NovelReader;
+  const total = current?.total ?? directory.data?.length ?? 0;
+  const position = useQuery({
+    queryKey: ["viewerProgress", viewer, item.id, item.revision],
+    enabled: !!total,
+    queryFn: () => checkpoint(item, total),
+    networkMode: "always",
+    staleTime: Infinity,
+    gcTime: 0,
+  });
   const loading = <Notice>正在打开{music ? "播放器" : "阅读器"}…</Notice>;
   return (
     <Modal
@@ -106,7 +112,7 @@ export function LocalViewer({
           <select
             aria-label="播放队列"
             value={file}
-            onChange={(event) => changeFile(Number(event.currentTarget.value))}
+            onChange={(event) => setFile(Number(event.currentTarget.value))}
           >
             {queue.map((entry, i) => (
               <option key={entry.id} value={i}>
@@ -126,17 +132,19 @@ export function LocalViewer({
       }}
     >
       <Suspense fallback={loading}>
-        {comic && current ? (
-          <ComicReader {...navigation} total={current.total} />
-        ) : directory.data ? (
-          <Player
-            {...navigation}
+        {position.data && (comic || directory.data) ? (
+          <Playback
+            key={item.id + item.revision}
+            item={item}
             lib={lib}
-            units={directory.data}
+            total={total}
+            units={directory.data ?? []}
+            initial={position.data}
+            start={start}
             resume={resume}
             autoPlay={!!queue}
-            onFinish={queue && file + 1 < queue.length ? () => changeFile(file + 1) : undefined}
-            onPreviousFile={file ? () => changeFile(file - 1) : undefined}
+            onFinish={queue && file + 1 < queue.length ? () => setFile(file + 1) : undefined}
+            onPreviousFile={file ? () => setFile(file - 1) : undefined}
           />
         ) : directory.isError ? (
           <Notice kind="error" action={{ label: "重试", onClick: () => void directory.refetch() }}>
@@ -147,5 +155,66 @@ export function LocalViewer({
         )}
       </Suspense>
     </Modal>
+  );
+}
+
+function Playback({
+  lib,
+  item,
+  initial,
+  total,
+  units,
+  start,
+  resume,
+  autoPlay,
+  onFinish,
+  onPreviousFile,
+}: Pick<Props, "item" | "lib" | "start" | "resume"> & {
+  initial: Checkpoint;
+  total: number;
+  units: ContentUnit[];
+  autoPlay: boolean;
+  onFinish?: () => void;
+  onPreviousFile?: () => void;
+}) {
+  const [index, setIndex] = useState(resume ? (initial.index ?? start) : start);
+  const [continuing, setContinuing] = useState(resume && initial.index === index);
+  const changeUnit = useCallback((next: number) => {
+    setContinuing(false);
+    setIndex(next);
+  }, []);
+  const { report, status } = useProgress(item, initial);
+  const navigation = {
+    item,
+    index,
+    onIndexChange: changeUnit,
+    source: mediaSource(lib.kind, item),
+    report,
+  };
+  const Player = lib.kind === "music" ? MusicPlayer : NovelReader;
+  return (
+    <>
+      {status !== "online" && (
+        <div className="localSyncStatus" role="status">
+          {status === "conflict"
+            ? "其他设备已更新进度，关闭后可继续最新位置。"
+            : "进度暂时无法同步，将在本机记录。"}
+        </div>
+      )}
+      {lib.kind === "comic" ? (
+        <ComicReader {...navigation} total={total} />
+      ) : (
+        <Player
+          {...navigation}
+          lib={lib}
+          units={units}
+          resume={continuing}
+          initial={initial.progress}
+          autoPlay={autoPlay}
+          onFinish={onFinish}
+          onPreviousFile={onPreviousFile}
+        />
+      )}
+    </>
   );
 }

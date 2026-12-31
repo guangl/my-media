@@ -1,9 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { rememberUnit } from "../localMedia/player";
 import type { LocalPlayerProps } from "../localMedia/player";
-import { resume, savePosition } from "./reading";
+import { chapterPosition, resume, savePosition } from "./reading";
 
-type Props = Pick<LocalPlayerProps, "item" | "index" | "resume"> & {
+type Props = Pick<LocalPlayerProps, "item" | "index" | "resume" | "initial" | "report"> & {
   title: string;
   parts: string[];
   size: number;
@@ -13,12 +12,18 @@ export function ChapterText({
   item: { id, revision },
   index,
   resume: continuing,
+  initial,
+  report,
   title,
   parts,
   size,
 }: Props) {
   const [start, setStart] = useState(() =>
-    continuing ? resume(id, revision, index, parts.length) : { part: 0, fraction: 0 },
+    !continuing
+      ? { part: 0, fraction: 0 }
+      : initial
+        ? chapterPosition(initial.fraction, parts.length)
+        : resume(id, revision, index, parts.length),
   );
   const content = parts[start.part];
   const firstLine = content.split("\n", 1)[0];
@@ -28,22 +33,27 @@ export function ChapterText({
   const text = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    rememberUnit({ id, revision }, index);
     const viewport = page.current!;
     let fraction = start.fraction;
+    let restoredTop: number | undefined;
     let timer: number | undefined;
-    const save = () => {
+    const save = (immediate = false) => {
       window.clearTimeout(timer);
       savePosition(id, { revision, chapter: index, part: start.part, fraction });
+      report({ index, fraction: (start.part + fraction) / parts.length }, immediate);
     };
+    const flush = () => save(true);
     const restore = () => {
       const extent = viewport.scrollHeight - viewport.clientHeight;
       viewport.scrollTop = fraction * extent;
+      // Browser pixel rounding during restoration must not advance the shared version.
+      restoredTop = viewport.scrollTop;
       setPercent(Math.round((extent ? fraction : 1) * 100));
     };
     const scroll = () => {
       const extent = viewport.scrollHeight - viewport.clientHeight;
-      if (extent <= 0) return;
+      if (extent <= 0 || viewport.scrollTop === restoredTop) return;
+      restoredTop = undefined;
       fraction = Math.min(1, Math.max(0, viewport.scrollTop / extent));
       setPercent(Math.round(fraction * 100));
       window.clearTimeout(timer);
@@ -56,15 +66,15 @@ export function ChapterText({
     observer.observe(text.current!);
     restore();
     save();
-    window.addEventListener("pagehide", save);
+    window.addEventListener("pagehide", flush);
     viewport.addEventListener("scroll", scroll);
     return () => {
       observer.disconnect();
-      window.removeEventListener("pagehide", save);
+      window.removeEventListener("pagehide", flush);
       viewport.removeEventListener("scroll", scroll);
-      save();
+      flush();
     };
-  }, [start, id, revision, index]);
+  }, [start, id, revision, index, parts.length, report]);
 
   return (
     <div className="novelPage">

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  chapterPosition,
   defaults,
   loadAppearance,
   resume,
@@ -74,4 +75,12 @@ test("appearance persists but invalid sizes, broken JSON and unavailable storage
   expect(() => saveAppearance(settings)).not.toThrow();
   expect(loadAppearance()).toEqual(defaults);
   expect(resume("book", "3", 10, 3)).toEqual({ part: 0, fraction: 0 });
+});
+
+test("resumes a whole-chapter fraction in the right section, including the end", () => {
+  expect(chapterPosition(0, 3)).toEqual({ part: 0, fraction: 0 });
+  expect(chapterPosition(0.5, 3)).toEqual({ part: 1, fraction: 0.5 });
+  expect(chapterPosition(0.75, 4)).toEqual({ part: 3, fraction: 0 });
+  expect(chapterPosition(15 / 22, 22)).toEqual({ part: 15, fraction: 0 });
+  expect(chapterPosition(1, 3)).toEqual({ part: 2, fraction: 1 });
 });

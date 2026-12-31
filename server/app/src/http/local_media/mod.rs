@@ -1,5 +1,8 @@
 //! Read only the file and content units selected by the scanner for this revision.
-use crate::{infrastructure::db::Database, library, media};
+use crate::{
+    infrastructure::db::{self, Database},
+    library, media,
+};
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -17,9 +20,9 @@ use media_format_core::audio::music_mime;
 use serde_json::json;
 use std::{fs::File, os::unix::fs::OpenOptionsExt, path::Path as FilePath, sync::Arc};
 use tokio::{sync::Semaphore, task::spawn_blocking};
-use uuid::Uuid;
 
 mod books;
+mod progress;
 #[cfg(test)]
 #[path = "../../../../tests/app/http/local_media/tests.rs"]
 mod tests;
@@ -30,6 +33,10 @@ pub(super) fn routes(database: Arc<Database>) -> Router {
         .route(
             "/api/local-media/{id}/{revision}/{section}/{index}",
             get(book),
+        )
+        .route(
+            "/api/local-media/{id}/{revision}/progress",
+            get(progress::get).put(progress::put),
         )
         .route_layer(middleware::from_fn(protect))
         .route("/api/local-media/capabilities", get(capabilities))
@@ -94,10 +101,12 @@ impl Indexed {
         db: &Database,
         id: &str,
         revision: i64,
-        kind: &str,
+        kind: Option<&str>,
         index: u16,
     ) -> Result<Self, StatusCode> {
-        let id = Uuid::parse_str(id).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if !db::uuid(id) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         let mut conn = db
             .conn()
             .await
@@ -106,18 +115,14 @@ impl Indexed {
         sql_query(
             "SELECT c.root,c.path,c.fingerprint,coalesce(t.title,'') AS title,
                     t.line,n.line AS next_line
-             FROM mymedia.catalog_item c
-             JOIN mymedia.library l ON l.id=c.library_id
+             FROM mymedia.local_media_source c
              JOIN mymedia.catalog_content t ON t.item_id=c.id AND t.position=$4
              LEFT JOIN mymedia.catalog_content n ON n.item_id=c.id AND n.position=t.position+1
-             WHERE c.id=$1::uuid AND c.revision=$2 AND l.kind=$3
-               AND NOT l.retired AND c.root=ANY(l.roots) AND NOT c.root=ANY(l.unavailable)
-               AND NOT c.removed AND NOT c.held AND c.problem='' AND c.missing_since IS NULL
-               AND c.claim IS NULL AND (c.refresh_at IS NULL OR c.refresh_at>now())",
+             WHERE c.id=$1::uuid AND c.revision=$2 AND ($3::text IS NULL OR c.kind=$3)",
         )
-        .bind::<Text, _>(id.to_string())
+        .bind::<Text, _>(id)
         .bind::<BigInt, _>(revision)
-        .bind::<Text, _>(kind)
+        .bind::<Nullable<Text>, _>(kind)
         .bind::<Integer, _>(i32::from(index) + 1)
         .get_result::<Self>(&mut *conn)
         .await
@@ -160,7 +165,7 @@ async fn audio(
     Path((id, revision)): Path<(String, i64)>,
     request: Request,
 ) -> Result<Response, StatusCode> {
-    let item = Indexed::load(&db, &id, revision, "music", 0).await?;
+    let item = Indexed::load(&db, &id, revision, Some("music"), 0).await?;
     let (item, mime) = spawn_blocking(move || {
         let mime = music_mime(&item.checked_extension()?).ok_or(StatusCode::NOT_FOUND)?;
         Ok::<_, StatusCode>((item, mime))
@@ -200,7 +205,7 @@ async fn book(
         .acquire()
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let item = Indexed::load(&db, &id, revision, kind, index).await?;
+    let item = Indexed::load(&db, &id, revision, Some(kind), index).await?;
     spawn_blocking(move || {
         let _permit = permit;
         let ext = item.checked_extension()?;

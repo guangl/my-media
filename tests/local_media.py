@@ -17,6 +17,7 @@ import psycopg
 from harness import server, url, wait_for
 from local_media_browser import check_players
 from local_media_delivery import check_audio_formats, check_delivery
+from local_media_progress import check_moved, check_progress, check_shorter_disc, check_unavailable
 
 
 def generate(*args):
@@ -340,6 +341,7 @@ with (
             libraries[kind] = lib
             (row,) = items(lib)
             check_delivery(api, kind, row, media)
+            saved = check_progress(api, kind, row)
             key = row["id"]
 
             def index(offset=0, lib=lib, key=key):
@@ -408,6 +410,8 @@ with (
             (moved,) = items(lib)
             assert moved["id"] == key and moved["title"] == "修订名称", moved
             assert "title" in moved["locked"] and Path(moved["path"]).parent == dest
+            if saved:
+                check_moved(api, row, moved, saved)
             scan(lib)
             assert items(lib)[0]["id"] == key
             if kind == "movie":
@@ -421,8 +425,10 @@ with (
                 path = dest / cue.name
                 path.write_text(path.read_text().split("  TRACK 12")[0])
                 assert_status(f"{api.base}/api/local-media/{key}/{moved['revision']}/audio", 410)
+                check_unavailable(api, moved, 410)
                 scan(lib)
                 assert index()["total"] == 11
+                check_shorter_disc(api, items(lib)[0], saved)
             elif kind == "novel":
                 with zipfile.ZipFile(directory / "Another.epub", "w") as z:
                     z.writestr(
@@ -444,6 +450,10 @@ with (
                 with urlopen(chapter, timeout=10) as response:
                     assert response.headers.get_content_type() == "text/plain"
                     assert response.read().decode() == "序章\n窗外的雨停了。"
+            if saved:
+                # Leave the browser's first-open fixtures untouched by the protocol checks.
+                assert db.execute("DELETE FROM mymedia.local_media_progress WHERE item_id=%s",
+                                  (key,)).rowcount == 1
             print(kind, "OK", moved["technical"], flush=True)
 
         formats = check_audio_formats(api, db, media)
@@ -503,5 +513,6 @@ with (
             assert json.load(response) == {"enabled": False}
         (comic,) = api("Catalog", {"libraryId": libraries["comic"]})["items"]
         assert comic["state"] == "indexed"
+        check_unavailable(api, comic)
         assert_status(f"{api.base}/api/local-media/{comic['id']}/{comic['revision']}/pages/0", 404)
         print("Local media disabled OK")

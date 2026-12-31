@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { getResponse, readJson } from "./management";
 
 export const localMediaOptions = {
@@ -23,4 +24,44 @@ export async function readChapter(url: string, signal: AbortSignal): Promise<str
     throw new Error("章节读取失败，请稍后重试。");
   }
   return response.text();
+}
+
+export type MediaIdentity = { id: string; revision: string };
+
+export function localMediaPath({ id, revision }: MediaIdentity) {
+  return "/api/local-media/" + encodeURIComponent(id) + "/" + encodeURIComponent(revision) + "/";
+}
+
+export const progressSchema = z.object({
+  version: z.number().int().nonnegative(),
+  index: z.number().int().nonnegative(),
+  positionMs: z.number().int().nonnegative(),
+  fraction: z.number().min(0).max(1),
+});
+export type Progress = z.infer<typeof progressSchema>;
+
+export async function readProgress(item: MediaIdentity) {
+  const data = await readJson<unknown>(localMediaPath(item) + "progress", {
+    signal: AbortSignal.timeout(3000),
+    cache: "no-store",
+    redirect: "error",
+  });
+  return progressSchema.parse(data);
+}
+
+export async function writeProgress(item: MediaIdentity, value: Progress) {
+  const response = await fetch(localMediaPath(item) + "progress", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(value),
+    signal: AbortSignal.timeout(5000),
+    keepalive: true,
+    cache: "no-store",
+    redirect: "error",
+  });
+  const conflict = response.status === 409;
+  if (!response.ok && !conflict) throw new Error("进度同步失败");
+  const current = progressSchema.parse(await response.json());
+  if (!conflict && current.version <= value.version) throw new Error("进度版本未更新");
+  return { conflict, current };
 }

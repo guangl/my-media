@@ -97,3 +97,11 @@
   color: var(--ink);
   font: inherit;
 }
+
+.localSyncStatus {
+  color: var(--muted);
+  background: var(--bg);
+  padding: 6px 14px;
+  font-size: 13px;
+  text-align: center;
+}

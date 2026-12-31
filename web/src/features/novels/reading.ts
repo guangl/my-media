@@ -54,6 +54,14 @@ export function savePosition(id: string, value: Position) {
   save("mymedia:novel:position:" + id, value);
 }
 
+export function chapterPosition(fraction: number, count: number) {
+  const raw = fraction * count;
+  const nearest = Math.round(raw);
+  const offset = Math.abs(nearest - raw) < 1e-9 ? nearest : raw;
+  const part = Math.min(count - 1, Math.floor(offset));
+  return { part, fraction: offset - part };
+}
+
 export function searchChapters(units: Pick<ContentUnit, "group" | "title">[], query: string) {
   if (!query.trim()) return units.map((_, i) => i);
   const terms = query.normalize("NFKC").toLowerCase().trim().split(/\s+/);
