@@ -31,7 +31,7 @@
 | 部署服务 | 阅读[部署配置](deploy/compose.yaml)和[服务端管理](docs/服务端管理.md)，为影片目录授予读写权限 |
 | 在 Mac 或 iPhone 上播放 | 查看[发布包](https://github.com/guangl/my-media/releases)和[播放说明](#播放与续播)。iPhone 需自行签名 |
 | 反馈问题 | [排查常见问题](SUPPORT.md)或[提交报告](https://github.com/guangl/my-media/issues/new/choose) |
-| 了解开发计划 | 查看[开发里程碑](docs/开发里程碑.md)和[功能决策](docs/功能决策.md) |
+| 了解开发计划 | 查看 [v1.1.0 影视订阅与自动入库](docs/v1.1.0里程碑.md)、[首版里程碑](docs/开发里程碑.md)及[功能决策](docs/功能决策.md) |
 
 通过浏览器配置、扫描和纠错，再用 Mac 或 iPhone 选择影片和版本。参见[部署和管理](docs/服务端管理.md)。
 
