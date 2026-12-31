@@ -13,6 +13,7 @@
     private(set) var connected = true
     var failNext: String?
     var disconnectNext: String?
+    var onDisconnect: (() -> Void)?
     var canPrepare = false
     var details: Object = ["title": "灯塔", "summary": "海岸往事", "date": "2026-01-22"]
     var stateDelay: Duration?
@@ -143,6 +144,7 @@
       calls.append((action, body))
       if disconnectNext == action {
         disconnectNext = nil
+        onDisconnect?()
         throw URLError(.networkConnectionLost)
       }
       let result: Any

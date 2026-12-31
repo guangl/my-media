@@ -104,11 +104,8 @@ import Testing
     let fixture = SubscriptionFixture()
     fixture.disconnectNext = "discover"
     let task = Task { try await fixture.service.discover(.init(kind: "anime", query: "")) }
-    for _ in 0..<100 {
-      if !fixture.requests("discover").isEmpty { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    task.cancel()
+    // Polling the main actor can miss the entire retry delay during UI tests.
+    fixture.onDisconnect = { task.cancel() }
     await #expect(throws: CancellationError.self) { try await task.value }
     #expect(fixture.requests("discover").count == 1)
   }
