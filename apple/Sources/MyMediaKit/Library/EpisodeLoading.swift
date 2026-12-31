@@ -14,6 +14,10 @@ extension Clip {
     ["", "anime", "series", "documentary"].contains(libraryKind)
   }
 
+  func isEpisode(of work: Clip) -> Bool {
+    !id.isEmpty && libraryID == work.libraryID && series == work.series && workKey == work.workKey
+  }
+
   var supportsEpisodes: Bool {
     episodicLibrary && !series.isEmpty
   }
@@ -28,6 +32,31 @@ extension Clip {
 }
 
 extension EpisodeSection {
+  /// For a full batch or the finder, fetch a compact index without changing the detail rail.
+  static func index(
+    for work: Clip, season: String?,
+    fetch: (CatalogClient.Request) async throws -> CatalogClient.Page
+  ) async throws -> [Clip] {
+    let result = try await load(library: work.libraryID, clip: work) { original in
+      var request = original
+      request.episodeIndex = true
+      request.displayOnly = true
+      if let season, UInt16(season) != nil {
+        request.criteria = [
+          .with {
+            $0.key = "season"
+            $0.value = season
+          }
+        ]
+      }
+      var page = try await fetch(request)
+      // Catalog workKey criteria refer to collection identities, not episode work keys.
+      page.items.removeAll { !$0.isEpisode(of: work) || (season != nil && $0.season != season) }
+      return page
+    }
+    return result.rows
+  }
+
   static func load(
     client: PlaybackClient, library: String, clip: Clip,
     compact: Bool = false
@@ -57,6 +86,7 @@ extension EpisodeSection {
     req.sort = "last_watch_desc"
     var items: [Clip] = []
     var seen = Set<String>()
+    var cursors = Set<String>()
     repeat {
       try Task.checkCancellation()
       let page = try await fetch(req)
@@ -65,6 +95,9 @@ extension EpisodeSection {
           seen.insert(row.id).inserted
         else { continue }
         items.append(row)
+      }
+      guard page.next.isEmpty || cursors.insert(page.next).inserted else {
+        throw URLError(.badServerResponse)
       }
       req.after = page.next
     } while !req.after.isEmpty
@@ -208,6 +241,10 @@ struct EpisodeWindow {
   var seasons: [Season] = []
   var previous = ""
   var following = ""
+
+  static func selectsEpisode(_ anchor: String) -> Bool {
+    !anchor.isEmpty && !anchor.hasPrefix("start:")
+  }
 
   static func request(library: String, clip: Clip, anchor: String) -> Mymedia_V1_CatalogRequest {
     .with {

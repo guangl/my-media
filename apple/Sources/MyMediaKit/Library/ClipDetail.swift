@@ -26,6 +26,8 @@ struct ClipDetail: View {
     let selected = playback.selected ?? clip
     return metadata[selected.id] ?? (selected.id == clip.id ? clip : selected)
   }
+  private var switchingEpisode: Bool { EpisodeWindow.selectsEpisode(pendingPage) }
+  private var actionsDisabled: Bool { resolvingEpisode || switchingEpisode }
   private var canResume: Bool {
     resumeID == item.id && (resume.records.first.map { !$0.watched && $0.position > 0 } ?? false)
   }
@@ -91,7 +93,7 @@ struct ClipDetail: View {
     Menu {
       Button("从头播放", systemImage: "arrow.counterclockwise") {
         playback.begin(restart: true)
-      }.disabled(!item.playable || resolvingEpisode)
+      }.disabled(!item.playable)
       if !item.series.isEmpty && episodes.count > 1 {
         Menu("批量标记观看状态", systemImage: "eye") { watchActions }.disabled(marking)
       }
@@ -104,7 +106,7 @@ struct ClipDetail: View {
     } label: {
       Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly).foregroundStyle(.primary)
     }
-    .menuIndicator(.hidden).tint(.primary).help("更多").disabled(resolvingEpisode)
+    .menuIndicator(.hidden).tint(.primary).help("更多").disabled(actionsDisabled)
   }
 
   private var showsEpisodes: Bool {
@@ -120,7 +122,9 @@ struct ClipDetail: View {
         guard !marking, !resolvingEpisode, !anchor.isEmpty else { return }
         if anchor.hasPrefix("start:"), !pendingPage.isEmpty { return }
         pendingPage = anchor == item.id ? "" : anchor
-      }, controls: { EmptyView() })
+      }, controls: { EmptyView() }
+    )
+    .disabled(marking || resolvingEpisode)
   }
 
   private var hasCast: Bool {
@@ -135,7 +139,9 @@ struct ClipDetail: View {
     if !resolvingEpisode {
       VersionSelector(
         client: client, library: library, clip: item, selected: $playback.selected,
-        onManual: { manualVersion = $0.id })
+        onManual: { manualVersion = $0.id }
+      )
+      .disabled(switchingEpisode)
     }
   }
 
@@ -176,15 +182,16 @@ extension ClipDetail {
               EmptyView()
             #endif
           }
-        ).disabled(resolvingEpisode)
+        ).disabled(actionsDisabled)
         VStack(alignment: .leading, spacing: 14) {
+          if switchingEpisode { MediaLoading("正在切换分集") }
           if !store.message.isEmpty { ShelfSyncNotice(store: store) }
           if !message.isEmpty { MediaNotice(message, .error) }
           if let reason = item.episodeBlock { MediaNotice(reason, .warning) }
           #if os(macOS)
             desktopSections
           #else
-            phoneActions.disabled(resolvingEpisode)
+            phoneActions.disabled(actionsDisabled)
             DetailSynopsis(text: item.summary).font(.subheadline).id(item.id)
             if !item.summary.isEmpty {
               IntelligencePanel(title: item.display, synopsis: item.summary).id(item.id)
@@ -296,7 +303,7 @@ extension ClipDetail {
         exactVersion: manualVersion == item.id)
     )
     .onChange(of: ViewingChanges.shared.revision(client.address)) {
-      guard !playback.showing, !resolvingEpisode, !marking else { return }
+      guard !playback.showing, !actionsDisabled, !marking else { return }
       episodeRevision += 1
     }
     .task(id: resolvingEpisode ? [] : [item.id, String(episodeRevision)]) {

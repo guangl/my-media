@@ -10,6 +10,7 @@ struct EpisodePicker<Controls: View>: View {
   let request: (String) -> Void
   @ViewBuilder let controls: () -> Controls
   @State private var centered: String?
+  @State private var finding = false
   #if os(macOS)
     @FocusState private var focus: String?
     @State private var width: CGFloat = 200
@@ -63,6 +64,16 @@ struct EpisodePicker<Controls: View>: View {
           #if os(macOS)
             controls()
           #endif
+          Button("查找分集", systemImage: "list.bullet.rectangle") {
+            finding = true
+          }
+          .buttonStyle(MediaButtonStyle(.inline))
+          .fixedSize()
+          .mediaSheet(isPresented: $finding) {
+            EpisodeFinder(
+              catalog: CatalogClient(client.address), episodes: episodes, current: current,
+              totals: window.seasons, select: request)
+          }
         }
         ScrollViewReader { proxy in
           ScrollView(.horizontal, showsIndicators: false) {
