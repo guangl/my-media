@@ -29,15 +29,20 @@ async fn refresh(pool: &db::Db) -> Result<()> {
         for batch in shows.chunks(500){
             let mut parents=Vec::new();
             let mut episodes=Vec::new();
+            let mut sequels=Vec::new();
             for show in batch{
                 let v=json!(show);
-                parents.push(json!([v["subject"],v["title"],v["original"],v["platform"],v["premiere"],v["expected"],v["sequels"]]));
+                parents.push(json!([v["subject"],v["title"],v["original"],v["platform"],v["premiere"],v["expected"]]));
+                for (i,next) in v["sequels"].as_array().unwrap().iter().enumerate(){
+                    sequels.push(json!([v["subject"],i+1,next]));
+                }
                 for (i,e) in v["episodes"].as_array().unwrap().iter().enumerate(){
                     episodes.push(json!([v["subject"],i+1,e["id"],e["number"],e["air"]]));
                 }
             }
-            db::insert(c,"INSERT INTO mymedia.anime_catalog(subject,title,original,platform,premiere,expected,sequels)",
-                &["integer","text","text","text","date","integer","integer[]"],&parents).await?;
+            db::insert(c,"INSERT INTO mymedia.anime_catalog(subject,title,original,platform,premiere,expected)",
+                &["integer","text","text","text","date","integer"],&parents).await?;
+            db::insert(c,"INSERT INTO mymedia.anime_sequel(subject,position,sequel)", &["integer","integer","integer"],&sequels).await?;
             db::insert(c,"INSERT INTO mymedia.anime_broadcast(subject,position,id,number,air)",
                 &["integer","integer","integer","integer","date"], &episodes).await?;
         }

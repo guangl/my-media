@@ -23,12 +23,12 @@ fn keeps_one_owner_and_reopens_existing_state() {
     assert!(location(None, false, false).unwrap().is_none());
     assert!(location(None, false, true).unwrap().is_some());
     let path = location(Some(path), false, false).unwrap().unwrap();
-    let (service, _) = Acquisition::hosted(path.clone(), |_| Ok(false)).unwrap();
-    assert!(Acquisition::hosted(path.clone(), |_| Ok(false)).is_err());
+    let (service, _) = crate::subscriptions::host::fixture(path.clone(), |_| Ok(false)).unwrap();
+    assert!(crate::subscriptions::host::fixture(path.clone(), |_| Ok(false)).is_err());
     service.command("interval", &json!({"minutes":23})).unwrap();
     assert!(service.poll().unwrap().is_none());
     drop(service);
-    let (reopened, _) = Acquisition::hosted(path, |_| Ok(false)).unwrap();
+    let (reopened, _) = crate::subscriptions::host::fixture(path, |_| Ok(false)).unwrap();
     assert_eq!(reopened.snapshot(&json!({"compact":true}))["interval"], 23);
 }
 
@@ -195,7 +195,8 @@ async fn linked_removal_is_bound_to_the_confirmed_season_and_rechecks_busy_jobs(
     let state = json!({"live":false,"shows":{"a":show(2),"b":show(3)},
         "jobs":{"j":{"key":if mode=="busy" {"a"}else{"b"},"state":"下载中","n":3}}});
     fs::write(&path, state.to_string()).unwrap();
-    let (service, _wake) = Acquisition::hosted(path.clone(), |_| Ok(false)).unwrap();
+    let (service, _wake) =
+        crate::subscriptions::host::fixture(path.clone(), |_| Ok(false)).unwrap();
     assert!(LOCAL.set(service).is_ok());
     let metadata: Metadata = serde_json::from_value(json!({"kind":"series","provider":"tmdb",
         "external_id":"42","tmdb":"42","bangumi":""}))
@@ -220,4 +221,21 @@ async fn linked_removal_is_bound_to_the_confirmed_season_and_rechecks_busy_jobs(
     assert!(saved["shows"].get("a").is_none());
     assert_eq!(saved["shows"]["b"]["season"], 3);
     assert!(removal::execute(&rows).await.is_err());
+}
+
+// Test-only persistence adapter for isolated command tests.
+pub(crate) fn fixture(
+    path: std::path::PathBuf,
+    relocated: impl Fn(&serde_json::Value) -> Result<bool, &'static str> + Send + Sync + 'static,
+) -> Result<(std::sync::Arc<Acquisition>, std::sync::mpsc::Receiver<()>), &'static str> {
+    let target = path.clone();
+    Acquisition::persistent(
+        path,
+        None,
+        Box::new(move |_, state| {
+            fs::write(&target, state.to_string()).map_err(|_| "测试状态写入失败")
+        }),
+        relocated,
+        false,
+    )
 }

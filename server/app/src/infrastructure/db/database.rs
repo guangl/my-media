@@ -27,6 +27,18 @@ impl Database {
         database
     }
 
+    /// A session-scoped advisory lock must never return to the shared pool.
+    pub(crate) async fn dedicated(&self) -> db::Result<db::Conn> {
+        let url = self
+            .endpoint
+            .get()
+            .ok_or_else(|| db::invalid("尚未配置数据库"))?;
+        timeout(Duration::from_secs(5), transport::establish(url))
+            .await
+            .map_err(db::offline)?
+            .map_err(db::offline)
+    }
+
     pub(crate) fn configured(&self) -> Option<&Db> {
         self.pool.get()
     }

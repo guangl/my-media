@@ -60,11 +60,14 @@ pub(crate) fn batch(
     };
     let mut query = sql_query(statement).into_boxed::<Pg>();
     let invalid = || diesel::result::Error::SerializationError("expected a flat SQL row".into());
-    for row in std::iter::once(args).chain(
-        rows.iter()
-            .map(|r| r.as_array().map(Vec::as_slice).unwrap_or_default()),
-    ) {
-        for v in row {
+    for (index, row) in std::iter::once(args)
+        .chain(
+            rows.iter()
+                .map(|r| r.as_array().map(Vec::as_slice).unwrap_or_default()),
+        )
+        .enumerate()
+    {
+        for (column, v) in row.iter().enumerate() {
             query = match v {
                 Value::Array(items) => {
                     let strings = items
@@ -80,7 +83,14 @@ pub(crate) fn batch(
                 Value::Null => query.bind::<Nullable<Text>, _>(None::<String>),
                 Value::String(s) => query.bind::<Text, _>(s.clone()),
                 Value::Number(n) if n.is_f64() && n.as_f64().is_some_and(|v| v.fract() == 0.0) => {
-                    query.bind::<Text, _>(n.as_f64().unwrap().to_string())
+                    // Numeric scale distinguishes a legacy float from an integer.
+                    let number = n.as_f64().unwrap();
+                    let text = if index != 0 && types[column] == "numeric" {
+                        format!("{number:.1}")
+                    } else {
+                        number.to_string()
+                    };
+                    query.bind::<Text, _>(text)
                 }
                 Value::Bool(_) | Value::Number(_) => query.bind::<Text, _>(v.to_string()),
                 Value::Object(_) => return Err(invalid()),

@@ -3,17 +3,16 @@ pub(crate) use crate::discovery::torrent;
 use crate::{
     Acquisition, Result, entries,
     model::{self, PERSONAL, matches},
-    now, num, remove, rows, s, write_json,
+    now, num, remove, rows, s,
 };
 use mymedia_subscriptions::feeds::credentials;
 #[cfg(test)]
 pub(crate) use mymedia_subscriptions::feeds::{episode, mikan, normalize, parse};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, fs};
+use std::collections::BTreeSet;
 pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
     let _guard = service.subscriptions.lock().unwrap();
     let mut st = service.read();
-    let path = service.path.with_extension("anibt");
     if b["disconnect"] == true {
         let mut paused = rows(&st["anibtPaused"]).to_vec();
         for (k, show) in st["shows"].as_object_mut().unwrap() {
@@ -24,18 +23,15 @@ pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
             }
         }
         st["anibtPaused"] = json!(paused);
+        remove(&mut st, "_personalFeed");
         service.save_subscriptions(&st)?;
-        if path.exists() {
-            fs::remove_file(path).map_err(|_| "无法移除个人 RSS")?
-        }
         *service.personal.lock().unwrap() = json!({"connected":false});
         return Ok(());
     }
     let params = if let Some(link) = b["link"].as_str() {
         credentials(link)?
     } else {
-        serde_json::from_slice(&fs::read(&path).map_err(|_| "请先连接个人 RSS")?)
-            .map_err(|_| "个人 RSS 无效")?
+        st.get("_personalFeed").cloned().ok_or("请先连接个人 RSS")?
     };
     let items = personal(&params)?;
     let mut found = BTreeSet::new();
@@ -77,7 +73,7 @@ pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
         }
     }
     if b["link"].is_string() {
-        write_json(&path, &params)?
+        st["_personalFeed"] = params;
     }
     service.save_subscriptions(&st)?;
     *service.personal.lock().unwrap() =
@@ -89,11 +85,7 @@ pub fn releases(service: &Acquisition, show: &Value) -> (Vec<Value>, Vec<String>
     let personal = rows(&show["feeds"])
         .iter()
         .any(|f| f["url"] == PERSONAL)
-        .then(|| {
-            fs::read(service.path.with_extension("anibt"))
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        })
+        .then(|| service.revision().data.get("_personalFeed").cloned())
         .flatten();
     crate::discovery::feeds(personal, show)
 }

@@ -5,9 +5,10 @@ use mymedia_subscriptions::{anime, discovery::Query};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::Read,
-    time::Duration,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 #[cfg(test)]
@@ -136,7 +137,14 @@ pub fn search(mode: &str, show: &mut Value) -> Result<Vec<Value>> {
     Ok(data)
 }
 pub fn quality_episode(r: Value, season: i64, n: i64) -> Result<Option<Value>> {
-    call(Query::Quality(r, season, n))
+    #[cfg(test)]
+    if var("MYMEDIA_DISCOVERY_URL").is_empty() {
+        return call(Query::Quality(r, season, n));
+    }
+    static CACHE: LazyLock<ManifestCache> = LazyLock::new(ManifestCache::default);
+    mymedia_subscriptions::feeds::quality_episode_with(r, season, n, |url| {
+        CACHE.read(url, &|| payload(url).map(Arc::from))
+    })
 }
 pub fn pack(show: &Value) -> Result<Option<Value>> {
     call(Query::Pack(show.clone()))
@@ -162,4 +170,59 @@ pub fn payload(url: &str) -> Result<Vec<u8>> {
 }
 fn decode(query: Query) -> Result<Vec<u8>> {
     STANDARD.decode(call::<String>(query)?).map_err(|_| INVALID)
+}
+
+// Share only allowlisted public torrent metadata. One lock per URL keeps
+// unrelated lookups independent. Every caller must still verify the manifest.
+type Manifest = Result<Arc<[u8]>>;
+type Slot = Arc<Mutex<Option<(Instant, Manifest)>>>;
+#[derive(Default)]
+struct ManifestCache(Mutex<HashMap<String, Slot>>);
+impl ManifestCache {
+    fn read(&self, url: &str, load: &dyn Fn() -> Manifest) -> Manifest {
+        let slot = {
+            let mut entries = self.0.lock().unwrap();
+            if entries.len() >= 16 && !entries.contains_key(url) {
+                entries.retain(|_, v| {
+                    Arc::strong_count(v) > 1
+                        || v.lock()
+                            .unwrap()
+                            .as_ref()
+                            .is_some_and(|(until, _)| *until > Instant::now())
+                });
+                if entries.len() >= 16 {
+                    if let Some(key) = entries
+                        .iter()
+                        .find(|(_, v)| Arc::strong_count(v) == 1)
+                        .map(|(k, _)| k.clone())
+                    {
+                        entries.remove(&key);
+                    } else {
+                        drop(entries);
+                        return load();
+                    }
+                }
+            }
+            entries.entry(url.to_owned()).or_default().clone()
+        };
+        let mut cached = slot.lock().unwrap();
+        if let Some((until, data)) = cached.as_ref()
+            && *until > Instant::now()
+        {
+            return data.clone();
+        }
+        let data = load();
+        let ttl = match &data {
+            Ok(_) => 600,
+            Err(
+                "来源 HTTP 302，拒绝重定向"
+                | "来源重定向，未跟随"
+                | "来源 HTTP 404"
+                | "来源 HTTP 429，已限流",
+            ) => 60,
+            Err(_) => 0,
+        };
+        *cached = (ttl > 0).then(|| (Instant::now() + Duration::from_secs(ttl), data.clone()));
+        data
+    }
 }

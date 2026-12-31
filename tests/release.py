@@ -164,6 +164,8 @@ with ExitStack() as stack:
         "CreateLibrary",
         {
             "name": "Movies",
+            # The isolated image has no metadata peer for forced remote refreshes.
+            "provider": "local",
             "language": "zh-CN",
             "kind": "movie",
             "roots": ["/media/films"],

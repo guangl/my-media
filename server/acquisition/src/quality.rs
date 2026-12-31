@@ -636,7 +636,7 @@ fn safe(old: &Value, new: &Value, j: &Value, automatic: bool) -> Result<()> {
     }
     Ok(())
 }
-fn record(st: &mut Value, k: &str, prior: &Value, new: Value, tag: &str, restore: bool) {
+fn record(st: &mut Value, k: &str, prior: &Value, new: Value, tag: &str, saved: Option<&Value>) {
     for (_, episodes) in st["history"].as_object_mut().unwrap() {
         if let Some(map) = episodes.as_object_mut() {
             for r in map.values_mut() {
@@ -649,11 +649,11 @@ fn record(st: &mut Value, k: &str, prior: &Value, new: Value, tag: &str, restore
     }
     failover::discard_standby(st, k);
     let mut revisions = rows(&st["_revisions"][k]).to_vec();
-    if restore {
-        revisions.pop();
-    } else {
-        revisions.push(json!({"original":prior,"current":new,"tag":tag}));
+    if let Some(saved) = saved {
+        revisions.push(json!({"original":saved,"current":new,"tag":tag}));
         remove(&mut st["_upgrades"], k)
+    } else {
+        revisions.pop();
     }
     st["_revisions"][k] = json!(revisions)
 }
@@ -1138,6 +1138,35 @@ enum Check {
     Replaced,
 }
 
+fn collect_choices(
+    options: &mut Vec<Value>,
+    records: &[(String, Value)],
+    current: &Value,
+) -> (Vec<Value>, i64) {
+    let mut choices = Vec::new();
+    let mut retry = i64::MAX;
+    let mut seen = HashSet::new();
+    while let Some(best) = best_version(options, current) {
+        if num(&best["_retryAt"]) > now() {
+            retry = retry.min(num(&best["_retryAt"]));
+            let key = best["choice"].clone();
+            options.retain(|v| v["choice"] != key);
+            continue;
+        }
+        let key = s(&best["choice"]).to_owned();
+        if let Some((_, record)) = records.iter().find(|(id, _)| id == &key)
+            && failover::Availability::digest(record).is_none_or(|hash| seen.insert(hash))
+        {
+            choices.push(record.clone());
+        }
+        if choices.len() == 4 {
+            break;
+        }
+        options.retain(|v| v["choice"] != key);
+    }
+    (choices, retry)
+}
+
 fn inspect(service: &Acquisition, st: &Value, item: &Value) -> Result<Check> {
     let (path, prior, show) = target(item)?;
     let k = s(&item["itemId"]);
@@ -1160,27 +1189,7 @@ fn inspect(service: &Acquisition, st: &Value, item: &Value) -> Result<Check> {
         excluded,
         unresolved,
     } = versions(service, st, item, show, &current, &prior, true);
-    let mut choices = Vec::new();
-    let mut retry = i64::MAX;
-    let mut seen = HashSet::new();
-    while let Some(best) = best_version(&options, &current) {
-        if num(&best["_retryAt"]) > now() {
-            retry = retry.min(num(&best["_retryAt"]));
-            let key = best["choice"].clone();
-            options.retain(|v| v["choice"] != key);
-            continue;
-        }
-        let key = s(&best["choice"]).to_owned();
-        if let Some((_, record)) = records.iter().find(|(id, _)| id == &key)
-            && failover::Availability::digest(record).is_none_or(|hash| seen.insert(hash))
-        {
-            choices.push(record.clone());
-        }
-        if choices.len() == 4 {
-            break;
-        }
-        options.retain(|v| v["choice"] != key);
-    }
+    let (choices, retry) = collect_choices(&mut options, &records, &current);
     if choices.is_empty() && retry != i64::MAX {
         return Ok(Check::Cooling(retry));
     }
@@ -1527,24 +1536,23 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             return Err("无效备份");
         }
         let src = path.with_file_name(format!(".quality-{tag}.bak"));
-        if identity(&src)? != rows(&st["_revisions"][k]).last().unwrap()["original"] {
-            return Err("备份已变动，无法恢复");
-        }
-        let staged = disk::stage(&src, &path)?;
-        let rollback = disk::UpgradeBackup::prepare(&path, &prior)?;
         let expected = rows(&st["_revisions"][k]).last().unwrap()["original"].clone();
-        work.install(st, || {
+        let verify_backup = || {
             if identity(&src)? != expected {
                 return Err("备份已变动，无法恢复");
             }
             Ok(())
-        })?;
+        };
+        verify_backup()?;
+        let staged = disk::stage(&src, &path)?;
+        let rollback = disk::UpgradeBackup::prepare(&path, &prior)?;
+        work.install(st, verify_backup)?;
         let (new, _) = rollback.install(
             staged,
             &path,
             &path.with_file_name(format!(".quality-{tag}.replaced")),
         )?;
-        record(st, k, &prior, new, tag, true);
+        record(st, k, &prior, new, tag, None);
         return Ok(json!({"changed":true}));
     }
     if op == "download" && j.is_null() && st["live"] == true {
@@ -1856,13 +1864,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     } else {
         json!({"changed":true})
     };
-    record(st, k, &prior, new, tag, false);
-    if let Some(revision) = st["_revisions"][k]
-        .as_array_mut()
-        .and_then(|v| v.last_mut())
-    {
-        revision["original"] = saved;
-    }
+    record(st, k, &prior, new, tag, Some(&saved));
     Ok(outcome)
 }
 fn temporary(reason: &str) -> bool {
@@ -2045,50 +2047,50 @@ fn dispatch(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             if outcome.is_err() {
                 work.seal(st)?;
             }
-            match outcome {
-                Ok(v) => Ok(v),
-                Err(failover::COOLING) if st["_upgrades"][k].is_null() => {
-                    cool(st, k, now() + 300);
-                    Ok(json!({"waiting":true}))
-                }
-                Err(RESERVED | downloads::IN_FLIGHT) if st["_upgrades"][k].is_null() => {
-                    st["_quality"]["later"][k] = json!(true);
-                    st["_quality"]["retry"][k] = json!(now() + 300);
-                    Ok(json!({"waiting":true}))
-                }
-                Err(reason) if st["_upgrades"][k].is_object() => {
-                    let job = &mut st["_upgrades"][k];
-                    if job["_xl"].is_object()
-                        && job["_xl"]["id"].is_null()
-                        && reason == xunlei::ERROR
-                    {
-                        // An accepted request may still be in flight. Retain the idempotency key.
-                        job["state"] = json!("等待迅雷确认");
-                        st["_quality"]["retry"][k] = json!(now() + 300);
-                        return Ok(json!({}));
-                    }
-                    let retries = num(&job["verificationRetries"]);
-                    if retries < 3 && (job["state"] != "待核验" || temporary(reason)) {
-                        job["verificationRetries"] = json!(retries + 1);
-                        st["_quality"]["retry"][k] = json!(now() + 300);
-                        return Ok(json!({"waiting":true}));
-                    }
-                    if original {
-                        if job["state"] == "待核验" {
-                            cleanup::enqueue(st, k, false);
-                        } else if job["state"] == "下载中" || job["_xl"]["id"].is_string() {
-                            cleanup::abandon(st, k);
-                        }
-                    }
-                    Ok(finish(st, k, &failure(reason), false))
-                }
-                Err(reason) => {
-                    st["_quality"]["errors"][k] = json!(reason);
-                    Ok(finish(st, k, "资源检查失败", false))
-                }
-            }
+            Ok(outcome.unwrap_or_else(|reason| advance_error(st, k, reason, original)))
         }
         _ => operate(work, st, b),
+    }
+}
+
+fn advance_error(st: &mut Value, k: &str, reason: &str, original: bool) -> Value {
+    match reason {
+        failover::COOLING if st["_upgrades"][k].is_null() => {
+            cool(st, k, now() + 300);
+            json!({"waiting":true})
+        }
+        RESERVED | downloads::IN_FLIGHT if st["_upgrades"][k].is_null() => {
+            st["_quality"]["later"][k] = json!(true);
+            st["_quality"]["retry"][k] = json!(now() + 300);
+            json!({"waiting":true})
+        }
+        reason if st["_upgrades"][k].is_object() => {
+            let job = &mut st["_upgrades"][k];
+            if job["_xl"].is_object() && job["_xl"]["id"].is_null() && reason == xunlei::ERROR {
+                // An accepted request may still be in flight. Retain the idempotency key.
+                job["state"] = json!("等待迅雷确认");
+                st["_quality"]["retry"][k] = json!(now() + 300);
+                return json!({});
+            }
+            let retries = num(&job["verificationRetries"]);
+            if retries < 3 && (job["state"] != "待核验" || temporary(reason)) {
+                job["verificationRetries"] = json!(retries + 1);
+                st["_quality"]["retry"][k] = json!(now() + 300);
+                return json!({"waiting":true});
+            }
+            if original {
+                if job["state"] == "待核验" {
+                    cleanup::enqueue(st, k, false);
+                } else if job["state"] == "下载中" || job["_xl"]["id"].is_string() {
+                    cleanup::abandon(st, k);
+                }
+            }
+            finish(st, k, &failure(reason), false)
+        }
+        reason => {
+            st["_quality"]["errors"][k] = json!(reason);
+            finish(st, k, "资源检查失败", false)
+        }
     }
 }
 

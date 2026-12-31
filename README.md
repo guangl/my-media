@@ -151,7 +151,7 @@ Rust 服务从 [main.rs](server/app/src/main.rs) 启动。每个业务模块以�
 | 任务管理、订阅、领取与重试 | [jobs](server/app/src/tasks/jobs)、[jobs/worker](server/app/src/tasks/jobs/worker) |
 | 文件遍历、命名识别、探测和监听 | [文件遍历](server/app/src/media/files.rs)、[探测](server/app/src/media/probe.rs)、[文件名与光盘章节识别](server/organizer/core/src/identify.rs)、[监听](server/app/src/ingestion/scanner/monitor.rs)、[挂载保护测试](server/tests/app/ingestion/scanner/tests.rs)和[扫描、任务恢复与慢订阅验收](tests/scan_load.py) |
 | 资料来源、候选查询与后台刷新 | [来源校验](server/app/src/library/providers)、[metadata](server/app/src/metadata) 下的 `source/`、`refresh/` |
-| 订阅与下载 | [主服务编排](server/app/src/subscriptions/host/mod.rs)、[状态存储](server/acquisition/src/state.rs)、[下载调度](server/acquisition/src/scheduler.rs)、[故障恢复](server/acquisition/src/recovery.rs)、[查询库](server/subscriptions/src/lib.rs)、[旧协议测试夹具](server/acquisition/tests/unit/compat.rs)、[接口验收](server/acquisition/tests/runtime.rs)、[主服务 AI 决策缓存测试](server/tests/app/metadata/harvest/automatic/tests.rs)、[日剧整季包与分集核验](server/subscriptions/src/season_packs)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
+| 订阅与下载 | [主服务编排](server/app/src/subscriptions/host/mod.rs)、[状态校验与发布](server/acquisition/src/state.rs)、[PostgreSQL 存储和调度锁](server/app/src/subscriptions/host/store/mod.rs)、[迁移与故障回归](tests/acquisition_storage.py)、[下载调度](server/acquisition/src/scheduler.rs)、[故障恢复](server/acquisition/src/recovery.rs)、[查询库](server/subscriptions/src/lib.rs)、[旧协议测试夹具](server/acquisition/tests/unit/compat.rs)、[接口验收](server/acquisition/tests/runtime.rs)、[主服务 AI 决策缓存测试](server/tests/app/metadata/harvest/automatic/tests.rs)、[日剧整季包与分集核验](server/subscriptions/src/season_packs)、[接入元数据服务](docs/元数据服务.md#接入订阅服务)、[部署与使用](docs/影视订阅.md) |
 | 独立元数据服务 | [运行与 ConnectRPC 接口](docs/元数据服务.md)、[来源库](server/metadata/providers/src)、[服务入口](server/metadata/src/main.rs)、[可选 Compose 配置](deploy/compose.metadata.yaml)、[联测](tests/metadata_service.py) |
 | 订阅预取 | [番号核验](server/metadata/providers/src/av/r18.rs)及[回归测试](server/metadata/tests/unit/providers/av/tests.rs)、[任务编排](server/app/src/tasks/subscription_prefetch)、[共享作品信息和临时候选](server/app/src/library/prefetch) |
 | 片库元数据采集 | [候选匹配、语言回退与分集核验](server/metadata/providers/src/source/collector)、[来源请求](server/metadata/providers/src/source/mod.rs)、[自动采集请求合并](server/metadata/providers/src/source/shared)、[手动批次去重与 PostgreSQL 缓存](server/app/src/metadata/reuse)、[刷新与字段锁](server/metadata/providers/src/refresh/policy.rs)、[目录识别](server/metadata/providers/src/folder)、[发行方作品资料](server/metadata/providers/src/av/publishers)、[发行方头像回退](server/metadata/providers/src/av/publishers/portrait.rs)、[完整分集年度刷新](server/migrations/legacy/upgrade.sql#L787)、[番剧分集映射](server/metadata/providers/src/refresh/mapping.rs)、[映射解析](server/metadata/providers/src/mapping)、[自动同步](server/app/src/metadata/mapping_sync)、[映射表](server/migrations/legacy/upgrade.sql#L359)、[入库回归](tests/m2.py) |
@@ -366,9 +366,11 @@ MYMEDIA_MEDIA_ROOT="$(cd deploy/media && pwd -P)" cargo run --locked --manifest-
 | MYMEDIA_SCAN_TIMEOUT_SECONDS | 每次扫描尝试的总时限，默认 3600 秒，范围 1–86400 秒 |
 | MYMEDIA_SCAN_RETRIES | 扫描读取失败或超时后的自动重试上限，默认 3，范围 0–10，0 关闭 |
 | MYMEDIA_SCAN_RETRY_SECONDS | 首次重试等待秒数，默认 10，范围 1–3600，随后逐次翻倍，上限 3600 秒 |
+| MYMEDIA_SUBSCRIPTIONS_ENABLED | 设为 1 启用主服务的 PostgreSQL 订阅调度，新库默认暂停 |
+| MYMEDIA_SUBSCRIPTIONS_STATE | 仅用于[导入旧状态](docs/影视订阅.md#启用和迁移)的绝对路径，导入后可移除 |
 | MYMEDIA_MEDIA_ROOT | 服务端允许访问的媒体根目录，默认 /media |
 
-升级前请备份 PostgreSQL 专用库和应用数据目录，按[数据卷和迁移](docs/服务端管理.md#数据卷和迁移)复制配置、托管字幕与图片。空库依次执行 [v38 建库基线](server/migrations/0038_initial.sql)、[v39 迁移](server/migrations/0039_module_facts.sql) 和 [v40 女优身份迁移](server/migrations/0040_av_actresses.sql)，记录 `0 → 38 → 39 → 40`。原 v1 至 v39 库会自动[升级至 v40](docs/服务端管理.md#初始化与访问)，保留个人记录。早于原 v1 基线的开发库须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
+升级前请备份 PostgreSQL 专用库和应用数据目录，按[数据卷和迁移](docs/服务端管理.md#数据卷和迁移)复制配置、托管字幕与图片。空库依次执行 [v38 建库基线](server/migrations/0038_initial.sql)、[v39 迁移](server/migrations/0039_module_facts.sql)、[v40 女优身份迁移](server/migrations/0040_av_actresses.sql) 和 [v41 订阅、片单与续作迁移](server/migrations/0041_acquisition.sql)，记录 `0 → 38 → 39 → 40 → 41`。原 v1 至 v40 库会自动[升级至 v41](docs/服务端管理.md#初始化与访问)，保留个人记录。早于原 v1 基线的开发库须用新空库初始化。重新扫描无法恢复观看记录、收藏和片单。详见[升级与回退](docs/服务端管理.md#初始化与访问)。
 
 派生缓存按文件修改时间从旧到新淘汰，修改容量时立即检查，之后约每分钟检查一次。
 

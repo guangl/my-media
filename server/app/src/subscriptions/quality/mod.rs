@@ -202,6 +202,9 @@ fn parallelism(input: Option<&str>) -> usize {
 }
 
 pub(crate) async fn worker(database: Arc<Database>) {
+    while super::host::pending() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
     let Some(owner) = super::host::local() else {
         return;
     };

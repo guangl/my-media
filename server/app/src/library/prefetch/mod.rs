@@ -20,6 +20,7 @@ pub(crate) fn enabled() -> bool {
         Ok("0") => false,
         _ => {
             env::var("MYMEDIA_SUBSCRIPTIONS_STATE").is_ok_and(|s| !s.is_empty())
+                || mymedia_peers::enabled("MYMEDIA_SUBSCRIPTIONS_ENABLED")
                 || mymedia_peers::enabled("MYMEDIA_QB_ENABLED")
                 || env::var("XUNLEI_PRIMARY").as_deref() == Ok("1")
         }

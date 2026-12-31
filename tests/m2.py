@@ -1085,8 +1085,8 @@ with (
         assert until(lambda: db.execute("SELECT revision FROM mymedia.anime_mapping_release").fetchone()) == ("a"*40,)
         until(lambda: db.execute("SELECT revision FROM mymedia.anime_archive").fetchone())
         assert calls.index("/archive/raw/latest.json") < calls.index("/archive/latest.json")
-        assert db.execute("""SELECT subject,sequels,listed FROM mymedia.anime_quarters
-            WHERE quarter_start='2026-04-01' ORDER BY subject""").fetchall() == [(42,[43],2),(43,[44],2),(44,[],2)]
+        assert db.execute("""SELECT subject,sequel,listed FROM mymedia.anime_quarters LEFT JOIN mymedia.anime_sequel USING(subject)
+            WHERE quarter_start='2026-04-01' ORDER BY subject""").fetchall() == [(42,43,2),(43,44,2),(44,None,2)]
         # One local season, two consecutive Bangumi chapters. A conflicting air date vetoes the link.
         with db.transaction(force_rollback=True):
             db.execute("""INSERT INTO mymedia.catalog(library_id,root,path,fingerprint,series,season,episode,
@@ -1107,7 +1107,7 @@ with (
             rows = db.execute(check).fetchall()
             assert sorted(row[1] for row in rows if row[0] == "guide") == [1, 2, 3, 4]
             assert [(r[3], r[4], r[1]) for r in rows if r[0] == "anchor"] == [(42, 1, 2)]
-            assert sorted((r[3], r[6]) for r in rows if r[0] == "subject") == [(42, [43]), (43, [44]), (44, [])]
+            assert sorted((r[3], r[6]) for r in rows if r[0] == "subject") == [(42, 43), (43, 44), (44, None)]
             assert [(r[3], r[7], r[9]) for r in rows if r[8] == 441] == [(44, 1, False)]
             db.execute("""UPDATE mymedia.catalog SET season='2',episode='1'
                           WHERE library_id=%s AND external_id='4500'""", (automatic,))

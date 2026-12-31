@@ -703,11 +703,9 @@ fn cycle_syncs_due_personal_feeds_and_skips_disabled_or_private_people() {
                 assert_eq!(app.read()["people"]["late"]["at"], 2);
                 assert_eq!(app.read()["people"]["private"], st["people"]["private"]);
                 app.cycle().unwrap();
-                fs::write(
-                    app.path.with_extension("anibt"),
-                    br#"{"key":"test","limit":1}"#,
-                )
-                .unwrap();
+                let mut current = app.read();
+                current["_personalFeed"] = json!({"key":"test","limit":1});
+                app.commit(&current).unwrap();
                 app.personal.lock().unwrap()["at"] = json!(0);
                 app.cycle().unwrap();
                 assert_eq!(app.personal.lock().unwrap()["matched"], 0);
@@ -1873,5 +1871,37 @@ fn deferred_xunlei_refusal_uses_qb_only_for_an_unclaimed_release() {
                 },
             );
         });
+    });
+}
+
+#[test]
+fn transfer_poll_ignores_busy_and_superseded_receipts() {
+    mounted(|app, _| {
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["_upgrades"]["m"] = json!({"tag":"active","state":"下载中","_expected":HASH});
+        app.commit(&st).unwrap();
+        {
+            let _busy = app.transfers.lock().unwrap();
+            with_http(
+                |_| reply(json!([])),
+                || assert!(app.poll().unwrap().is_some()),
+            );
+        }
+        assert_eq!(app.read()["_upgrades"], st["_upgrades"]);
+        let writer = app.clone();
+        with_http(
+            move |_| {
+                let mut current = writer.read();
+                current["_upgrades"]["m"] =
+                    json!({"tag":"replacement","state":"提交中","_expected":SECOND});
+                writer.commit(&current)?;
+                reply(json!([]))
+            },
+            || assert!(app.poll().unwrap().is_some()),
+        );
+        let latest = app.read();
+        assert_eq!(latest["_upgrades"]["m"]["tag"], "replacement");
+        assert_eq!(latest["_upgrades"]["m"]["state"], "提交中");
     });
 }

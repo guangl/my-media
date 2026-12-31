@@ -1,4 +1,4 @@
-SELECT id,title,summary,coalesce(cover_id::text,'') AS "coverId",items,
-       coalesce(current_id::text,'') AS "currentId",revision,pinned
-FROM mymedia.playlist WHERE NOT deleted
-ORDER BY pinned DESC,updated DESC,id
+SELECT p.id,p.title,p.summary,coalesce(p.cover_id::text,'') AS "coverId",i.item_id,
+       coalesce(p.current_id::text,'') AS "currentId",p.revision,p.pinned
+FROM mymedia.playlist p LEFT JOIN mymedia.playlist_item i ON i.playlist_id=p.id
+WHERE NOT p.deleted ORDER BY p.pinned DESC,p.updated DESC,p.id,i.position

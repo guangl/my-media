@@ -88,6 +88,20 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
     std::sync::LazyLock::force(&telemetry::STARTED);
     prepare_storage().await?;
     let url = database_url().await?;
+    if command.as_deref() == Some("--import-subscriptions") {
+        let database = db::Database::new(url);
+        return tokio::task::spawn_blocking(move || subscriptions::host::import(database))
+            .await
+            .map_err(std::io::Error::other)?;
+    }
+    if command.as_deref() == Some("--cutover") {
+        let database = db::Database::new(url);
+        return tokio::task::spawn_blocking(move || {
+            subscriptions::host::cutover::execute(database)
+        })
+        .await
+        .map_err(std::io::Error::other)?;
+    }
     if command.as_deref() == Some("--sync-layout") {
         let pool = db::pool(url.ok_or_else(|| std::io::Error::other("未配置数据库"))?);
         return storage::sync(&pool)
@@ -129,7 +143,8 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
         database.clone(),
         workers.clone(),
         subscription_prefetch::for_download,
-    )?;
+    )
+    .await?;
     workers.spawn(files::auto::monitor(database.clone()));
     workers.spawn(system.scans.clone().worker(database.clone(), policy));
     workers.spawn(system.tasks.clone().broadcast(database.clone()));
@@ -165,9 +180,7 @@ async fn run(workers: &Handle) -> std::io::Result<()> {
                 _=tokio::signal::ctrl_c()=>{},
                 _=term.recv()=>{}
             }
-            if let Some(owner) = subscriptions::host::local() {
-                owner.shutdown();
-            }
+            subscriptions::host::shutdown();
             drop(stop_metadata);
             tasks.shutdown();
         })

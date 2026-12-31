@@ -1,8 +1,8 @@
 use super::{
     AMBIGUOUS, CONFLICT, IO, Prepared, Work, anime_files, candidate, checked, directory, feature,
     files, filter_extras, filter_sample, guard, identity, inspect, install, inventory, mark_movie,
-    mount, organized_movie, prepare_archive, probe, rollback, root, validate_sample,
-    verify_install,
+    mount, organized_movie, prepare_archive, probe, rollback, root, stream_duration,
+    validate_sample, verify_install,
 };
 use crate::{Acquisition, playback::tests::tool, s, support::with_env};
 use media_organizer_core::disk::delivery::{publish, replace, stage, verify_copy};
@@ -950,4 +950,15 @@ fn returns_the_organized_episode_and_leaves_the_download_untouched() {
         assert_eq!(inventory(&show).unwrap(), BTreeSet::from([1]));
         assert_eq!(install(&show, &job, &Value::Null, None), Err(CONFLICT));
     });
+}
+
+#[test]
+fn transfer_duration_rejects_extra_fields_and_invalid_seconds() {
+    for value in ["00:01:02:03", "00:00:60", "00:00:-0.1", "00:00:NaN"] {
+        assert_eq!(
+            stream_duration(&json!({"tags":{"DURATION":value}})),
+            None,
+            "{value}"
+        );
+    }
 }

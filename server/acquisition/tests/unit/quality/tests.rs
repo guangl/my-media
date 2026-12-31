@@ -33,6 +33,10 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod failover_pg;
+mod review_pg;
+mod transfers_pg;
+
 // Keep the real statvfs error path while giving simulated downloads a
 // deterministic volume. Parallel builds can consume the host's 10% reserve.
 pub(super) fn statvfs(path: &Path) -> rustix::io::Result<StatVfs> {
@@ -290,7 +294,7 @@ fn revisions_change_only_matching_history_and_restore_the_previous_revision() {
     let base = st["history"].clone();
     let old = json!([1, 2, 3, 4]);
     let new = json!([5, 6, 7, 8]);
-    record(&mut st, "k", &old, new.clone(), "tag", false);
+    record(&mut st, "k", &old, new.clone(), "tag", Some(&old));
     assert_eq!(
         st["history"]["show"]["a"],
         json!({"device":5,"identity":[6,7,8]})
@@ -299,7 +303,7 @@ fn revisions_change_only_matching_history_and_restore_the_previous_revision() {
         assert_eq!(st["history"]["show"][k], base["show"][k]);
     }
     assert_eq!(st["_revisions"]["k"][0]["tag"], "tag");
-    record(&mut st, "k", &new, old, "tag", true);
+    record(&mut st, "k", &new, old, "tag", None);
     assert_eq!(st["history"], base);
     assert_eq!(st["_revisions"]["k"], json!([]));
 }
@@ -1593,7 +1597,7 @@ fn requires_installed_upgrade_and_rollback_file_before_cleaning() {
             &j["original"],
             copy[3].clone(),
             REJECTED,
-            false,
+            Some(&j["original"]),
         );
         let files = json!([{"name":"Demo.mkv","size":4}]);
         let tasks = json!([task(REJECTED, "stalledUP")]);
@@ -1645,7 +1649,7 @@ fn xunlei_wrapped_file_requires_the_published_source_and_exact_manifest() {
             &j["original"],
             copy[3].clone(),
             REJECTED,
-            false,
+            Some(&j["original"]),
         );
         with_env(
             &[

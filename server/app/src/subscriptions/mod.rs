@@ -143,8 +143,20 @@ async fn lookup(
     spawn_blocking(move || {
         let _permit = permit;
         let mut matches: Vec<Vec<Evidence>> = (0..count).map(|_| Vec::new()).collect();
-        for row in rows {
-            let mut v = row.data;
+        let mut rows = rows.into_iter().map(|row| row.data).peekable();
+        while let Some(mut v) = rows.next() {
+            let mut translations = serde_json::Map::new();
+            if let Some(key) = v["other_field"].as_str() {
+                translations.insert(key.to_owned(), v["other_text"].clone());
+            }
+            while let Some(mut child) = rows
+                .next_if(|child| child["index"] == v["index"] && child["item_id"] == v["item_id"])
+            {
+                if let Some(key) = child["other_field"].as_str().map(str::to_owned) {
+                    translations.insert(key, child["other_text"].take());
+                }
+            }
+            v["other_translations"] = Value::Object(translations);
             readiness::prepare(&mut v);
             let evidence: Evidence = serde_json::from_value(v).map_err(db::offline)?;
             matches[evidence.index].push(evidence);

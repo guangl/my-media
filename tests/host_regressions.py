@@ -230,6 +230,12 @@ class DiscoveryPeer(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
+def subscription_state(api):
+    req = Request(api.base + "/api/subscriptions/state", b"{}", {"Content-Type": "application/json"})
+    with urlopen(req, timeout=5) as response:
+        return json.load(response)
+
+
 def check_subscription_deletion(root, kind):
     folder = root / "media" / ("delete-" + kind)
     folder.mkdir()
@@ -263,16 +269,16 @@ def check_subscription_deletion(root, kind):
         assert not ordinary["subscriptions"]
         plan = json.loads(expect_http(api, path, 200, dict(intent, deleteSubscriptions=True)))
         assert plan["subscriptions"] == [label], plan
-        assert movie.is_file() and len(json.loads(state.read_text())["shows"]) == 2
+        assert movie.is_file() and len(subscription_state(api)["shows"]) == 2
         confirm = dict(token=plan["token"], confirm="确认永久删除")
         # The host must not act on a preview while another operation holds the file lease.
         with db.transaction():
             db.execute("SELECT pg_advisory_xact_lock(484917304)")
             expect_http(api, path + "/execute", 400, confirm)
-        assert movie.is_file() and len(json.loads(state.read_text())["shows"]) == 2
+        assert movie.is_file() and len(subscription_state(api)["shows"]) == 2
         receipt = json.loads(expect_http(api, path + "/execute", 200, confirm))
         assert receipt["deletedSubscriptions"] == 1 and not movie.exists(), receipt
-        assert list(json.loads(state.read_text())["shows"]) == ["other"]
+        assert list(subscription_state(api)["shows"]) == ["other"]
         expect_http(api, path + "/execute", 400, confirm)
 
 
@@ -294,16 +300,19 @@ def check_active_inventory(root):
             with server(root, 1, MYMEDIA_SUBSCRIPTIONS_STATE=str(state), LIBRARY=str(library),
                         MYMEDIA_DISCOVERY_URL=f"http://127.0.0.1:{peer.server_port}",
                         MYMEDIA_DISCOVERY_TOKEN=peer.token, MYMEDIA_SUBSCRIPTION_PREFETCH="0",
-                        MYMEDIA_QB_ENABLED="0", XUNLEI_PRIMARY="0", MIN_GIB="0"):
+                        MYMEDIA_QB_ENABLED="0", XUNLEI_PRIMARY="0", MIN_GIB="0") as api:
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline:
-                    current = json.loads(state.read_text())
+                    current = subscription_state(api)
                     status = current.get("status", {}).get("43", {})
                     if status.get("retryAt"):
                         assert status["errors"] == ["等待可用下载器"]
                         assert current["shows"]["43"]["total"] == 3 and not current["jobs"]
-                        assert peer.queries[0] == {"Episodes": [43, False]}
-                        assert peer.queries[1]["Feeds"][1]["feeds"][0]["url"] == feed
+                        # State polling can interleave independent provider label requests.
+                        inventory = [q for q in peer.queries if isinstance(q, dict)
+                                     and ("Episodes" in q or "Feeds" in q)]
+                        assert inventory[0] == {"Episodes": [43, False]}, inventory
+                        assert inventory[1]["Feeds"][1]["feeds"][0]["url"] == feed, inventory
                         return
                     time.sleep(0.1)
                 raise AssertionError((status, peer.queries))
@@ -321,10 +330,10 @@ def check_paused_inventory(root):
                 kind="anime", enabled=False, title="Paused", season=1, bgm=42, total=3,
                 start=1, skip=[2], include=[], exclude=[], prefer=[])
     state.write_text(json.dumps(dict(live=True, shows={"42": show})))
-    with server(root, 1, MYMEDIA_SUBSCRIPTIONS_STATE=str(state), LIBRARY=str(library)):
+    with server(root, 1, MYMEDIA_SUBSCRIPTIONS_STATE=str(state), LIBRARY=str(library)) as api:
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            current = json.loads(state.read_text())
+            current = subscription_state(api)
             status = current.get("status", {}).get("42", {})
             if status.get("localCheck"):
                 assert status["gaps"] == [1, 3] and not status["finished"]
@@ -389,9 +398,17 @@ def main():
             api("Configure", dict(serverName="Host regression", cacheGib=1, apply=True))
             expect_http(api, "/manage/events/export?from=bad", 400)
             expect_http(api, f"/manage/cover/{uuid4()}", 404)
+        with psycopg.connect(url) as reset:
+            reset.execute("DELETE FROM mymedia.acquisition_state")
         check_paused_inventory(root)
+        with psycopg.connect(url) as reset:
+            reset.execute("DELETE FROM mymedia.acquisition_state")
         check_active_inventory(root)
+        with psycopg.connect(url) as reset:
+            reset.execute("DELETE FROM mymedia.acquisition_state")
         check_subscription_deletion(root, "movie")
+        with psycopg.connect(url) as reset:
+            reset.execute("DELETE FROM mymedia.acquisition_state")
         check_subscription_deletion(root, "anime")
         check_metadata_sync(root)
         env = {k: v for k, v in os.environ.items() if not k.startswith("MYMEDIA_")}

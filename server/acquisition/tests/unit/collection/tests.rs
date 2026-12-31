@@ -77,3 +77,25 @@ fn adds_only_selected_missing_movies_and_preserves_existing_subscriptions() {
             .is_ok()
     );
 }
+
+#[test]
+fn interrupted_subscription_transfer_blocks_additions_but_allows_listing() {
+    let temp = tempdir().unwrap();
+    let app = service(&temp, false, false);
+    let worker = app.clone();
+    assert!(
+        thread::spawn(move || {
+            let _lock = worker.subscriptions.lock().unwrap();
+            panic!("simulate an interrupted subscription edit")
+        })
+        .join()
+        .is_err()
+    );
+    let mut request = json!({"movies":{"tmdb:1":{"title":"电影","year":2025}},"keys":["tmdb:1"]});
+    assert_eq!(app.collection(&request), Err("订阅写入不可用"));
+    request["keys"] = json!([]);
+    assert_eq!(
+        app.collection(&request).unwrap()["states"]["tmdb:1"],
+        "缺失"
+    );
+}

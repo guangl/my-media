@@ -1,8 +1,12 @@
-use super::{INVALID, decode_reply, discover, feeds, labels};
+use super::{INVALID, ManifestCache, decode_reply, discover, feeds, labels, quality_episode};
 use crate::support::{reply, with_env, with_http};
 use axum::http::Response;
 use serde_json::{Value, json};
-use std::{fs::File, time::Duration};
+use std::sync::Arc;
+use std::{
+    fs::File,
+    time::{Duration, Instant},
+};
 
 const CONFIG: &[(&str, &str)] = &[
     ("MYMEDIA_DISCOVERY_URL", "http://127.0.0.1:8879"),
@@ -89,4 +93,62 @@ fn keyword_search_omits_calendar_and_rejects_malformed_lists() {
             },
         );
     });
+}
+
+#[test]
+fn host_reuses_verified_manifests() {
+    let cache = ManifestCache::default();
+    assert!(cache.read("a", &|| Err("来源请求超时")).is_err());
+    let data = cache.read("a", &|| Ok(Arc::from([1]))).unwrap();
+    assert!(Arc::ptr_eq(&data, &cache.read("a", &|| panic!()).unwrap()));
+    assert!(cache.read("b", &|| Err("来源 HTTP 404")).is_err());
+    assert_eq!(cache.read("b", &|| panic!()), Err("来源 HTTP 404"));
+}
+
+#[test]
+fn manifest_capacity_never_evicts_in_flight_requests() {
+    let cache = ManifestCache::default();
+    for n in 0..16 {
+        cache.read(&n.to_string(), &|| Ok(Arc::from([1]))).unwrap();
+    }
+    let held = cache.0.lock().unwrap().clone();
+    cache.read("busy", &|| Ok(Arc::from([2]))).unwrap();
+    assert!(!cache.0.lock().unwrap().contains_key("busy"));
+    drop(held);
+    cache.read("new", &|| Ok(Arc::from([3]))).unwrap();
+    assert_eq!(cache.0.lock().unwrap().len(), 16);
+    with_env(CONFIG, || {
+        with_http(
+            |_| reply(json!({"resultJson": "\"Zm9v\""})),
+            || {
+                let pack = json!({"episodeRange":"1-3","ep":1,"url":"https://anibt.net/api/torrent/rel_pack.torrent"});
+                assert_eq!(quality_episode(pack, 1, 2), Ok(None));
+            },
+        )
+    });
+}
+
+#[test]
+fn full_manifest_cache_reuses_hits_refreshes_stale_data_and_reclaims_expired_slots() {
+    let cache = ManifestCache::default();
+    for i in 0..16 {
+        cache.read(&i.to_string(), &|| Ok(Arc::from([i]))).unwrap();
+    }
+    let expire = |key: &str| {
+        cache.0.lock().unwrap()[key]
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .0 = Instant::now();
+    };
+    assert_eq!(&*cache.read("0", &|| panic!("cache miss")).unwrap(), &[0]);
+    expire("0");
+    assert_eq!(&*cache.read("0", &|| Ok(Arc::from([77]))).unwrap(), &[77]);
+    expire("1");
+    cache.read("new", &|| Ok(Arc::from([88]))).unwrap();
+    let entries = cache.0.lock().unwrap();
+    assert_eq!(entries.len(), 16);
+    assert!(!entries.contains_key("1"));
+    assert!(entries.contains_key("new"));
 }

@@ -9,7 +9,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from coverage_suites import require_swift_cases
-from local_server import repo, server
+import psycopg
+from harness import repo, server, url
 from playwright.sync_api import expect, sync_playwright
 from subscriptions_people import check_people_subscriptions
 
@@ -87,7 +88,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         (root / "media").mkdir()
-        with server(root, 1, database_url="", MYMEDIA_VALKEY_URL="", MYMEDIA_TEST_GATEWAY="1",
+        with psycopg.connect(url) as db:
+            if not db.info.dbname.startswith("mymedia_test") or db.execute("SELECT to_regnamespace('mymedia')").fetchone()[0]:
+                raise RuntimeError("Use a fresh mymedia_test database")
+        with server(root, 1) as setup:
+            setup("Configure", dict(apply=True, serverName="Preview", cacheGib=1))
+        with server(root, 1, MYMEDIA_VALKEY_URL="", MYMEDIA_TEST_GATEWAY="1",
                     MYMEDIA_SUBSCRIPTIONS_STATE=str(root / "fixture.json"),
                     LIBRARY=str(root / "library"), STAGE=str(root / "downloads")) as api:
             initial = state(api.base)

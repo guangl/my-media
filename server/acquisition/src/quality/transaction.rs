@@ -191,3 +191,7 @@ pub(crate) fn execute(owner: &Acquisition, b: &Value) -> Result<Value> {
     }
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/quality/transaction/tests.rs"]
+mod tests;

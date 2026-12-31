@@ -212,8 +212,8 @@ pub(super) fn episode_window<'a>(anchor: &'a str, work: &str) -> Result<Order<'a
               (season='' OR season ~ '^[1-9][0-9]*$') AND episode ~ '^[1-9][0-9]*$' DESC,n LIMIT 1))
             ELSE replace($2,'start:','')::uuid END
         ), seasons AS (
-          SELECT season,(array_agg(id ORDER BY n))[1] AS \"firstId\",count(*) AS count,
-            count(*) FILTER(WHERE watched) AS watched,min(n) AS first_n FROM slots GROUP BY season
+          SELECT season,(SELECT first_slot.id FROM slots first_slot WHERE first_slot.n=min(s.n)) AS \"firstId\",count(*) AS count,
+            count(*) FILTER(WHERE watched) AS watched,min(n) AS first_n FROM slots s GROUP BY season
         ), page AS (
           {projection} JOIN (SELECT id,n FROM indexed) i USING(id) CROSS JOIN origin
           WHERE i.n BETWEEN lo AND lo+11 ORDER BY i.n,path,id

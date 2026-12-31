@@ -2,7 +2,6 @@ use super::{BUSY, Coordinator, UNAVAILABLE, defer, parallelism, request};
 use crate::infrastructure::db::{Database, ValueRow, connection, projection};
 use diesel::sql_query;
 use diesel_async::RunQueryDsl;
-use mymedia_acquisition::Acquisition;
 use serde_json::json;
 use std::path::Path;
 use std::{env, fs};
@@ -42,7 +41,7 @@ async fn monthly_plan_records_a_missing_catalog_item_and_defers_it() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("state.json");
     fs::write(&path, json!({"shows":{},"live":true}).to_string()).unwrap();
-    let (owner, _wake) = Acquisition::hosted(path.clone(), |_| Ok(false)).unwrap();
+    let (owner, _wake) = crate::subscriptions::host::fixture(path.clone(), |_| Ok(false)).unwrap();
     let runner = Coordinator {
         owner,
         monthly: true,

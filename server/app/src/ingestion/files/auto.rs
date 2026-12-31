@@ -138,7 +138,7 @@ pub(in crate::ingestion) async fn await_title(
 // Keep the existing durable intake request until that exact version is known.
 async fn delivered(root: String, path: String, fp: String) -> Option<bool> {
     let Some(owner) = host::local() else {
-        return Some(false);
+        return (!host::pending()).then_some(false);
     };
     tokio::task::spawn_blocking(move || {
         if !subscription_root(Path::new(&root)) {

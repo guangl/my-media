@@ -108,7 +108,7 @@ async fn forward(
         return StatusCode::NOT_FOUND.into_response();
     }
     let Some(owner) = subscriptions::host::local() else {
-        return failure("尚未启用订阅，请在主服务配置 MYMEDIA_SUBSCRIPTIONS_STATE 或下载器");
+        return failure("订阅服务未就绪，请检查数据库和 MYMEDIA_SUBSCRIPTIONS_ENABLED 配置");
     };
     relay(owner, &action, payload, &database, accepts_gzip(&headers)).await
 }

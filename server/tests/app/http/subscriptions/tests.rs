@@ -5,7 +5,6 @@ use axum::{
     http::{HeaderMap, StatusCode},
 };
 use flate2::read::GzDecoder;
-use mymedia_acquisition::Acquisition;
 use serde_json::{Value, json};
 use std::io::Read;
 
@@ -26,10 +25,10 @@ fn limits_subscriptions_requests_to_client_actions() {
 }
 
 #[tokio::test]
-async fn writes_and_reads_only_the_host_file() {
+async fn writes_and_reads_only_the_host_revision() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("subscriptions.json");
-    let (owner, _) = Acquisition::hosted(path.clone(), |_| Ok(false)).unwrap();
+    let (owner, _) = crate::subscriptions::host::fixture(path.clone(), |_| Ok(false)).unwrap();
     let database = Database::default();
     for (action, payload, status) in [
         ("interval", json!({"minutes":27}), StatusCode::OK),

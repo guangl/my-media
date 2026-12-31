@@ -1,9 +1,12 @@
 use super::{
-    INVALID, Qb, Transfer, completed, control, digest, guard_start, info_bytes, magnet, remote,
-    report, selection, skip, status, submission_url, task, torrent_hash, xunlei_load,
+    DUPLICATE, IN_FLIGHT, INVALID, Qb, Transfer, collides, completed, control, digest, guard_start,
+    info_bytes, magnet, remote, report, selection, skip, status, submission_url, task,
+    torrent_hash, xunlei_load,
 };
 use crate::{
-    Acquisition, Result, merge, now, s,
+    Acquisition, Result, merge, now,
+    quality::failover::COOLING,
+    s,
     support::{reply, with_env, with_http},
 };
 use axum::http::Response as Http;
@@ -957,5 +960,86 @@ fn new_upgrades_use_qb_when_xunlei_is_full_without_moving_live_receipts() {
         assert_eq!(before, state);
         state["jobs"]["pending"]["state"] = json!("取消");
         assert_eq!(xunlei_load(&state), 4);
+    });
+}
+
+#[test]
+fn transfer_collisions_include_pending_swaps_and_only_active_jobs() {
+    let url = format!("magnet:?xt=urn:btih:{HASH}");
+    let job = json!({"_expected":HASH,"url":url});
+    for (other, collision) in [
+        (json!({"state":"取消","_expected":HASH}), false),
+        (
+            json!({"_expected":SECOND,"_swap":{"next":{"_expected":HASH}}}),
+            true,
+        ),
+        (json!({"_expected":SECOND,"url":url}), true),
+        (json!({"_expected":SECOND,"url":"other"}), false),
+    ] {
+        assert_eq!(collides(&json!({"other":other}), &job), collision);
+    }
+    assert!(!collides(
+        &json!({"other":{"_expected":SECOND}}),
+        &json!({"_expected":HASH})
+    ));
+    let st = json!({"jobs":{"parked":{"_xl":{},"_parkedUntil":now()+60}},
+                    "_upgrades":{"active":{"_xl":{}},"finished":{"_xl":{},"state":"完成"}}});
+    assert_eq!(xunlei_load(&st), 1);
+}
+
+#[test]
+fn transfer_submission_checks_standby_and_cooldown_before_persisting() {
+    mounted(|service, _| {
+        let qb = Qb::connect(1).unwrap();
+        let mut st = service.read();
+        let url = format!("magnet:?xt=urn:btih:{HASH}");
+        let upgrade = json!({"movieId":"m","url":url});
+        st["_quality"]["standby"]["m"] = json!({"_expected":HASH});
+        for (key, job, reason) in [
+            ("other", json!({"movieId":"other","url":url}), IN_FLIGHT),
+            ("m", upgrade.clone(), DUPLICATE),
+            ("show", json!({"url":url,"n":1}), DUPLICATE),
+        ] {
+            assert_eq!(
+                qb.submit_with(&mut |_| panic!("must not reserve"), &mut st, key, job, &[]),
+                Err(reason)
+            );
+        }
+        st["_quality"]["standby"] = json!({});
+        st["_quality"]["rejected"]["other"]["attempts"][HASH] =
+            json!({"at":now(),"reason":"下载停滞"});
+        assert_eq!(
+            qb.submit_with(
+                &mut |_| panic!("must not reserve"),
+                &mut st,
+                "m",
+                upgrade,
+                &[]
+            ),
+            Err(COOLING)
+        );
+    });
+}
+
+#[test]
+fn transfer_submission_rolls_back_reservation_when_checkpoint_fails() {
+    mounted(|service, _| {
+        let qb = Qb::connect(1).unwrap();
+        let mut st = service.read();
+        let job = json!({"movieId":"m","url":format!("magnet:?xt=urn:btih:{HASH}")});
+        let result = qb.submit_with(
+            &mut |state| {
+                let receipt = &state["_upgrades"]["m"];
+                assert_eq!(receipt["_expected"], HASH);
+                assert_eq!(receipt["state"], "提交中");
+                Err("无法保存任务")
+            },
+            &mut st,
+            "m",
+            job,
+            &[],
+        );
+        assert_eq!(result, Err("无法保存任务"));
+        assert!(st["_upgrades"].get("m").is_none());
     });
 }

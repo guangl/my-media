@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import psycopg
+from acquisition_storage import check_storage
 from harness import server, url, wait_for, wait_for_idle_library
 
 
@@ -476,6 +477,7 @@ def main():
         media.mkdir()
         with server(root, 1) as api:
             api("Configure", {"apply": True, "serverName": "订阅状态测试", "cacheGib": 1})
+        check_storage(root, db)
         with db.transaction():
             cases.update(seed(db, media))
         with server(
@@ -493,7 +495,9 @@ def main():
             check(api, cases, compact=True)
             assert db.execute(versions).fetchall() == before
             print(f"Subscription readiness OK for {len(cases)} cases, including lock recovery")
+        db.execute("DELETE FROM mymedia.acquisition_state")
         check_slow_downloader(root)
+        db.execute("DELETE FROM mymedia.acquisition_state")
         check_saturated_arrivals(root, db)
 
 

@@ -39,6 +39,9 @@ provider_cases!(
     rejects_rate_limits_redirects_oversized_and_invalid_content,
     tmdb_authorization_uses_the_configured_key_format,
     surfaces_client_configuration_and_transport_errors,
+    public_reads_retry_transient_failures_once_and_stop_at_redirects,
+    public_reads_distinguish_status_and_manifest_errors,
+    runtime_translates_local_transport_failures,
 );
 provider_cases!(
     releases,
@@ -54,9 +57,20 @@ provider_cases!(
     private_source_modes_check_mount_and_reject_invalid_results,
     private_sources_retry_cold_results_and_skip_excluded_or_unsafe_rows,
     treats_special_markers_as_part_of_an_identified_movie_only,
+    quality_aliases_are_bound_to_the_correct_subject_and_season,
+    explicit_season_singles_never_trigger_pack_lookups,
+    mikan_distinguishes_season_from_range_start,
+    filters_aliases_and_bounds_the_number_of_queries,
+    verified_alias_selects_just_the_requested_file_and_limits_pack_lookups,
+    translates_pack_and_index_failures_without_leaking_transport_details,
+    split_season_preserves_verified_feed_episode,
 );
 mod manifest {
     mod tests {
+        #[test]
+        fn generic_packs_require_explicit_seasons_even_when_anime_ranges_are_valid() {
+            mymedia_subscriptions::season_packs::manifest::tests::generic_packs_require_explicit_seasons_even_when_anime_ranges_are_valid()
+        }
         #[test]
         fn rejects_unbounded_or_unrelated_episode_ranges() {
             mymedia_subscriptions::season_packs::manifest::tests::rejects_unbounded_or_unrelated_episode_ranges()

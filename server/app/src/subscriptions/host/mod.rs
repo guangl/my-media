@@ -1,5 +1,5 @@
 //! Main-process subscription owner. The lock, scheduler and download requests
-//! share one lifetime. Only the main process can open a subscription state file.
+//! share one lifetime. PostgreSQL owns the durable revision.
 use crate::{
     infrastructure::db::{self, Database, Db},
     media,
@@ -14,16 +14,37 @@ use serde_json::Value;
 use std::{
     env, io,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
+#[cfg(test)]
+pub(crate) use tests::fixture;
 use tokio::{runtime::Handle, time::timeout};
+
+pub(crate) mod cutover;
+mod store;
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn pending() -> bool {
+    ENABLED.load(Ordering::Acquire) && local().is_none()
+}
+pub(crate) fn shutdown() {
+    STOP.store(true, Ordering::Release);
+    if let Some(owner) = LOCAL.get() {
+        owner.shutdown();
+    }
+}
 
 static LOCAL: OnceLock<Arc<Acquisition>> = OnceLock::new();
 
 pub(crate) fn local() -> Option<&'static Arc<Acquisition>> {
-    LOCAL.get()
+    LOCAL.get().filter(|owner| !owner.stopping())
 }
 
 fn cycle(
@@ -206,7 +227,29 @@ fn location(path: Option<PathBuf>, remote: bool, configured: bool) -> io::Result
     }
 }
 
-pub(crate) fn start(
+/// A maintenance invocation never starts workers or contacts downloaders.
+/// The import transaction reads its own rows back before publishing revision 1.
+pub(crate) fn import(database: Database) -> io::Result<()> {
+    let path = env::var_os("MYMEDIA_SUBSCRIPTIONS_STATE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .ok_or_else(|| {
+            io::Error::other("请指定现有状态文件的绝对路径 MYMEDIA_SUBSCRIPTIONS_STATE")
+        })?;
+    let runtime = Handle::current();
+    let (stored, save, _lease) = runtime
+        .block_on(store::open(&database, runtime.clone(), true))
+        .map_err(io::Error::other)?;
+    if stored.is_some() {
+        tracing::info!("数据库已有订阅状态，已验证可读，跳过旧文件");
+        return Ok(());
+    }
+    Acquisition::persistent(path, None, save, |_| Ok(false), false).map_err(io::Error::other)?;
+    tracing::info!("订阅和下载状态已导入并核对");
+    Ok(())
+}
+
+pub(crate) async fn start(
     database: Arc<Database>,
     runtime: Handle,
     prepare: impl AsyncFn(&Db, &Value) -> Option<Value> + Send + 'static,
@@ -216,36 +259,63 @@ pub(crate) fn start(
             .filter(|s| !s.is_empty())
             .map(PathBuf::from),
         env::var("MYMEDIA_SUBSCRIPTIONS_URL").is_ok_and(|s| !s.trim().is_empty()),
-        mymedia_peers::enabled("MYMEDIA_QB_ENABLED")
+        mymedia_peers::enabled("MYMEDIA_SUBSCRIPTIONS_ENABLED")
+            || mymedia_peers::enabled("MYMEDIA_QB_ENABLED")
             || env::var("XUNLEI_PRIMARY").as_deref() == Ok("1"),
     )?
     else {
         return Ok(None);
     };
-    let catalogue = database.clone();
-    let background = runtime.clone();
-    let (service, wake) = Acquisition::hosted(path, move |receipt| {
-        let Some(stamp) = prefix(receipt) else {
-            return Ok(false);
-        };
-        let pool = catalogue.configured().ok_or("等待媒体库连接")?;
-        background.block_on(async {
-            timeout(Duration::from_secs(3), relocated(pool, &stamp))
+    ENABLED.store(true, Ordering::Release);
+    // An uninitialized database must still expose setup. Until it is ready
+    // intake and deletion are fenced, and no subscription can be scheduled.
+    let ready = if let Some(pool) = database.configured()
+        && let Ok(mut c) = db::connection(pool).await
+    {
+        db::inspect(&mut c).await.is_ok_and(|v| v > 0)
+    } else {
+        false
+    };
+    let initial = if ready {
+        let db = database.clone();
+        let handle = runtime.clone();
+        let path = path.clone();
+        Some(
+            tokio::task::spawn_blocking(move || activate(db, handle, path))
                 .await
-                .map_err(|_| "核对文件位置超时")?
-        })
-    })
-    .map_err(io::Error::other)?;
-    LOCAL
-        .set(service.clone())
-        .map_err(|_| io::Error::other("订阅调度已启动"))?;
-    if mymedia_peers::enabled("MYMEDIA_QB_ENABLED") {
-        runtime.spawn(monitor_downloader(service.clone()));
-    }
+                .map_err(io::Error::other)??,
+        )
+    } else {
+        None
+    };
     thread::Builder::new()
         .name("media-acquisition".into())
         .spawn(move || {
-            while !service.stopping() {
+            let (service, wake, lease) = if let Some(active) = initial {
+                active
+            } else {
+                loop {
+                    if STOP.load(Ordering::Acquire) {
+                        return;
+                    }
+                    if runtime.block_on(database.ready()).is_ok() {
+                        match activate(database.clone(), runtime.clone(), path.clone()) {
+                            Ok(active) => break active,
+                            Err(error) => {
+                                tracing::error!(%error,"订阅调度未启动");
+                                return;
+                            }
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                }
+            };
+            while !service.stopping() && !STOP.load(Ordering::Acquire) {
+                if !store::healthy(&lease, &runtime) {
+                    tracing::error!("订阅数据库会话中断，调度已停止，请重启主服务");
+                    service.shutdown();
+                    break;
+                }
                 if let Err(reason) = cycle(&service, &database, &runtime, &prepare) {
                     tracing::warn!(reason, "订阅调度暂未完成");
                 }
@@ -255,6 +325,43 @@ pub(crate) fn start(
             }
         })
         .map(Some)
+}
+
+type Active = (
+    Arc<Acquisition>,
+    std::sync::mpsc::Receiver<()>,
+    store::Lease,
+);
+fn activate(database: Arc<Database>, runtime: Handle, path: PathBuf) -> io::Result<Active> {
+    let (stored, save, lease) = runtime
+        .block_on(store::open(&database, runtime.clone(), true))
+        .map_err(io::Error::other)?;
+    let background = runtime.clone();
+    let (service, wake) = Acquisition::persistent(
+        path,
+        stored,
+        save,
+        move |receipt| {
+            let Some(stamp) = prefix(receipt) else {
+                return Ok(false);
+            };
+            let pool = database.configured().ok_or("等待媒体库连接")?;
+            background.block_on(async {
+                timeout(Duration::from_secs(3), relocated(pool, &stamp))
+                    .await
+                    .map_err(|_| "核对文件位置超时")?
+            })
+        },
+        false,
+    )
+    .map_err(io::Error::other)?;
+    LOCAL
+        .set(service.clone())
+        .map_err(|_| io::Error::other("订阅调度已启动"))?;
+    if mymedia_peers::enabled("MYMEDIA_QB_ENABLED") {
+        runtime.spawn(monitor_downloader(service.clone()));
+    }
+    Ok((service, wake, lease))
 }
 
 async fn monitor_downloader(service: Arc<Acquisition>) {

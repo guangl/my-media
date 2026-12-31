@@ -119,9 +119,24 @@ impl Host for Library<'_> {
         .load::<ValueRow>(&mut *c)
         .await
         .map_err(db::offline)?;
-        rows.into_iter()
-            .map(|row| serde_json::from_value(row.data).map_err(db::offline))
-            .collect()
+        let mut facts = Vec::new();
+        let mut rows = rows.into_iter().map(|r| r.data).peekable();
+        while let Some(mut row) = rows.next() {
+            if row["fact"] == "subject" {
+                let mut sequels = Vec::new();
+                if !row["sequel"].is_null() {
+                    sequels.push(row["sequel"].take());
+                }
+                while let Some(mut next) =
+                    rows.next_if(|v| v["fact"] == "subject" && v["subject"] == row["subject"])
+                {
+                    sequels.push(next["sequel"].take());
+                }
+                row["sequels"] = Value::Array(sequels);
+            }
+            facts.push(serde_json::from_value(row).map_err(db::offline)?);
+        }
+        Ok(facts)
     }
     async fn air_dates(&self, language: &str, show: i32, episode: u32) -> Result<Vec<String>> {
         let dates = sql_query(

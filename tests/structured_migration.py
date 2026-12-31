@@ -362,8 +362,28 @@ def check_structured_upgrade(db, migrations):
                     db.execute(sql)
                     check_schema(db)
                 assert db.execute("SELECT mymedia.subtitle_identity(%s)", (item,)).fetchone() == prior_guard
+            if version == 41:
+                db.execute("""INSERT INTO mymedia.playlist(id,title,summary,items,pinned,current_id,revision)
+                    VALUES(%s,'保存顺序','',ARRAY[%s::uuid],true,%s,7)""", (item, item, item))
+                db.execute("""INSERT INTO mymedia.anime_catalog(subject,title,original,platform,sequels)
+                    VALUES (202,'样本','','',ARRAY[12,13,12])""")
+
+                def check_relations():
+                    assert db.execute("""SELECT i.position,i.item_id,p.current_id,p.revision
+                        FROM mymedia.playlist_item i JOIN mymedia.playlist p ON p.id=i.playlist_id
+                        WHERE p.id=%s""", (item,)).fetchall() == [(1, item, item, 7)]
+                    assert db.execute("""SELECT sequel FROM mymedia.anime_sequel
+                        WHERE subject=202 ORDER BY position""").fetchall() == [(12,), (13,), (12,)]
+
+                with db.transaction(force_rollback=True):
+                    db.execute(sql)
+                    check_relations()
+                assert db.execute("SELECT items FROM mymedia.playlist WHERE id=%s", (item,)).fetchone() == ([item],)
+                assert db.execute("SELECT to_regclass('mymedia.acquisition_state')").fetchone() == (None,)
             db.execute(sql)
             db.execute("UPDATE mymedia.schema_version SET version=%s", (version,))
+            if version == 41:
+                check_relations()
             if version == 39:
                 guard = render_statement("""SELECT {{reservation|c}} FROM mymedia.catalog_item c
                     JOIN mymedia.library l ON l.id=c.library_id WHERE c.id=%s""")

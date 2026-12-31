@@ -232,10 +232,9 @@ with (
             return json.load(urlopen(req, timeout=8))
 
         def subscriptions():
-            path = root / "state.json"
-            if not path.exists():
-                return {}
-            return {show["ref"]: dict(show, key=key) for key, show in json.loads(path.read_text())["shows"].items()}
+            request = Request(api.base + "/api/subscriptions/state", b"{}", {"Content-Type": "application/json"})
+            with urlopen(request, timeout=8) as response:
+                return {show["ref"]: dict(show, key=key) for key, show in json.load(response)["shows"].items()}
 
         def change_subscription(action, **payload):
             request = Request(api.base + "/api/subscriptions/" + action, json.dumps(payload).encode(),

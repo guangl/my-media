@@ -7,9 +7,10 @@ use crate::mymedia::v1::{ShelfRequest, ShelfResponse};
 use connectrpc::ConnectError;
 use diesel::{
     QueryableByName, sql_query,
-    sql_types::{Array, Bool, Double, Integer, Text},
+    sql_types::{Bool, Double, Integer, Text},
 };
 use diesel_async::{AsyncConnection, RunQueryDsl};
+use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -51,17 +52,33 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
                        ids.iter().any(|v|!uuid(v)) || (!list.cover_id.is_empty() && !ids.contains(&list.cover_id.to_ascii_lowercase())){
                         return Err(invalid("检查片单名称、简介、封面和条目"));
                     }
-                    sql_query(include_str!("save.sql")).bind::<Text,_>(&list.id)
-                        .bind::<Integer,_>(list.revision as i32).bind::<Text,_>(list.title.trim())
-                        .bind::<Text,_>(&list.summary).bind::<Text,_>(&list.cover_id)
-                        .bind::<Array<Text>,_>(ids).bind::<Bool,_>(list.pinned)
-                        .execute(&mut conn).await
+                    let args=[json!(list.id),json!(list.revision),json!(list.title.trim()),json!(list.summary),json!(list.cover_id),json!(list.pinned)];
+                    let members=ids.iter().enumerate().map(|(i,id)|json!([id,i+1])).collect::<Vec<_>>();
+                    conn.transaction::<_,diesel::result::Error,_>(async |c|{
+                        let n=db::batch(include_str!("save.sql"),&args,&["uuid","integer"],&members)?.execute(c).await?;
+                        if n==0 {
+                            // Compare after ON CONFLICT has locked the latest revision. A replay
+                            // must match every member and its position, including the empty list.
+                            return Ok(db::batch("WITH incoming(item_id,position) AS (VALUES ($7::uuid, $8::integer))
+                                SELECT p.id FROM mymedia.playlist p WHERE p.id=$1::uuid AND NOT p.deleted
+                                AND p.revision=$2::integer+1 AND p.title=$3 AND p.summary=$4
+                                AND p.cover_id IS NOT DISTINCT FROM NULLIF($5,'')::uuid AND p.pinned=$6::boolean
+                                AND NOT EXISTS(SELECT FROM incoming i FULL JOIN
+                                (SELECT item_id,position FROM mymedia.playlist_item WHERE playlist_id=$1::uuid) old
+                                USING(item_id,position) WHERE i.item_id IS NULL OR old.item_id IS NULL)",
+                                &args,&["uuid","integer"],&members)?.load::<ValueRow>(c).await?.len());
+                        }
+                        sql_query("DELETE FROM mymedia.playlist_item WHERE playlist_id=$1::uuid").bind::<Text,_>(&list.id).execute(c).await?;
+                        let rows=ids.iter().enumerate().map(|(i,id)|json!([list.id,id,i+1])).collect::<Vec<_>>();
+                        db::insert(c,"INSERT INTO mymedia.playlist_item(playlist_id,item_id,position)",&["uuid","uuid","integer"],&rows).await?;
+                        Ok(n)
+                    }).await
                 },
                 "delete"=>sql_query("UPDATE mymedia.playlist SET deleted=true WHERE id=$1::uuid AND revision=$2")
                     .bind::<Text,_>(&list.id).bind::<Integer,_>(list.revision as i32).execute(&mut conn).await,
                 _=>{
                     if !uuid(&r.item_id){return Err(invalid("请选择播放条目"));}
-                    sql_query("UPDATE mymedia.playlist SET current_id=$2::uuid WHERE id=$1::uuid AND NOT deleted AND $2::uuid=ANY(items)")
+                    sql_query("UPDATE mymedia.playlist SET current_id=$2::uuid WHERE id=$1::uuid AND NOT deleted AND EXISTS(SELECT FROM mymedia.playlist_item WHERE playlist_id=$1::uuid AND item_id=$2::uuid)")
                         .bind::<Text,_>(&list.id).bind::<Text,_>(&r.item_id).execute(&mut conn).await
                 }
             }.map_err(offline)?;
@@ -173,7 +190,17 @@ pub async fn handle(pool: &db::Db, r: ShelfRequest) -> Result<ShelfResponse> {
                 let rows=sql_query(crate::infrastructure::db::projection::render(include_str!("read.sql"))).load::<ValueRow>(c).await?;
                 ValueRow::with_children(rows,&["continuing","following","unwatched","nextUp","recent","updated","today"],"itemId","recentSeasons")?
             } else {serde_json::json!({})};
-            report["playlists"]=ValueRow::all(c,include_str!("lists.sql")).await?;
+            let mut lists:Vec<Value>=Vec::new();
+            for row in sql_query(include_str!("lists.sql")).load::<ValueRow>(c).await?{
+                let mut list=row.data;
+                let id=list.as_object_mut().unwrap().remove("item_id").unwrap();
+                if lists.last().is_none_or(|prev|prev["id"]!=list["id"]) {
+                    list["items"]=json!([]);
+                    lists.push(list);
+                }
+                if !id.is_null(){lists.last_mut().unwrap()["items"].as_array_mut().unwrap().push(id);}
+            }
+            report["playlists"]=Value::Array(lists);
             report["favorites"]=ValueRow::all(c,"SELECT kind,name,coalesce(item_id::text,'') AS \"itemId\",
                 CASE WHEN kind='character' AND identity LIKE 'BGM:%' THEN substr(identity,5) ELSE '' END AS \"bangumiCharacterId\",
                 CASE WHEN kind='person' AND identity LIKE 'TMDB:%' THEN substr(identity,6) ELSE '' END AS \"tmdbPersonId\"

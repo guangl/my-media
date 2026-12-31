@@ -354,3 +354,7 @@ pub(super) fn stage(
     disk::sync_stage(&tmp)?;
     Ok(tmp)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/quality/subtitles/tests.rs"]
+mod tests;

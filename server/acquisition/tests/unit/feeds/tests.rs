@@ -144,7 +144,15 @@ fn sync_rejects_damaged_credentials_and_invalid_feeds() {
     let path = service.path.with_extension("anibt");
     assert_eq!(sync(&service, &json!({})), Err("请先连接个人 RSS"));
     fs::write(&path, b"{").unwrap();
-    assert_eq!(sync(&service, &json!({})), Err("个人 RSS 无效"));
+    drop(service);
+    assert!(matches!(
+        Acquisition::open(dir.path().join("state.json"), "test".into(), true, false),
+        Err("个人 RSS 无效")
+    ));
+    fs::remove_file(&path).unwrap();
+    let service = Acquisition::open(dir.path().join("state.json"), "test".into(), true, false)
+        .unwrap()
+        .0;
     with_http(
         |_| Ok(Response::new("malformed").into()),
         || {
@@ -154,13 +162,8 @@ fn sync_rejects_damaged_credentials_and_invalid_feeds() {
             );
         },
     );
-    assert_eq!(fs::read(&path).unwrap(), b"{");
-    fs::remove_file(&path).unwrap();
-    fs::create_dir(&path).unwrap();
-    assert_eq!(
-        sync(&service, &json!({"disconnect":true})),
-        Err("无法移除个人 RSS")
-    );
+    assert!(!path.exists());
+    assert!(service.read().get("_personalFeed").is_none());
 }
 fn rss(items: &[(i64, &str, &str)]) -> String {
     let mut xml = "<rss><channel>".to_owned();
@@ -213,7 +216,7 @@ fn sync_counts_distinct_matches_and_resumes_only_previously_active_subscriptions
             assert_eq!(status["added"], 1);
             assert_eq!(status["matched"], 5);
             assert_eq!(status["skipped"], 3);
-            assert!(!service.read().to_string().contains("secret"));
+            assert!(!service.snapshot(&json!({})).to_string().contains("secret"));
             assert_eq!(service.read()["shows"][&key]["feeds"][0]["url"], PERSONAL);
             sync(&service, &json!({})).unwrap();
             assert_eq!(service.personal.lock().unwrap()["added"], 0);
@@ -308,11 +311,9 @@ fn releases_filter_personal_feeds_remap_episodes_and_preserve_source_indexes() {
         .unwrap()
         .0;
     let mut show = json!({"automatic":true,"bgm":42,"title":"title","feeds":[{"url":feed(42)},{"url":PERSONAL},{"url":"https://other.test/"}]});
-    fs::write(
-        service.path.with_extension("anibt"),
-        br#"{"key":"secret","limit":50}"#,
-    )
-    .unwrap();
+    let mut state = service.read();
+    state["_personalFeed"] = json!({"key":"secret","limit":50});
+    service.commit(&state).unwrap();
     with_http(
         |r| {
             match r.url().path(){
@@ -342,7 +343,8 @@ fn releases_filter_personal_feeds_remap_episodes_and_preserve_source_indexes() {
             assert_eq!(releases(&service, &show).0[2]["ep"], 13);
         },
     );
-    fs::remove_file(service.path.with_extension("anibt")).unwrap();
+    state.as_object_mut().unwrap().remove("_personalFeed");
+    service.commit(&state).unwrap();
     show["automatic"] = json!(true);
     show["feeds"][0]["offset"] = json!(0);
     with_http(

@@ -1,10 +1,9 @@
-//! Exclusive file lock, version migration and atomic publication of acquisition state.
+//! Validate legacy input once. Publish a revision only after the host commits it.
 use crate::{Result, delivery, entries, merge, migration, model};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
-    io::Write,
     path::{Path as FilePath, PathBuf},
     sync::{
         Arc, Mutex, OnceLock, RwLock,
@@ -12,19 +11,9 @@ use std::{
         mpsc,
     },
 };
-use tempfile::NamedTempFile;
-
-pub(crate) fn write_json(path: &FilePath, v: &Value) -> Result<()> {
-    let write = || -> std::io::Result<()> {
-        let mut tmp = NamedTempFile::new_in(path.parent().unwrap())?;
-        serde_json::to_writer(&mut tmp, v)?;
-        tmp.flush()?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(path)?;
-        Ok(())
-    };
-    write().map_err(|_| "无法保存订阅状态")
-}
+#[cfg(test)]
+#[path = "../tests/unit/state/tests.rs"]
+mod tests;
 
 // Explicit unlock also releases a descriptor briefly inherited by a child
 // process between fork and exec, including on a failed state load.
@@ -71,16 +60,22 @@ impl DeliveryIndex {
     }
 }
 
+/// The host owns the database session. No credentials or connection types
+/// cross the controller boundary. The old value is the published revision.
+pub type Persist = dyn Fn(Option<&Value>, &Value) -> Result<()> + Send + Sync;
+
 pub struct Acquisition {
     pub(crate) relocated: Box<Relocated>,
+    #[cfg(test)]
     pub(crate) path: PathBuf,
-    _lock: StateLock,
+    _lock: Option<StateLock>,
+    persist: Box<Persist>,
     #[cfg(test)]
     pub(crate) token: String,
     pub(crate) preview: bool,
     pub(crate) private: bool,
     pub(crate) state: RwLock<Arc<Revision>>,
-    // Only publication and the final atomic file swap use the state writer.
+    // Only publication and the database transaction use the state writer.
     // Neither the subscription lane nor the quality lane owns review slots.
     pub(crate) writer: Mutex<()>,
     pub(crate) subscriptions: Mutex<()>,
@@ -97,34 +92,6 @@ pub struct Acquisition {
 }
 
 impl Acquisition {
-    /// The host owns the exclusive state lock and drives each phase itself.
-    pub fn hosted(
-        path: PathBuf,
-        relocated: impl Fn(&Value) -> Result<bool> + Send + Sync + 'static,
-    ) -> Result<(Arc<Self>, mpsc::Receiver<()>)> {
-        #[cfg(feature = "fixtures")]
-        let preview = crate::var("MYMEDIA_TEST_GATEWAY") == "1";
-        #[cfg(not(feature = "fixtures"))]
-        let preview = false;
-        let (mut service, rx) = Self::open(path, String::new(), preview, false)?;
-        let engine = Arc::get_mut(&mut service).unwrap();
-        engine.relocated = Box::new(relocated);
-        let mut state = engine.read();
-        if migration::restore(&mut state) {
-            engine.commit(&state)?;
-        }
-        Ok((service, rx))
-    }
-
-    /// Offline ANI-RSS import uses the same exclusive lock as the main server.
-    /// Never reconcile or rewrite an existing library during a dry run.
-    pub fn for_cutover(path: PathBuf) -> Result<Arc<Self>> {
-        if !path.is_absolute() {
-            return Err("需要主服务订阅状态文件的绝对路径");
-        }
-        Ok(Self::open(path, String::new(), false, false)?.0)
-    }
-
     pub fn saved_details(&self, show: &Value) -> Option<Value> {
         let revision = self.state.read().ok()?.clone();
         let state = &revision.data;
@@ -139,68 +106,132 @@ impl Acquisition {
         let _ = self.wake.try_send(());
     }
 
-    pub(crate) fn open(
+    pub fn persistent(
         path: PathBuf,
+        stored: Option<Value>,
+        persist: Box<Persist>,
+        relocated: impl Fn(&Value) -> Result<bool> + Send + Sync + 'static,
+        offline: bool,
+    ) -> Result<(Arc<Self>, mpsc::Receiver<()>)> {
+        #[cfg(feature = "fixtures")]
+        let preview = crate::var("MYMEDIA_TEST_GATEWAY") == "1";
+        #[cfg(not(feature = "fixtures"))]
+        let preview = false;
+        let (mut service, rx) = Self::initialize(
+            path,
+            stored,
+            persist,
+            String::new(),
+            preview,
+            false,
+            !offline,
+        )?;
+        Arc::get_mut(&mut service).unwrap().relocated = Box::new(relocated);
+        Ok((service, rx))
+    }
+
+    fn initialize(
+        path: PathBuf,
+        stored: Option<Value>,
+        persist: Box<Persist>,
         _token: String,
         preview: bool,
         private: bool,
+        activate: bool,
     ) -> Result<(Arc<Self>, mpsc::Receiver<()>)> {
-        fs::create_dir_all(path.parent().ok_or("状态文件路径无效")?)
-            .map_err(|_| "状态目录不可用")?;
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path.with_extension("lock"))
-            .map_err(|_| "状态锁不可用")?;
-        lock.try_lock().map_err(|_| "订阅服务正在运行")?;
-        let lock = StateLock(lock);
+        let mut legacy_lock = None;
+        let input = if let Some(v) = &stored {
+            Some(v.clone())
+        } else {
+            fs::create_dir_all(path.parent().ok_or("状态文件路径无效")?)
+                .map_err(|_| "状态目录不可用")?;
+            let lock = File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path.with_extension("lock"))
+                .map_err(|_| "状态锁不可用")?;
+            lock.try_lock().map_err(|_| "订阅服务正在运行")?;
+            let guard = StateLock(lock);
+            legacy_lock = Some(guard);
+            match fs::read(&path) {
+                Ok(data) => {
+                    Some(serde_json::from_slice::<Value>(&data).map_err(|_| "订阅状态损坏")?)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err("无法读取订阅状态"),
+            }
+        };
         let mut state = json!({"live":false,"interval":15,"shows":{},"status":{},"jobs":{},"history":{},"events":[],"seen":{},"outbox":[],"notes":{},"templates":{},"people":{}});
-        match fs::read(&path) {
-            Ok(data) => {
-                let saved: Value = serde_json::from_slice(&data).map_err(|_| "订阅状态损坏")?;
-                if !saved["shows"].is_object() || !saved["live"].is_boolean() {
+        if let Some(saved) = input {
+            if !saved["shows"].is_object() || !saved["live"].is_boolean() {
+                return Err("订阅状态无效");
+            }
+            merge(&mut state, saved);
+            for k in [
+                "shows",
+                "status",
+                "jobs",
+                "history",
+                "people",
+                "templates",
+                "seen",
+                "notes",
+            ] {
+                if !state[k].is_object() {
                     return Err("订阅状态无效");
                 }
-                merge(&mut state, saved);
-                for k in [
-                    "shows",
-                    "status",
-                    "jobs",
-                    "history",
-                    "people",
-                    "templates",
-                    "seen",
-                    "notes",
-                ] {
-                    if !state[k].is_object() {
-                        return Err("订阅状态无效");
-                    }
-                }
-                if !state["events"].is_array() || !state["outbox"].is_array() {
-                    return Err("订阅记录无效");
-                }
-                migration::park(&mut state)?;
-                for (key, show) in state["shows"].as_object_mut().unwrap() {
-                    if show["kind"] == "anime" {
-                        model::normalize_feeds(show)?;
-                    }
-                    migration::validate(key, show)?;
-                }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            _ => return Err("无法读取订阅状态"),
+            if !state["events"].is_array() || !state["outbox"].is_array() {
+                return Err("订阅记录无效");
+            }
+            migration::park(&mut state)?;
+            for (key, show) in state["shows"].as_object_mut().unwrap() {
+                if show["kind"] == "anime" {
+                    model::normalize_feeds(show)?;
+                }
+                migration::validate(key, show)?;
+            }
+        }
+        if stored.is_none() {
+            crate::remove(&mut state, "_personalFeed");
+            match fs::read(path.with_extension("anibt")) {
+                Ok(bytes) => {
+                    let params: Value =
+                        serde_json::from_slice(&bytes).map_err(|_| "个人 RSS 无效")?;
+                    state["_personalFeed"] = params;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err("无法读取个人 RSS"),
+            }
+        }
+        let connected = state.get("_personalFeed").is_some();
+        if connected
+            && !(state["_personalFeed"]["key"].as_str().is_some_and(|key| {
+                (1..=1024).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
+            }) && state["_personalFeed"]["limit"]
+                .as_u64()
+                .is_some_and(|v| (1..=200).contains(&v)))
+        {
+            return Err("个人 RSS 无效");
         }
         if preview && state["live"] == true {
             return Err("不可使用生产状态作为验收副本");
         }
         let (wake, rx) = mpsc::sync_channel(1);
-        let connected = path.with_extension("anibt").is_file();
+        if activate {
+            migration::restore(&mut state);
+            if stored.as_ref() != Some(&state) {
+                persist(stored.as_ref(), &state)?;
+            }
+        }
         Ok((
             Arc::new(Self {
                 relocated: Box::new(|_| Ok(false)),
+                #[cfg(test)]
                 path,
-                _lock: lock,
+                _lock: legacy_lock,
+                persist,
                 #[cfg(test)]
                 token: _token,
                 preview,
@@ -311,7 +342,11 @@ impl Acquisition {
 
     // Called only by a serialized writer. Publish after durable replacement.
     pub(crate) fn commit(&self, st: &Value) -> Result<()> {
-        write_json(&self.path, st)?;
+        let current = self.revision();
+        if current.data == *st {
+            return Ok(());
+        }
+        (self.persist)(Some(&current.data), st).inspect_err(|_| self.shutdown())?;
         // Build and release large JSON trees outside the publication lock.
         let next = Arc::new(Revision::new(st.clone()));
         let previous = std::mem::replace(&mut *self.state.write().unwrap(), next);

@@ -63,6 +63,9 @@ fn unavailable() -> connectrpc::ConnectError {
 }
 
 pub(crate) async fn preview(sources: &[Source<'_>]) -> Result<Vec<Subscription>> {
+    if super::host::pending() {
+        return Err(unavailable());
+    }
     if super::host::local().is_none() {
         return Ok(Vec::new());
     }

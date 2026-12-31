@@ -85,6 +85,7 @@ def _server(root, number, database_url, port, release, overrides):
     env = dict(
         os.environ,
         MYMEDIA_SUBSCRIPTIONS_STATE="",
+        MYMEDIA_SUBSCRIPTIONS_ENABLED="",
         MYMEDIA_SUBSCRIPTIONS_URL="",
         MYMEDIA_TEST_GATEWAY="",
         QB_URL="",
@@ -160,6 +161,8 @@ def _server(root, number, database_url, port, release, overrides):
                 assert expected == e.code, (e.code, e.read())
 
         for _ in range(100):
+            if p.poll() is not None:
+                raise RuntimeError(f"server exited during startup ({p.returncode})")
             try:
                 with urlopen(f"http://{bind}/healthz", timeout=1) as r:
                     assert r.read() == b"ok"
