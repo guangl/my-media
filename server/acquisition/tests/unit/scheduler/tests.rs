@@ -1141,8 +1141,8 @@ fn prefers_available_4k_even_without_chinese_subtitles() {
     let raw = json!({"title":"Show 2160p RAW","score":1,"seeders":2});
     let translated = json!({"title":"Show 1080p CHS","score":70_000_000_000i64,"seeders":50});
     let stalled = json!({"title":"Show 2160p","score":1,"seeders":0});
-    assert!(super::priority(&raw) > super::priority(&translated));
-    assert!(super::priority(&translated) > super::priority(&stalled));
+    assert!(super::priority(&raw, true) > super::priority(&translated, true));
+    assert!(super::priority(&translated, true) > super::priority(&stalled, true));
 }
 
 #[test]
@@ -1904,4 +1904,14 @@ fn transfer_poll_ignores_busy_and_superseded_receipts() {
         assert_eq!(latest["_upgrades"]["m"]["tag"], "replacement");
         assert_eq!(latest["_upgrades"]["m"]["state"], "提交中");
     });
+}
+
+#[test]
+fn prefers_translatable_tracks_over_raw_at_equal_resolution() {
+    let raw = json!({"title":"Show 1080p [RAW]","score":800,"seeders":30});
+    let foreign = json!({"title":"Show 1080p [EN]","score":700,"seeders":20});
+    let chinese = json!({"title":"Show 1080p","subtitle":"CHS","score":100,"seeders":3});
+    assert!(super::priority(&chinese, true) > super::priority(&foreign, true));
+    assert!(super::priority(&foreign, true) > super::priority(&raw, true));
+    assert!(super::priority(&raw, false) > super::priority(&foreign, false));
 }

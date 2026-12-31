@@ -391,7 +391,14 @@
     "quality::transaction::tests::transfer_reservation_rejects_changed_jobs_revisions_and_queued_decisions",
     "scheduler::tests::transfer_poll_ignores_busy_and_superseded_receipts",
     "state::tests::imports_feed_once_and_publishes_receipt_removal",
-    "state::tests::rejects_unreadable_or_invalid_feed_before_import"
+    "state::tests::rejects_unreadable_or_invalid_feed_before_import",
+    "anime::tests::automatic_whole_season_calendar_matches_normalized_feed",
+    "anime::tests::calendar_keeps_absolute_numbers_for_custom_or_unconfirmed_seasons",
+    "anime::tests::calendar_keeps_season_numbers_when_they_already_start_at_one",
+    "anime::tests::split_numbering_only_applies_to_automatic_subject_feeds",
+    "anime::tests::split_season_keeps_prior_episodes_and_rejects_ambiguous_numbers",
+    "model::tests::only_new_season_subscriptions_drop_the_repeated_suffix",
+    "scheduler::tests::prefers_translatable_tracks_over_raw_at_equal_resolution"
   ],
   "cutover": [
     "tests::forwards_the_directory_and_only_explicit_apply_flags",

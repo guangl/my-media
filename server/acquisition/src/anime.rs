@@ -1,5 +1,5 @@
 //! Subscription policy and the per-controller programme cache live with the host.
-use crate::{Acquisition, Result, merge, model, now, num, remove, rows, s};
+use crate::{Acquisition, Result, merge, model, now, num, releases, remove, rows, s};
 use mymedia_subscriptions::anime;
 use serde_json::{Value, json};
 
@@ -30,6 +30,50 @@ pub(super) fn episode_offset(show: &Value) -> i64 {
         .find(|f| f["url"] == url)
         .or_else(|| feeds.first())
         .map_or(0, |f| num(&f["offset"]))
+}
+
+// An automatic subject feed may carry absolute, season or cour numbers.
+// Keep custom feeds and explicit corrections literal. Never guess when the
+// same bare number can identify two different episodes of a split season.
+pub(super) fn release_number(show: &Value, row: &Value) -> i64 {
+    if let Some(n) = show["corrections"][s(&row["title"])].as_i64() {
+        return n;
+    }
+    let ep = num(&row["ep"]);
+    if ep <= 0 {
+        return 0;
+    }
+    let feed = &show["feeds"][num(&row["index"]) as usize];
+    let offset = num(&feed["offset"]);
+    let shifted = ep.saturating_add(offset);
+    let first = num(&show["start"]);
+    let total = num(&show["total"]);
+    if show["automatic"] != true
+        || offset >= 0
+        || !(2..=total).contains(&first)
+        || feed["url"] != model::feed(num(&show["bgm"]))
+    {
+        return shifted;
+    }
+    let season = first..=total;
+    if let Some((sn, n)) = releases::episode(s(&row["title"])) {
+        return if sn == num(&show["season"])
+            && season.contains(&n)
+            && (n == ep || n == shifted || n - first + 1 == ep)
+        {
+            n
+        } else {
+            0
+        };
+    }
+    let relative = ep.saturating_add(first - 1);
+    let mut options = [shifted, ep, relative]
+        .into_iter()
+        .filter(|n| season.contains(n));
+    match (options.next(), options.next()) {
+        (Some(n), None) => n,
+        _ => 0,
+    }
 }
 
 /// The host resolves one Bangumi subject to its position in a TMDB season.
@@ -82,6 +126,26 @@ pub fn metadata(
         }
         _ => crate::discovery::episodes(id, show["renew"] == true)?,
     };
+    // The default automatic RSS feed already converts whole seasons to
+    // 1..N. Apply the same conversion to the calendar only when a complete
+    // contiguous block agrees with the configured season length.
+    let mut data = data;
+    if show["automatic"] == true
+        && offset == 0
+        && num(&show["start"]) == 1
+        && num(&show["season"]) > 1
+        && rows(&show["feeds"]).len() == 1
+        && show["feeds"][0]["url"] == model::feed(id)
+        && let Some((first, last)) = data.numbering
+        && first > 1
+        && last - first + 1 == num(&show["total"])
+        && matches!(mapped, Ok(None) | Ok(Some(AnimeGuide { first: 1, .. })))
+    {
+        for ep in &mut data.aired {
+            *ep -= first - 1;
+        }
+        data.numbering = Some((1, data.episode_count));
+    }
     let range = data
         .numbering
         .map(|(first, last)| (first.saturating_add(offset), last.saturating_add(offset)));

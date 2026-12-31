@@ -8,6 +8,7 @@ pub(crate) use mymedia_subscriptions::model::{
 };
 use regex::Regex;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
 pub fn name(show: &Value) -> String {
     media_organizer_core::intake::title(s(&show["kind"]), s(&show["title"]))
@@ -25,7 +26,17 @@ fn check_destination(show: &Value) -> Result<()> {
 }
 
 pub fn build(row: &Value, backup: bool, private: bool) -> Result<Value> {
-    let show = subscription::build(row, backup, private)?;
+    let mut show = subscription::build(row, backup, private)?;
+    // The organizer already creates a season directory. Preserve title
+    // qualifiers, explicit edits and imported names.
+    if !backup && show["kind"] == "anime" && num(&show["season"]) > 1 {
+        static SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)^(\S.*?)\s*(?:第\s*(?:[一二三四五六七八九十]|[0-9]{1,2})\s*季|\s+Season\s+[0-9]{1,2})$").unwrap()
+        });
+        if let Some(parts) = SUFFIX.captures(s(&show["title"])) {
+            show["title"] = json!(parts[1].trim_end());
+        }
+    }
     check_destination(&show)?;
     Ok(show)
 }

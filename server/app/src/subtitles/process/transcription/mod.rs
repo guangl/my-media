@@ -8,9 +8,8 @@ use crate::{
     subtitles::{Task, setting},
 };
 use std::{path::Path, process::Stdio};
-use subtitle_core::providers;
 use subtitle_core::{
-    Cue, Work,
+    Cue, Work, providers,
     transcription::{self, STEP, Segment},
 };
 use tokio::{
@@ -105,7 +104,9 @@ async fn recognize(
             }
         }
     }
-    if !child.wait().await.is_ok_and(|s| s.success()) {
+    let status = child.wait().await.map_err(|_| FAILED)?;
+    if !status.success() {
+        tracing::warn!(%status, "whisper-cli exited before writing a transcript");
         return Err(FAILED);
     }
     providers::local(&temp.path().join("transcript.srt")).await
@@ -121,6 +122,12 @@ async fn model_version(model: &str) -> Work<String> {
 }
 
 pub(super) async fn transcribe(pool: &db::Db, task: &Task) -> Work<Vec<Cue>> {
+    transcribe_segments(pool, task).await.inspect_err(|reason| {
+        tracing::warn!(item_id = %task.item_id, reason, "subtitle transcription did not finish");
+    })
+}
+
+async fn transcribe_segments(pool: &db::Db, task: &Task) -> Work<Vec<Cue>> {
     let model = setting("MYMEDIA_WHISPER_MODEL").ok_or("没有文字字幕，请配置本地 Whisper 模型")?;
     let version = model_version(&model).await?;
     let key = checkpoint::key(task, &model, &version);
@@ -133,14 +140,16 @@ pub(super) async fn transcribe(pool: &db::Db, task: &Task) -> Work<Vec<Cue>> {
         let part = Segment::new(start, total);
         let path = dir.join(format!("{start}.part"));
         let (chunk, len) = if let Some(data) = checkpoint::read(&path).await
-            && let Ok(chunk) = part.parse(&data)
+            && let Ok(chunk) = part.parse_whisper(&data)
         {
             (chunk, data.len())
         } else {
             task.stage(pool, &format!("本地音轨转写 {}%", part.percent(0)))
                 .await?;
             let data = recognize(pool, task, &model, &dir, part).await?;
-            let chunk = part.parse(&data)?;
+            let chunk = part.parse_whisper(&data).inspect_err(|reason| {
+                tracing::warn!(item_id = %task.item_id, start, length = part.length(), reason, "invalid Whisper segment");
+            })?;
             let len = data.len();
             if model_version(&model).await? != version {
                 return Err("转写模型已更换");

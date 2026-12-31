@@ -263,3 +263,141 @@ fn a_verified_local_archive_completes_the_mapped_season_without_network() {
     v["renew"] = json!(true);
     assert!(super::metadata(&mut v, &mut json!({}), &|_| Ok(Some(mapped))).is_err());
 }
+
+#[test]
+fn split_season_keeps_prior_episodes_and_rejects_ambiguous_numbers() {
+    let mut item = show();
+    item["season"] = json!(3);
+    item["start"] = json!(13);
+    item["total"] = json!(25);
+    item["feeds"][0]["offset"] = json!(-24);
+    for (ep, title, expected) in [
+        (37, "Show", 13),
+        (49, "Show", 25),
+        (1, "Show", 13),
+        (12, "Show", 24),
+        (13, "Show", 0),
+        (13, "Show S03E13", 13),
+        (1, "Show S03E13", 13),
+        (1, "Show S02E13", 0),
+        (37, "Show S03E13", 13),
+        (1, "Show S03E12", 0),
+        (1, "Show S03E15", 0),
+        (14, "Show", 14),
+        (36, "Show", 0),
+        (0, "Show", 0),
+    ] {
+        assert_eq!(
+            super::release_number(&item, &json!({"ep":ep,"title":title})),
+            expected,
+            "{ep} {title}"
+        );
+    }
+    item["corrections"] = json!({"Show":25});
+    assert_eq!(
+        super::release_number(&item, &json!({"ep":13,"title":"Show"})),
+        25
+    );
+    item["automatic"] = json!(false);
+    assert_eq!(
+        super::release_number(&item, &json!({"ep":1,"title":"Other"})),
+        -23
+    );
+}
+
+#[test]
+fn automatic_whole_season_calendar_matches_normalized_feed() {
+    with_http(
+        |req| match req.url().path() {
+            "/v0/subjects/1" => reply(json!({"id":1,"eps":2})),
+            "/v0/episodes" => reply(
+                json!({"data":[{"sort":51,"airdate":"2020-01-01"},{"sort":52,"airdate":"2020-01-08"}]}),
+            ),
+            _ => panic!(),
+        },
+        || {
+            let mut item = show();
+            item["season"] = json!(3);
+            item["total"] = json!(2);
+            let mut info = json!({});
+            metadata(&mut item, &mut info).unwrap();
+            assert_eq!(info["aired"], json!([1, 2]));
+            assert_eq!(info["confirmedTotal"], 2);
+            item["automatic"] = json!(false);
+            let mut info = json!({});
+            metadata(&mut item, &mut info).unwrap();
+            assert_eq!(info["aired"], json!([51, 52]));
+            assert!(info["confirmedTotal"].is_null());
+        },
+    );
+}
+
+#[test]
+fn split_numbering_only_applies_to_automatic_subject_feeds() {
+    let mut item = show();
+    item["season"] = json!(3);
+    item["total"] = json!(25);
+    let row = json!({"ep":1,"title":"Show"});
+    item["start"] = json!(13);
+    assert_eq!(super::release_number(&item, &row), 1);
+    item["feeds"][0]["offset"] = json!(-24);
+    item["start"] = json!(1);
+    assert_eq!(super::release_number(&item, &row), -23);
+    item["start"] = json!(13);
+    item["feeds"][0]["url"] = json!("https://feed.example/custom");
+    assert_eq!(super::release_number(&item, &row), -23);
+}
+
+#[test]
+fn calendar_keeps_absolute_numbers_for_custom_or_unconfirmed_seasons() {
+    with_http(
+        |req| match req.url().path() {
+            "/v0/subjects/1" => reply(json!({"id":1,"eps":2})),
+            "/v0/episodes" => reply(json!({"data":[
+                {"sort":51,"airdate":"2020-01-01"},{"sort":52,"airdate":"2020-01-08"}
+            ]})),
+            _ => panic!(),
+        },
+        || {
+            let mut base = show();
+            base["season"] = json!(2);
+            base["total"] = json!(2);
+            for change in [
+                json!({"start":2}),
+                json!({"total":3}),
+                json!({"feeds":[{"url":"custom"}]}),
+                json!({"feeds":[base["feeds"][0],{"url":"custom"}]}),
+            ] {
+                let mut item = base.clone();
+                crate::merge(&mut item, change);
+                let mut info = json!({});
+                metadata(&mut item, &mut info).unwrap();
+                assert_eq!(info["aired"], json!([51, 52]));
+                assert!(info["confirmedTotal"].is_null());
+            }
+            let mut info = json!({});
+            super::metadata(&mut base, &mut info, &|_| Err("unavailable")).unwrap();
+            assert_eq!(info["aired"], json!([51, 52]));
+            assert!(info["confirmedTotal"].is_null());
+        },
+    );
+}
+
+#[test]
+fn calendar_keeps_season_numbers_when_they_already_start_at_one() {
+    let mut item = show();
+    item["season"] = json!(2);
+    item["total"] = json!(2);
+    let mut info = json!({});
+    super::metadata(&mut item, &mut info, &|_| {
+        Ok(Some(AnimeGuide {
+            first: 1,
+            total: 2,
+            aired: true,
+            archive_first: 1,
+        }))
+    })
+    .unwrap();
+    assert_eq!(info["aired"], json!([1, 2]));
+    assert_eq!(info["confirmedTotal"], 2);
+}

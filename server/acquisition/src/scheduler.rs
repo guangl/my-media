@@ -1,6 +1,6 @@
 use crate::{
     Acquisition, Result,
-    anime::{AnimeGuide, episode_offset},
+    anime::{AnimeGuide, episode_offset, release_number},
     commands::event,
     delivery, discovery,
     downloads::{self, Qb},
@@ -8,8 +8,12 @@ use crate::{
     model::{active, busy, upcoming},
     notifications, now, num, people, project, quality, releases, rows, s, var,
 };
+use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 pub struct Review {
     pub info: Value,
@@ -18,10 +22,25 @@ pub struct Review {
     total: i64,
     seen: Value,
 }
-fn priority(v: &Value) -> (bool, i64, i64, i64) {
+fn subtitle_preference(v: &Value) -> u8 {
+    static CHINESE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)简中|繁中|中文字幕|中日双语|简繁|繁简|簡繁|繁簡|简体|繁体|簡體|繁體|(?:^|[^a-z])(?:chs|cht|zh[-_](?:cn|tw|hans|hant))(?:$|[^a-z])").unwrap()
+    });
+    static FOREIGN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\[(?:en|eng|english|multi[- ]?sub)\]").unwrap());
+    let title = s(&v["title"]);
+    let label = s(&v["subtitle"]);
+    if CHINESE.is_match(title) || CHINESE.is_match(label) {
+        2
+    } else {
+        u8::from(FOREIGN.is_match(title) || matches!(label, "en" | "eng" | "英文"))
+    }
+}
+fn priority(v: &Value, anime: bool) -> (bool, i64, u8, i64, i64) {
     (
         num(&v["seeders"]) > 0,
         releases::height(s(&v["title"])),
+        if anime { subtitle_preference(v) } else { 0 },
         num(&v["score"]),
         num(&v["seeders"]),
     )
@@ -208,16 +227,7 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
             continue;
         }
         let n = if anime {
-            let ep = num(&r["ep"]);
-            v["corrections"][s(&r["title"])]
-                .as_i64()
-                .unwrap_or_else(|| {
-                    if ep == 0 {
-                        0
-                    } else {
-                        ep.saturating_add(num(&v["feeds"][num(&r["index"]) as usize]["offset"]))
-                    }
-                })
+            release_number(v, &r)
         } else {
             let Some(n) = (if r["_file"].is_object() {
                 r["n"].as_i64()
@@ -264,7 +274,7 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
         }
         if reason.is_empty() {
             if let Some(&previous) = selected.get(&n) {
-                if priority(&r) > priority(&candidates[previous]) {
+                if priority(&r, anime) > priority(&candidates[previous], anime) {
                     candidates[previous]["reason"] = json!("有更优版本")
                 } else {
                     reason = "有更优版本"

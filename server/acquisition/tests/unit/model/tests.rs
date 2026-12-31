@@ -223,3 +223,22 @@ fn ignores_unrecognized_fields_in_imports() {
     row["_secret"] = json!(true);
     assert!(build(&row, true, false).unwrap().get("_secret").is_none());
 }
+
+#[test]
+fn only_new_season_subscriptions_drop_the_repeated_suffix() {
+    for (raw, title, season) in [
+        ("夏日 第二季", "夏日", 2),
+        ("夏日第三季", "夏日", 3),
+        ("Summer Season 12", "Summer", 12),
+        ("夏日 第三季 第2部分", "夏日 第三季 第2部分", 3),
+        ("夏日 第二季 外传", "夏日 第二季 外传", 2),
+    ] {
+        let mut item = anime(raw, 1);
+        assert_eq!(item["season"], season);
+        assert_eq!(item["title"], title);
+        item["title"] = json!(raw);
+        assert_eq!(build(&item, true, false).unwrap()["title"], raw);
+    }
+    let invalid = json!({"kind":"anime","title":".. 第二季","bgm":1});
+    assert_eq!(build(&invalid, false, false), Err("无效的订阅"));
+}
