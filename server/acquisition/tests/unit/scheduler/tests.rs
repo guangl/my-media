@@ -7,7 +7,9 @@ use crate::{
         tests::{HASH, SECOND, local_task, mounted, raw},
         torrent_hash,
     },
-    merge, now, num,
+    merge,
+    model::feed,
+    now, num,
     playback::tests::tool,
     s,
     season_packs::tests as packs,
@@ -169,6 +171,91 @@ fn ranks_only_eligible_candidates_and_updates_preview_from_inventory() {
 }
 
 #[test]
+fn auxiliary_outages_preserve_primary_results_and_clear_after_recovery() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = service(&temp, true, false);
+    let mut st = app.read();
+    let mut show = anime();
+    merge(
+        &mut show,
+        json!({"automatic":true,"bgm":42,"feeds":[{"url":feed(42)}]}),
+    );
+    st["shows"]["s"] = show.clone();
+    st["status"]["s"] = json!({"errors":["蜜柑 · 来源 HTTP 302，拒绝重定向"]});
+    app.commit(&st).unwrap();
+    with_http(
+        |req| match req.url().path() {
+            "/rss/anime.xml" => raw(rss(&[])),
+            "/Home/Search" => Err("来源 HTTP 302，拒绝重定向"),
+            "/api/anime/groups" => reply(json!({})),
+            path => panic!("unexpected request {path}"),
+        },
+        || {
+            preview(&app, "s").unwrap();
+            let mut st = app.read();
+            let info = &st["status"]["s"];
+            assert_eq!(info["errors"], json!([]));
+            assert_eq!(
+                info["warnings"],
+                json!(["蜜柑 · 来源 HTTP 302，拒绝重定向"])
+            );
+            assert_eq!(
+                st["events"][0]["text"],
+                "Show · 来源警告 · 蜜柑 · 来源 HTTP 302，拒绝重定向"
+            );
+            assert_eq!(st["outbox"], json!([]));
+            st["events"][0]["at"] = json!(0);
+            app.commit(&st).unwrap();
+            preview(&app, "s").unwrap();
+            assert_eq!(app.read()["events"], st["events"]);
+        },
+    );
+    with_http(
+        |req| match req.url().path() {
+            "/rss/anime.xml" => raw(rss(&[(1, "Show 1080p", HASH)])),
+            "/Home/Search" => Err("offline"),
+            _ => reply(json!({})),
+        },
+        || {
+            let result = review(&app, &app.read(), "s", &show).unwrap();
+            assert_eq!(result.picks[&1]["title"], "Show 1080p");
+            assert_eq!(result.info["warnings"], json!(["蜜柑 · offline"]));
+            assert_eq!(result.info["errors"], json!([]));
+        },
+    );
+    with_http(
+        |req| match req.url().path() {
+            "/rss/anime.xml" => raw(rss(&[])),
+            "/Home/Search" => raw("/Home/Bangumi/0"),
+            "/api/anime/groups" => reply(json!({})),
+            path => panic!("unexpected request {path}"),
+        },
+        || preview(&app, "s").unwrap(),
+    );
+    let st = app.read();
+    assert!(st["status"]["s"].get("warnings").is_none());
+    assert_eq!(st["status"]["s"]["errors"], json!([]));
+    assert_eq!(st["events"].as_array().unwrap().len(), 1);
+    with_http(
+        |req| match req.url().path() {
+            "/rss/anime.xml" => raw("not an RSS feed"),
+            _ => Err("offline"),
+        },
+        || preview(&app, "s").unwrap(),
+    );
+    let st = app.read();
+    assert_eq!(
+        st["status"]["s"]["errors"],
+        json!(["来源 1 · 需要 RSS 2.0", "蜜柑 · offline"])
+    );
+    assert!(st["status"]["s"].get("warnings").is_none());
+    assert_eq!(
+        st["events"][1]["text"],
+        "Show · 来源检查失败 · 来源 1 · 需要 RSS 2.0"
+    );
+}
+
+#[test]
 fn preview_excludes_wrong_year_future_releases_and_unaired_episodes() {
     let temp = tempfile::tempdir().unwrap();
     let app = service(&temp, true, false);
@@ -221,9 +308,11 @@ fn finishes_only_complete_subscriptions_not_pending_errors_or_upgrades() {
         assert_eq!(st["shows"]["s"]["enabled"], true, "{path}");
     }
     let mut st = base;
+    st["status"]["s"]["warnings"] = json!(["蜜柑 · offline"]);
     finish(&mut st, "s");
     assert_eq!(st["shows"]["s"]["enabled"], false);
     assert_eq!(st["status"]["s"]["finished"], true);
+    assert!(st["status"]["s"].get("warnings").is_none());
 }
 
 fn initial(app: &Acquisition) -> Value {
@@ -732,11 +821,13 @@ fn cycle_rechecks_paused_series_only_when_due_and_keeps_open_subscriptions() {
         st["jobs"]["busy"] = json!({"key":"busy","n":2,"tag":"busy","at":now()});
         st["status"]["recent"]["localCheck"] = json!(now());
         st["status"]["done"]["confirmedTotal"] = json!(3);
+        st["status"]["done"]["warnings"] = json!(["蜜柑 · offline"]);
         st["status"]["finished"]["finished"] = json!(true);
         app.commit(&st).unwrap();
         with_http(|_| reply(json!([])), || app.cycle().unwrap());
         let info = &app.read()["status"];
         assert_eq!(info["done"]["finished"], true);
+        assert!(info["done"].get("warnings").is_none());
         assert_eq!(info["done"]["have"], json!([1, 2, 3]));
         assert_eq!(info["unknown"]["have"], json!([1, 2, 3]));
         assert_eq!(info["open"]["finished"], false);

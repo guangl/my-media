@@ -5,7 +5,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Notice } from "../../ui/Notice";
 import { Cover } from "../Cover";
 import { subscriptionCover } from "../coverSource";
-import { displayTitle, subscriptionProgress } from "../model";
+import { displayTitle, subscriptionNotices, subscriptionProgress } from "../model";
 import type { Item, Snapshot } from "../model";
 import { workSearchOptions } from "../queries";
 import { weeklySchedule } from "./schedule";
@@ -89,6 +89,11 @@ export function Weekly({
                   <span className="subMeta">
                     {item.progress === "—" ? "等待检查" : subscriptionProgress(item)}
                   </span>
+                  {subscriptionNotices(item).map((message, index) => (
+                    <span className="subReason" key={index}>
+                      {message}
+                    </span>
+                  ))}
                 </span>
               </UnstyledButton>
             ))}

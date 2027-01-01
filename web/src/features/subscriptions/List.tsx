@@ -8,7 +8,7 @@ import { updatedAt, watchlist, watchlistOrders, workTitle } from "./watchlist/mo
 import type { WatchlistOrder } from "./watchlist/model";
 import { SearchField } from "../ui/SearchField";
 import type { Item, Snapshot } from "./model";
-import { subscriptionFraction, subscriptionProgress } from "./model";
+import { subscriptionFraction, subscriptionNotices, subscriptionProgress } from "./model";
 import { Cover } from "./Cover";
 import { subscriptionCover } from "./coverSource";
 import { Weekly } from "./weekly/Weekly";
@@ -41,6 +41,10 @@ export const RowContent = memo(function RowContent({
   const preparation = summary ? undefined : item.preparation;
   const metadata = preparation?.metadata === "已获取" ? undefined : preparation?.metadata;
   const failed = item.status === "异常";
+  const progress =
+    failed && item.progress === "—"
+      ? undefined
+      : subscriptionProgress(summary ? { ...item, hint: undefined } : item);
   const fraction = failed
     ? undefined
     : (item.downloadFraction ?? subscriptionFraction(item.progress));
@@ -60,18 +64,17 @@ export const RowContent = memo(function RowContent({
           </span>
         </span>
         <strong>{workTitle(item)}</strong>
-        <span className="subMeta">
-          {failed ? (
-            <span className="subReason">{item.hint || "请在运行记录中查看失败原因。"}</span>
-          ) : (
-            <span>
-              {summary
-                ? subscriptionProgress({ ...item, hint: undefined })
-                : subscriptionProgress(item)}
-            </span>
-          )}
-          {date && <span>{date} 更新</span>}
-        </span>
+        {(progress || date) && (
+          <span className="subMeta">
+            {progress && <span>{progress}</span>}
+            {date && <span>{date} 更新</span>}
+          </span>
+        )}
+        {subscriptionNotices(item).map((message, index) => (
+          <span className="subReason" key={index}>
+            {message}
+          </span>
+        ))}
         {fraction !== undefined && (
           <span className="subTrack" aria-hidden>
             <span style={{ width: fraction * 100 + "%" }} />

@@ -4,6 +4,7 @@ import {
   airSchedule,
   withDownloadProgress,
   subscriptionFraction,
+  subscriptionNotices,
   subscriptionProgress,
   quarterTitle,
   displaySummary,
@@ -13,6 +14,26 @@ import {
   groupByWeekday,
 } from "../../../src/features/subscriptions/model";
 import type { Item, Show } from "../../../src/features/subscriptions/model";
+
+it("来源警告与缺集进度同时显示，失败原因优先于警告", () => {
+  const warnings = ["蜜柑 · 来源 HTTP 503", "来源 2 · 来源请求超时"];
+  const item = {
+    kind: "anime",
+    status: "待补齐",
+    progress: "2 / 12 集",
+    hint: "缺少第 3 集",
+    warnings,
+  } as const;
+  expect(subscriptionNotices(item)).toEqual(warnings);
+  expect(subscriptionProgress(item)).toBe("已入库 2 / 12 集 · 缺第 3 集");
+  const failure = "第 3 集 · 下载目录尚未同步";
+  expect(subscriptionNotices({ status: "异常", hint: failure, warnings })).toEqual([
+    failure,
+    ...warnings,
+  ]);
+  expect(subscriptionNotices({ status: "异常" })).toEqual(["未记录具体失败原因"]);
+  expect(subscriptionNotices({ status: "订阅中" })).toEqual([]);
+});
 
 it("统一剧集入库进度，缺集提示只附在补齐状态下", () => {
   const item = { kind: "anime", status: "订阅中", progress: "12 / 25 集" } as const;

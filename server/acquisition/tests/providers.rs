@@ -59,6 +59,7 @@ provider_cases!(
     treats_special_markers_as_part_of_an_identified_movie_only,
     quality_aliases_are_bound_to_the_correct_subject_and_season,
     explicit_season_singles_never_trigger_pack_lookups,
+    mikan_counts_only_distinct_valid_candidates,
     mikan_distinguishes_season_from_range_start,
     filters_aliases_and_bounds_the_number_of_queries,
     verified_alias_selects_just_the_requested_file_and_limits_pack_lookups,

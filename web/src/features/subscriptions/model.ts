@@ -85,6 +85,7 @@ export type Item = {
   downloadFraction?: number;
   downloadStatus?: string;
   hint?: string;
+  warnings?: string[];
   updated: number;
   enabled: boolean;
 };
@@ -162,6 +163,14 @@ export function subscriptionProgress(item: Pick<Item, "kind" | "progress" | "sta
     return label + " · " + hint.replace(/^缺少第/u, "缺第");
   }
   return label;
+}
+
+export function subscriptionNotices({
+  status,
+  hint,
+  warnings = [],
+}: Pick<Item, "status" | "hint" | "warnings">) {
+  return status === "异常" ? [hint || "未记录具体失败原因", ...warnings] : warnings;
 }
 
 export function displaySummary(summary = "") {

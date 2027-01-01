@@ -191,7 +191,9 @@ impl Acquisition {
             self.private,
         )?;
         let result = scheduler::review(self, &self.read(), key, &show)?;
-        Ok(json!({"rows":result.public,"errors":result.info["errors"],"have":result.info["have"]}))
+        let mut response = project(&result.info, &["errors", "warnings", "have"]);
+        response["rows"] = json!(result.public);
+        Ok(response)
     }
     fn refresh(&self, key: &str, b: &Value) -> Result<Value> {
         if self.personal.lock().unwrap()["connected"] == true

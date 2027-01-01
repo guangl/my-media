@@ -27,6 +27,8 @@ pub(super) fn child(parent: &str, key: &str) -> Option<&'static str> {
         ("show", "corrections") => "map:item",
         ("person", "seen") => "list:item",
         ("person", "_pending") => "map:show",
+        // Keep optional provider warnings in the ordered acquisition_property rows.
+        // Older v41 readers reject unknown child relations on rollback.
         ("status", "have" | "gaps" | "errors" | "matches" | "aired") => "list:item",
         ("status", "decisions") => "list:decision",
         ("status", "metadata") => "metadata",

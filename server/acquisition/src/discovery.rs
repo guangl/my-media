@@ -1,7 +1,7 @@
 //! The controller only calls the authenticated, read-only discovery endpoint.
 use crate::{Result, gateways, s, var};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use mymedia_subscriptions::{anime, discovery::Query};
+use mymedia_subscriptions::{anime, discovery::Query, feeds::FeedReport};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::{
@@ -128,6 +128,13 @@ pub fn personal(params: &Value) -> Result<Vec<Value>> {
 }
 pub fn feeds(params: Option<Value>, show: &Value) -> (Vec<Value>, Vec<String>) {
     call(Query::Feeds(params, show.clone())).unwrap_or_else(|e| (vec![], vec![e.into()]))
+}
+pub fn feed_report(params: Option<Value>, show: &Value) -> FeedReport {
+    call(Query::FeedReport(params, show.clone())).unwrap_or_else(|e| FeedReport {
+        items: vec![],
+        errors: vec![e.into()],
+        warnings: vec![],
+    })
 }
 pub fn search(mode: &str, show: &mut Value) -> Result<Vec<Value>> {
     let (data, english): (Vec<Value>, Value) = call(Query::Resources(mode.into(), show.clone()))?;

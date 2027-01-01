@@ -97,7 +97,13 @@ pub fn insert(st: &mut Value, key: &str, v: Value) -> Result<String> {
         key.to_string()
     };
     if old["title"] == v["title"] && old["season"] == v["season"] {
-        for field in ["metadata", "confirmedTotal", "displayTotal", "aired"] {
+        for field in [
+            "metadata",
+            "confirmedTotal",
+            "displayTotal",
+            "aired",
+            "warnings",
+        ] {
             remove(&mut st["status"][&key], field);
         }
         merge(

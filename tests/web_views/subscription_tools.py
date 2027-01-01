@@ -14,9 +14,11 @@ def schedule(ui: Scenario):
     discover = "/api/subscriptions/discover"
     anime = dict(kind="anime", typeName="番剧", image="", updated=0, enabled=True,
                  status="订阅中", progress="2 / 12 集")
+    warning = "蜜柑 · 来源 HTTP 503"
+    failure = "第 3 集 · qBittorrent · 下载文件缺失"
     items = [
-        dict(anime, id="a", title="星海航线"),
-        dict(anime, id="b", title="夏夜远行"),
+        dict(anime, id="a", title="星海航线", warnings=[warning]),
+        dict(anime, id="b", title="夏夜远行", status="异常", progress="—", hint=failure),
         dict(anime, id="c", title="北岸", enabled=False, status="已暂停"),
         dict(anime, id="d", title="冬日", status="已完成"),
     ]
@@ -27,6 +29,11 @@ def schedule(ui: Scenario):
     feed = [dict(kind="anime", bgm=n, day=1, airTime="20:30", title=title)
             for n, title in [(1, "航线"), (3, "北岸"), (4, "冬日"), (5, "未订阅")]]
     ui.mount("Subscriptions", http={state: snapshot, discover: feed})
+    card = page.get_by_role("button", name=re.compile("星海航线")).filter(has_text="番剧")
+    expect(card).to_contain_text("订阅中")
+    expect(card).to_contain_text("已入库 2 / 12 集")
+    expect(card).to_contain_text(warning)
+    expect(page.get_by_text(failure, exact=True)).to_be_visible()
     search = page.get_by_role("textbox", name="搜索订阅")
     search.fill("星海")
     assert [path for path, _ in ui.posts] == [state]
@@ -35,6 +42,8 @@ def schedule(ui: Scenario):
     expect(monday).to_contain_text("星海航线")
     expect(monday).to_contain_text("20:30")
     expect(monday).to_contain_text("2 / 12 集")
+    expect(monday).to_contain_text(warning)
+    expect(page.get_by_role("group", name="档期待确认")).to_contain_text(failure)
     expect(page.get_by_role("group", name="档期待确认")).to_contain_text("夏夜远行")
     for title in ("北岸", "冬日", "未订阅"):
         expect(page.get_by_text(title, exact=True)).to_have_count(0)
@@ -48,6 +57,8 @@ def schedule(ui: Scenario):
         monday.get_by_text("星海航线", exact=True).click()
         dialog = page.get_by_role("dialog", name="管理订阅")
         expect(dialog).to_contain_text("星海航线")
+        expect(dialog).to_contain_text("已入库 2 / 12 集")
+        expect(dialog).to_contain_text(warning)
         dialog.get_by_text("同名运行记录").click()
         expect(dialog.get_by_text("已送往下载器")).to_be_visible()
         dialog.get_by_role("button", name="关闭").click()

@@ -160,6 +160,7 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
     let busy = busy(st, key);
     let mut total = num(&v["total"]);
     let mut errors = vec![];
+    let mut warnings = vec![];
     let mut aired = BTreeSet::new();
     if v["kind"] == "series" {
         match discovery::season(v) {
@@ -178,9 +179,10 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
     {
         vec![]
     } else if anime {
-        let (data, issues) = feeds::releases(service, v);
-        errors.extend(issues);
-        data
+        let report = feeds::report(service, v);
+        errors.extend(report.errors);
+        warnings = report.warnings;
+        report.items
     } else if upcoming(&v["releaseDate"])
         || if v["kind"] == "series" {
             aired.iter().all(known)
@@ -349,6 +351,9 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
         .collect();
     let mut info =
         json!({"at":now(),"errors":errors,"have":have,"gaps":gaps,"decisions":decisions});
+    if !warnings.is_empty() {
+        info["warnings"] = json!(warnings);
+    }
     if anime && episode_offset(v) != 0 {
         info["gapOffset"] = json!(episode_offset(v));
     }
@@ -371,6 +376,18 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
         seen,
     })
 }
+fn store_review(st: &mut Value, key: &str, info: Value) {
+    if st["shows"][key]["kind"] == "anime" {
+        for (field, label) in [("warnings", "来源警告"), ("errors", "来源检查失败")] {
+            for reason in rows(&info[field]) {
+                if !rows(&st["status"][key][field]).contains(reason) {
+                    event(st, key, &format!("{label} · {}", s(reason)), false);
+                }
+            }
+        }
+    }
+    st["status"][key] = info;
+}
 pub fn preview(service: &Acquisition, key: &str) -> Result<Value> {
     for (k, v) in entries(&service.read()["shows"])
         .filter(|(k, v)| (key.is_empty() || *k == key) && v["enabled"] == true)
@@ -379,7 +396,7 @@ pub fn preview(service: &Acquisition, key: &str) -> Result<Value> {
         let _guard = service.subscriptions.lock().unwrap();
         let mut st = service.read();
         if st["shows"][k] == *v {
-            st["status"][k] = r.info;
+            store_review(&mut st, k, r.info);
             st["shows"][k]["total"] = json!(r.total);
             service.save_subscriptions(&st)?
         }
@@ -415,6 +432,7 @@ fn finish(st: &mut Value, k: &str) {
     let have = rows(&info["have"]).iter().map(num).collect();
     if complete(v, info, &have) && busy(st, k).is_empty() {
         st["shows"][k]["enabled"] = json!(false);
+        crate::remove(&mut st["status"][k], "warnings");
         merge(&mut st["status"][k], json!({"finished":true,"gaps":[]}));
         event(st, k, "已入库", true);
     }
@@ -971,6 +989,7 @@ impl Acquisition {
                 Ok(r) => r,
                 Err(e) => {
                     crate::remove(&mut st["status"][k], "retryAt");
+                    crate::remove(&mut st["status"][k], "warnings");
                     merge(&mut st["status"][k], json!({"at":now(),"errors":[e]}));
                     self.save_subscriptions(&st)?;
                     continue;
@@ -1012,7 +1031,7 @@ impl Acquisition {
                     crate::remove(&mut st["history"][k], &ep);
                 }
             }
-            st["status"][k] = r.info;
+            store_review(&mut st, k, r.info);
             st["shows"][k]["total"] = json!(r.total);
             if kind == "anime" {
                 st["seen"][k] = r.seen
@@ -1059,6 +1078,9 @@ impl Acquisition {
                     &mut st["status"][k],
                     json!({"have":have,"localCheck":now(),"gaps":missing,"finished":finished}),
                 );
+                if finished {
+                    crate::remove(&mut st["status"][k], "warnings");
+                }
                 self.save_subscriptions(&st)?
             }
         }

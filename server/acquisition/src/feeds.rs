@@ -5,7 +5,7 @@ use crate::{
     model::{self, PERSONAL, matches},
     now, num, remove, rows, s,
 };
-use mymedia_subscriptions::feeds::credentials;
+use mymedia_subscriptions::feeds::{FeedReport, credentials};
 #[cfg(test)]
 pub(crate) use mymedia_subscriptions::feeds::{episode, mikan, normalize, parse};
 use serde_json::{Value, json};
@@ -81,13 +81,18 @@ pub fn sync(service: &Acquisition, b: &Value) -> Result<()> {
     let _ = service.wake.try_send(());
     Ok(())
 }
-pub fn releases(service: &Acquisition, show: &Value) -> (Vec<Value>, Vec<String>) {
-    let personal = rows(&show["feeds"])
+fn feed_credentials(service: &Acquisition, show: &Value) -> Option<Value> {
+    rows(&show["feeds"])
         .iter()
         .any(|f| f["url"] == PERSONAL)
         .then(|| service.revision().data.get("_personalFeed").cloned())
-        .flatten();
-    crate::discovery::feeds(personal, show)
+        .flatten()
+}
+pub fn releases(service: &Acquisition, show: &Value) -> (Vec<Value>, Vec<String>) {
+    crate::discovery::feeds(feed_credentials(service, show), show)
+}
+pub fn report(service: &Acquisition, show: &Value) -> FeedReport {
+    crate::discovery::feed_report(feed_credentials(service, show), show)
 }
 #[cfg(test)]
 #[path = "../tests/unit/feeds/tests.rs"]

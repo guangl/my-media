@@ -17,6 +17,32 @@ fn errors_win_in_either_order_and_completed_jobs_do_not_mask_downloads() {
     assert!(states["last"] == Activity::Failed);
     assert!(states["running"] == Activity::Downloading);
     assert!(!states.contains_key("idle"));
+
+    let failures = json!({
+        "a":{"key":"k","state":"异常","at":4,"n":2,"error":"下载器报告任务异常","transferDetail":"qBittorrent · 下载文件缺失"},
+        "b":{"key":"k","state":"异常","at":3,"n":1,"error":"旧任务"},
+        "c":{"key":"k","state":"异常","at":5,"error":"  "},
+        "d":{"key":"k","state":"异常","at":6,"kind":"av","error":"私密任务"},
+        "e":{"key":"k","state":"异常","at":7,"_legacyShow":{},"error":"旧订阅"},
+        "f":{"key":"k","state":"完成","at":8,"error":"已恢复"},
+        "g":{"key":"m","state":"异常","n":1,"error":"下载目录尚未同步"},
+        "h":{"key":"a","state":"异常","error":"未找到任务"},
+    });
+    let states = activities(&failures);
+    let anime = json!({"kind":"anime"});
+    let info = json!({"have":[1],"warnings":["蜜柑 · 来源 HTTP 503"]});
+    let row = summary("k", &anime, &info, &states, false);
+    assert_eq!(row["status"], "异常");
+    assert_eq!(row["hint"], "第 2 集 · qBittorrent · 下载文件缺失");
+    assert_eq!(row["warnings"], info["warnings"]);
+    assert_eq!(
+        summary("a", &anime, &info, &states, false)["hint"],
+        "未找到任务"
+    );
+    assert_eq!(
+        summary("m", &json!({"kind":"movie"}), &Value::Null, &states, false)["hint"],
+        "下载目录尚未同步"
+    );
 }
 
 #[test]
@@ -37,7 +63,14 @@ fn summary_distinguishes_release_download_pause_and_completion() {
             "2999-01-01 发行",
             "发行日起",
         ),
-        (&future, json!({}), &error, "异常", "等待入库", "运行记录"),
+        (
+            &future,
+            json!({}),
+            &error,
+            "异常",
+            "等待入库",
+            "未记录具体失败原因",
+        ),
         (
             &future,
             json!({"finished":true,"available":true}),
@@ -60,7 +93,7 @@ fn summary_distinguishes_release_download_pause_and_completion() {
             &empty,
             "异常",
             "等待入库",
-            "运行记录",
+            "error",
         ),
         (
             &series,
@@ -108,6 +141,24 @@ fn hints_explain_missing_episodes_and_preview_results() {
     let series = json!({"kind":"series"});
     let movie = json!({"kind":"movie"});
     for (show, info, preview, hint) in [
+        (
+            &anime,
+            json!({"errors":["", "来源 1 · 来源 HTTP 503"]}),
+            false,
+            "来源 1 · 来源 HTTP 503",
+        ),
+        (
+            &anime,
+            json!({"errors":["等待可用下载器"],"retryAt":0}),
+            false,
+            "等待可用下载器，0 秒后重新检查",
+        ),
+        (
+            &anime,
+            json!({"retryAt":0}),
+            false,
+            "等待下载空位，0 秒后重新检查",
+        ),
         (&anime, json!({"gaps":[1]}), false, "第 1 集"),
         (
             &anime,
@@ -304,10 +355,30 @@ fn compact_details_select_a_single_owner_and_hide_nested_receipt_devices() {
     let app = service(&temp, true, false);
     let mut st = app.read();
     st["shows"] = json!({"a":{"kind":"anime","total":2},"m":{"kind":"movie"},"b":{"kind":"anime"}});
+    st["status"]["a"] = json!({"warnings":["蜜柑 · 来源 HTTP 503"],"have":[1]});
+    st["status"]["b"] = json!({"warnings":["来源 1 · 来源 HTTP 503"],"have":[],"gaps":[2]});
     st["history"] = json!({"a":{"2":{"device":1,"previous":{"device":2,"path":"prior"}}},"b":[]});
     st["jobs"] = json!({"t":{"key":"a","tag":"t","n":2,"title":"Show","path":"name"},"u":{"key":"m","tag":"u","n":1}});
     app.commit(&st).unwrap();
     let view = app.snapshot(&json!({"key":"a","compact":true}));
+    for compact in [true, false] {
+        let snapshot = app.snapshot(&json!({"compact":compact}));
+        let item = |key: &str| {
+            snapshot["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["id"] == key)
+                .unwrap()
+        };
+        assert_eq!(item("a")["status"], "下载中");
+        assert_eq!(item("a")["progress"], "1 / 2 集");
+        assert_eq!(item("a")["warnings"], st["status"]["a"]["warnings"]);
+        assert_eq!(item("b")["status"], "待补齐");
+        assert_eq!(item("b")["hint"], "缺少第 2 集");
+        assert_eq!(item("b")["warnings"], st["status"]["b"]["warnings"]);
+        assert!(item("m").get("warnings").is_none());
+    }
     assert_eq!(view["detail"]["key"], "a");
     assert_eq!(view["jobs"]["t"]["n"], 2);
     assert_eq!(view["jobs"]["t"]["title"], "Show");

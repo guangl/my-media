@@ -1,4 +1,6 @@
-use super::{INVALID, ManifestCache, decode_reply, discover, feeds, labels, quality_episode};
+use super::{
+    INVALID, ManifestCache, decode_reply, discover, feed_report, feeds, labels, quality_episode,
+};
 use crate::support::{reply, with_env, with_http};
 use axum::http::Response;
 use serde_json::{Value, json};
@@ -21,6 +23,9 @@ fn checks_rpc_status_limits_and_label_response_shape() {
         let (rows, errors) = feeds(None, &json!({}));
         assert!(rows.is_empty());
         assert_eq!(errors, ["订阅查询服务不可用"]);
+        let report = feed_report(None, &json!({}));
+        assert!(report.items.is_empty() && report.warnings.is_empty());
+        assert_eq!(report.errors, ["订阅查询服务不可用"]);
         with_http(
             |_| {
                 Ok(Response::builder()

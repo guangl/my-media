@@ -18,24 +18,47 @@ pub fn av_mode(st: &Value) -> String {
         mode => mode.into(),
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Activity {
+// Prefer the newest failure with a public reason, then any failed task.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Activity<'a> {
     Downloading,
     Failed,
+    FailedWithReason {
+        at: i64,
+        episode: i64,
+        reason: &'a str,
+    },
 }
 
-// A failed task takes precedence over other active downloads for the same show.
-pub(crate) fn activities(jobs: &Value) -> BTreeMap<&str, Activity> {
+fn activity(job: &Value) -> Activity<'_> {
+    if job["state"] != "异常" {
+        return Activity::Downloading;
+    }
+    // The compact job projection withholds diagnostics from these tasks.
+    if job["kind"] == "av" || job["_legacyShow"].is_object() {
+        return Activity::Failed;
+    }
+    let reason = [s(&job["transferDetail"]).trim(), s(&job["error"]).trim()]
+        .into_iter()
+        .find(|text| !text.is_empty());
+    match reason {
+        Some(reason) => Activity::FailedWithReason {
+            at: num(&job["at"]),
+            episode: num(&job["n"]),
+            reason,
+        },
+        None => Activity::Failed,
+    }
+}
+
+pub(crate) fn activities(jobs: &Value) -> BTreeMap<&str, Activity<'_>> {
     let mut result = BTreeMap::new();
     for (_, job) in entries(jobs) {
         if active(job)
             && let Some(key) = job["key"].as_str()
         {
-            if job["state"] == "异常" {
-                result.insert(key, Activity::Failed);
-            } else {
-                result.entry(key).or_insert(Activity::Downloading);
-            }
+            let current = result.entry(key).or_insert(Activity::Downloading);
+            *current = (*current).max(activity(job));
         }
     }
     result
@@ -45,7 +68,7 @@ pub(crate) fn summary(
     key: &str,
     show: &Value,
     info: &Value,
-    jobs: &BTreeMap<&str, Activity>,
+    jobs: &BTreeMap<&str, Activity<'_>>,
     preview: bool,
 ) -> Value {
     let kind = s(&show["kind"]);
@@ -69,7 +92,12 @@ pub(crate) fn summary(
         && upcoming(&show["releaseDate"])
     {
         "待发行"
-    } else if !rows(&info["errors"]).is_empty() || activity == Some(Activity::Failed) {
+    } else if !rows(&info["errors"]).is_empty()
+        || matches!(
+            activity,
+            Some(Activity::Failed | Activity::FailedWithReason { .. })
+        )
+    {
         "异常"
     } else if activity.is_some() {
         "下载中"
@@ -114,15 +142,35 @@ pub(crate) fn summary(
         _ => format!("已入库 {count} 集"),
     };
     let mut row = json!({"id":key,"kind":kind,"typeName":label,"title":title,"image":s(&show["image"]),"progress":progress,"updated":show["updated"],"status":status,"enabled":show["enabled"]});
-    if let Some(at) = info["retryAt"].as_i64() {
-        let reason = rows(&info["errors"])
-            .first()
-            .and_then(Value::as_str)
-            .unwrap_or("等待下载空位");
-        row["hint"] = json!(format!(
-            "{reason}，{} 秒后重新检查",
-            (at - crate::now()).max(0)
-        ));
+    if !rows(&info["warnings"]).is_empty() {
+        row["warnings"] = info["warnings"].clone();
+    }
+    let retry = info["retryAt"].as_i64();
+    if status == "异常" || retry.is_some() {
+        let reason = match activity {
+            Some(Activity::FailedWithReason {
+                episode, reason, ..
+            }) if kind != "movie" && episode > 0 => format!("第 {episode} 集 · {reason}"),
+            Some(Activity::FailedWithReason { reason, .. }) => reason.to_owned(),
+            _ => match rows(&info["errors"])
+                .iter()
+                .map(s)
+                .map(str::trim)
+                .find(|text| !text.is_empty())
+            {
+                Some("无法核实该季已播集数，稍后再试") => {
+                    "暂时无法核实已播集数，已暂停本次匹配。"
+                }
+                Some(error) => error,
+                None if status == "异常" => "未记录具体失败原因",
+                None => "等待下载空位",
+            }
+            .to_owned(),
+        };
+        row["hint"] = json!(match retry {
+            Some(at) => format!("{reason}，{} 秒后重新检查", (at - crate::now()).max(0)),
+            None => reason,
+        });
         return row;
     }
     let numbers = |n| {
@@ -149,10 +197,6 @@ pub(crate) fn summary(
         "已完成" if kind == "series" => "已按本季集数补齐。",
         "已完成" => "已确认入库，自动检查已结束。",
         "已暂停" => "恢复订阅后继续检查，已入库文件会保留。",
-        "异常" if rows(&info["errors"]).contains(&json!("无法核实该季已播集数，稍后再试")) => {
-            "暂时无法核实已播集数，已暂停本次匹配。"
-        }
-        "异常" => "请在运行记录中查看失败原因。",
         "下载中" => "下载中，完成后自动入库。",
         _ if num(&info["at"]) == 0 => {
             if preview {
