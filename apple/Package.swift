@@ -12,7 +12,7 @@ let package = Package(
     .library(name: "MyMediaKit", targets: ["MyMediaKit"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.43.0")
+    .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.44.0")
   ],
   targets: [
     .target(name: "MediaTransferCore"),
