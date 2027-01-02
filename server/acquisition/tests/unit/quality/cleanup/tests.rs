@@ -1,4 +1,4 @@
-use super::{UNSAFE, clear_xunlei, relative};
+use super::{UNSAFE, clear_xunlei, enqueue, relative};
 use crate::{
     delivery::identity,
     downloads::tests::mounted,
@@ -94,6 +94,76 @@ fn rejects_unverified_or_misdirected_xunlei_cleanup() {
                         }
                         assert_eq!(fs::read(&path).unwrap(), b"abc");
                         fs::remove_file(path).unwrap();
+                    }
+                },
+            );
+        });
+    });
+}
+
+#[test]
+fn cleans_only_exact_completed_single_file_wrappers_after_rejection() {
+    mounted(|app, root| {
+        let tag = "upgrade-22222222222222222222222222222222";
+        let hash = "b".repeat(40);
+        let url = format!("magnet:?xt=urn:btih:{hash}");
+        let base = root.join(tag);
+        let name = "第 07 集.mkv";
+        let file = base.join(name).join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "abc").unwrap();
+        let job = json!({
+            "tag":tag,"_expected":hash,"movieId":"k","kind":"anime",
+            "url":url,"_selectFeature":{"kind":"anime"},
+            "_xl":{"digest":hash,"dest":"dir","id":"t","files":{(name):3}}
+        });
+        with_env(&[("XUNLEI_API_KEY", "test")], || {
+            with_http(
+                move |req| match (req.method().as_str(), req.url().path()) {
+                    ("GET", "/v1/tasks/t") => reply(json!({
+                        "id":"t","destination_id":"dir","url":url,"status":"complete"
+                    })),
+                    ("DELETE", "/v1/tasks/t") => {
+                        assert_eq!(req.url().query(), Some("delete_files=true"));
+                        reply(json!({"operation":{"status":"accepted"}}))
+                    }
+                    p => panic!("{p:?}"),
+                },
+                || {
+                    for case in [
+                        "smaller", "larger", "partial", "empty", "extra", "multiple", "unbound",
+                        "exact",
+                    ] {
+                        let mut st = app.read();
+                        st["_upgrades"]["k"] = job.clone();
+                        enqueue(&mut st, "k", case == "empty");
+                        let entry = &mut st["_quality"]["cleanup"][tag];
+                        let extra = base.join("other");
+                        match case {
+                            "smaller" => entry["transfer"]["_xl"]["files"][name] = json!(2),
+                            "larger" => entry["transfer"]["_xl"]["files"][name] = json!(4),
+                            "partial" => entry["partial"] = json!(true),
+                            "extra" => fs::write(&extra, "xyz").unwrap(),
+                            "multiple" => entry["transfer"]["_xl"]["files"]["b"] = json!(5),
+                            "unbound" => entry["copy"] = json!([]),
+                            _ => {}
+                        }
+                        let result = clear_xunlei(&app, &mut st, tag, &base, &mut json!({}));
+                        if case == "exact" {
+                            assert_eq!(result, Ok(false));
+                            assert_eq!(st["_quality"]["cleanup"][tag]["confirmed"], true);
+                            fs::remove_file(&file).unwrap();
+                            assert_eq!(
+                                clear_xunlei(&app, &mut st, tag, &base, &mut json!({})),
+                                Ok(true)
+                            );
+                        } else {
+                            assert_eq!(result, Err(UNSAFE), "{case}");
+                            assert!(st["_quality"]["cleanup"][tag]["requested"].is_null());
+                        }
+                        if case == "extra" {
+                            fs::remove_file(extra).unwrap();
+                        }
                     }
                 },
             );

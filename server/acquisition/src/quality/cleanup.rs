@@ -214,17 +214,27 @@ fn clear_xunlei(
             let source = name.strip_suffix(".xltd").unwrap_or(name);
             let stamp = fingerprint(path)?.ok_or(UNSAFE)?;
             let manifest = &xl["_xl"]["files"];
-            // Xunlei may wrap a single file in a directory of the same name.
-            // Only accept the exact source already bound to a published copy.
+            // Xunlei may store a single selected file as "name/name".
+            // A rejected upgrade has no published copy. Require a completed
+            // transfer and an exact match to its sole manifest entry instead.
             let limit = if let Some(size) = manifest[source].as_u64() {
                 size
             } else if paths.len() == 1
-                && receipt["copy"].is_array()
-                && required[name] == stamp
                 && entries(manifest).count() == 1
                 && let Some((dir, file)) = name.split_once('/')
                 && dir == file
                 && manifest[file] == stamp[2]
+                && (if receipt["copy"].is_array() {
+                    required[name] == stamp
+                } else {
+                    receipt["copy"].is_null()
+                        && receipt["partial"] != true
+                        && receipt["empty"] == false
+                        && task["state"] == "stoppedUP"
+                        && source == name
+                        && num(&stamp[2]) > 0
+                        && entries(required).next().is_none()
+                })
             {
                 manifest[file].as_u64().ok_or(UNSAFE)?
             } else {
