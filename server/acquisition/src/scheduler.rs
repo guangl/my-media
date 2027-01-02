@@ -8,6 +8,7 @@ use crate::{
     model::{active, busy, upcoming},
     notifications, now, num, people, project, quality, releases, rows, s, var,
 };
+use mymedia_subscriptions::model::single_special;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
@@ -229,7 +230,13 @@ pub fn review(service: &Acquisition, st: &Value, key: &str, v: &Value) -> Result
             continue;
         }
         let n = if anime {
-            release_number(v, &r)
+            let n = release_number(v, &r);
+            if single_special(v) {
+                // File selection must not accept S00E01 as a second spelling
+                // of the RSS subject's first and only episode.
+                r["ep"] = json!(n);
+            }
+            n
         } else {
             let Some(n) = (if r["_file"].is_object() {
                 r["n"].as_i64()
@@ -966,8 +973,12 @@ impl Acquisition {
             let mut sequels = vec![];
             let result = delivery::guard(kind).and_then(|_| {
                 if kind == "anime" {
-                    sequels =
-                        crate::anime::metadata(&mut show, &mut meta, guide).unwrap_or_default();
+                    let metadata = crate::anime::metadata(&mut show, &mut meta, guide);
+                    sequels = if single_special(&show) {
+                        metadata?
+                    } else {
+                        metadata.unwrap_or_default()
+                    };
                     let mut updated = before.clone();
                     updated["status"][k]["confirmedTotal"] = meta["confirmedTotal"].clone();
                     merge(&mut updated["status"][k], meta.clone());
@@ -1066,7 +1077,7 @@ impl Acquisition {
                 .filter(|n| !have.contains(n) && !rows(&v["skip"]).contains(&json!(n)))
                 .collect::<Vec<_>>();
             let finished = complete(v, prev, &have);
-            have.retain(|n| total == 0 || *n <= total);
+            have.retain(|n| total == 0 || *n <= total || single_special(v) && *n == start);
             let _guard = self.subscriptions.lock().unwrap();
             let mut st = self.read();
             if st["live"] == true
@@ -1131,15 +1142,12 @@ impl Acquisition {
                 return self.save_subscriptions(st);
             }
         };
-        for (n, row) in picks {
+        // Fill missing episodes before considering replacements for episodes
+        // already in the library, retaining episode order within each group.
+        let mut ordered: Vec<_> = picks.into_iter().collect();
+        ordered.sort_by_key(|(n, _)| have.contains(n));
+        for (n, row) in ordered {
             if self.stopping() {
-                break;
-            }
-            if !crate::recovery::slots(st, tasks, qb.available()) {
-                if st["live"] == true {
-                    st["status"][k]["retryAt"] = json!(now() + 30);
-                    self.save_subscriptions(st)?;
-                }
                 break;
             }
             if row["_pack"].is_object()
@@ -1152,7 +1160,35 @@ impl Acquisition {
             if busy(st, k).contains(&n) || have.contains(&n) && v["upgrade"] != true {
                 continue;
             }
-            if let Err(e) = qb.submit(self, st, k, row, tasks) {
+            let result = if crate::recovery::slots(st, tasks, qb.available()) {
+                qb.submit(self, st, k, row, tasks)
+            } else if kind == "anime"
+                && !have.contains(&n)
+                && row.get("movieId").is_none()
+                && st["live"] == true
+                && qb.available()
+                && quality::yield_candidate(st, tasks).is_some()
+                && let Ok(_idle) = self.transfers.try_lock()
+            {
+                qb.submit_checked(
+                    &mut |state| self.save_subscriptions(state),
+                    st,
+                    k,
+                    row,
+                    tasks,
+                    |job| quality::make_room(self, qb, job),
+                )
+            } else {
+                Err(quality::WAIT_FOR_SLOT)
+            };
+            if result == Err(quality::WAIT_FOR_SLOT) {
+                if st["live"] == true {
+                    st["status"][k]["retryAt"] = json!(now() + 30);
+                    self.save_subscriptions(st)?;
+                }
+                break;
+            }
+            if let Err(e) = result {
                 st["status"][k]["errors"] = json!([e]);
                 if e == "等待可用下载器" || e == "迅雷拒绝任务，等待可用下载器"
                 {

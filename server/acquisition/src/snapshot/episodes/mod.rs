@@ -1,5 +1,6 @@
 //! A single subscription's local season numbers. Never infer playback from inventory.
 use crate::{anime::episode_offset, entries, model::upcoming, num, rows, s};
+use mymedia_subscriptions::model::single_special;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +27,11 @@ pub(super) fn detail(st: &Value, key: &str) -> Value {
             .max(num(&info["displayTotal"]))
             .min(5000)
     };
-    let mut numbers: BTreeSet<_> = (1..=total).collect();
+    let mut numbers: BTreeSet<_> = if single_special(show) {
+        BTreeSet::from([num(&show["start"])])
+    } else {
+        (1..=total).collect()
+    };
     numbers.extend(aired.iter().chain(&have).chain(&gaps).copied());
     let mut jobs = BTreeMap::new();
     for (tag, job) in entries(&st["jobs"]).filter(|(_, j)| {

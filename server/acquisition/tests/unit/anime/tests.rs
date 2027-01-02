@@ -47,6 +47,55 @@ fn show() -> Value {
     .unwrap()
 }
 #[test]
+fn single_special_uses_one_subject_episode_without_expanding_the_archive_range() {
+    let mut v = show();
+    v["season"] = json!(0);
+    v["total"] = json!(1);
+    v["start"] = json!(35);
+    v["end"] = json!(35);
+    let guide = AnimeGuide {
+        first: 35,
+        total: 35,
+        aired: true,
+        archive_first: 1,
+    };
+    let mut info = json!({});
+    assert!(
+        super::metadata(&mut v, &mut info, &|_| Ok(Some(guide)))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(v["total"], 1);
+    assert_eq!(info["aired"], json!([1]));
+    assert_eq!(super::episode_offset(&v), 34);
+    assert!(metadata(&mut v, &mut info).is_err());
+    assert!(
+        super::metadata(&mut v, &mut info, &|_| Ok(Some(AnimeGuide {
+            first: 1,
+            ..guide
+        })))
+        .is_err()
+    );
+    assert!(
+        super::metadata(&mut v, &mut info, &|_| Ok(Some(AnimeGuide {
+            aired: false,
+            ..guide
+        })))
+        .is_err()
+    );
+    for (title, ep, n) in [
+        ("[Show][特别篇 30号杀人事件][1080P]", 1, 35),
+        ("Show S00E35", 1, 35),
+        ("Show S00E01", 1, 0),
+        ("Show S01E01", 1, 0),
+        ("Show S00E35", 2, 0),
+    ] {
+        let row = json!({"title":title,"ep":ep,"index":0});
+        assert_eq!(super::release_number(&v, &row), n);
+    }
+}
+
+#[test]
 fn metadata_skips_fresh_and_unidentified_shows() {
     let mut info = json!({});
     for mut item in [json!({}), json!({"bgm":0,"automatic":true,"total":12})] {

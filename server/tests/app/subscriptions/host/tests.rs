@@ -76,6 +76,44 @@ fn preview_server() {
 }
 
 #[test]
+fn special_requires_one_matching_subject_and_explicit_season_zero_episode() {
+    let show = json!({"title":"Show [tmdbid=30983]","season":0,"total":1,"start":35,"end":35});
+    let row = || SeasonRow {
+        tmdb_id: 30983,
+        season: 0,
+        first: 35,
+        total: 35,
+        archive_first: 1,
+        aired: true,
+    };
+    let guide = mapped_season(&show, &[row()]).unwrap().unwrap();
+    assert_eq!((guide.first, guide.total, guide.archive_first), (35, 35, 1));
+    assert!(mapped_season(&show, &[row(), row()]).is_err());
+    for conflict in [
+        SeasonRow {
+            tmdb_id: 42,
+            ..row()
+        },
+        SeasonRow {
+            season: -1,
+            ..row()
+        },
+        SeasonRow { season: 1, ..row() },
+        SeasonRow {
+            first: 1,
+            total: 1,
+            ..row()
+        },
+        SeasonRow {
+            archive_first: 0,
+            ..row()
+        },
+    ] {
+        assert!(mapped_season(&show, &[conflict]).is_err());
+    }
+}
+
+#[test]
 fn mapped_anime_requires_one_consistent_season_and_all_air_dates() {
     let show = json!({"title":"Show [tmdbid=216467]", "season":2});
     let row = || SeasonRow {
@@ -119,6 +157,44 @@ fn mapped_anime_requires_one_consistent_season_and_all_air_dates() {
         SeasonRow { first: 0, ..row() },
     ] {
         assert!(mapped_season(&show, &[invalid]).is_err());
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable mymedia_test database"]
+async fn one_special_uses_its_air_date_without_a_contiguous_tv_specials_guide() {
+    let url = env::var("MYMEDIA_TEST_DATABASE_URL").unwrap();
+    assert!(url.rsplit('/').next().unwrap().starts_with("mymedia_test"));
+    let pool = db::pool(url);
+    let show = json!({"title":"Show [tmdbid=30983]","bgm":618199,
+        "season":0,"start":35,"end":35,"total":1});
+    let mut conn = db::connection(&pool).await.unwrap();
+    for sql in [
+        "INSERT INTO mymedia.anime_subject(bangumi) VALUES (618199)",
+        "INSERT INTO mymedia.subject_target(bangumi,position,kind,tmdb_id,season,episode)
+         VALUES (618199,1,'tv',30983,0,35)",
+        "INSERT INTO mymedia.anime_catalog(subject,title,original,platform,expected)
+         VALUES (618199,'Show','Show','TV',1)",
+        "INSERT INTO mymedia.anime_broadcast(subject,position,id,number,air)
+         VALUES (618199,1,101,1,'2020-01-01')",
+    ] {
+        sql_query(sql).execute(&mut conn).await.unwrap();
+    }
+    let guide = anime_guide(&pool, &show).await.unwrap().unwrap();
+    assert_eq!(
+        (guide.first, guide.total, guide.archive_first, guide.aired),
+        (35, 35, 1, true)
+    );
+    sql_query("UPDATE mymedia.subject_target SET episode=NULL WHERE bangumi=618199")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert!(anime_guide(&pool, &show).await.is_err());
+    for sql in [
+        "DELETE FROM mymedia.anime_subject WHERE bangumi=618199",
+        "DELETE FROM mymedia.anime_catalog WHERE subject=618199",
+    ] {
+        sql_query(sql).execute(&mut conn).await.unwrap();
     }
 }
 

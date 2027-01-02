@@ -194,21 +194,9 @@ fn private_completion(shows: &Value, key: &str) -> bool {
 }
 
 fn latest(state: &Value, receipts: &Value) -> Vec<Delivery> {
-    // Anime is stored in series libraries. The scheduler already resolved the
-    // cour offset before writing n. Reuse the same bounded receipt validator.
     let mut jobs = Vec::new();
     for (tag, receipt) in receipts.as_object().into_iter().flatten() {
-        let job = &state["jobs"][tag];
-        let key = job["key"].as_str().unwrap_or_default();
-        let show = &state["shows"][key];
-        let delivery = if show["kind"] == "anime" && job.get("kind").is_none_or(|k| k == "anime") {
-            let mapped = serde_json::json!({"shows":{"season":{"kind":"series","season":show["season"]}},
-                "jobs":{(tag):{"key":"season","tag":job["tag"],"state":job["state"],"n":job["n"]}}});
-            policy::delivery(&mapped, tag, receipt)
-        } else {
-            policy::delivery(state, tag, receipt)
-        };
-        if let Some(found) = delivery {
+        if let Some(found) = policy::delivery(state, tag, receipt) {
             jobs.push(found);
         }
     }

@@ -12,6 +12,7 @@ use media_organizer_core::{
     intake,
 };
 pub(crate) use mymedia_subscriptions::file_names::{ext, stem, video};
+use mymedia_subscriptions::model::single_special;
 use regex::Regex;
 use rustix::fs::{getxattr, statvfs};
 use serde_json::{Value, json};
@@ -206,7 +207,7 @@ fn anime_files(folder: &Path, v: &Value) -> Result<Vec<(i64, PathBuf)>> {
             let Some((sn, n)) = releases::episode(&name) else {
                 continue;
             };
-            if n <= 0 || sn != season {
+            if n <= 0 || sn != season || single_special(v) && n != num(&v["start"]) {
                 continue;
             }
             let primary = dir == folder || dir == original;

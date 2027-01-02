@@ -1817,6 +1817,141 @@ fn receipts_validate_relative_mount_identity_and_file_type() {
 }
 
 #[test]
+fn missing_anime_yields_only_the_slowest_verified_upgrade_after_validation() {
+    mounted(|app, base| {
+        let mut st = initial(&app);
+        st["jobs"] = json!({});
+        st["shows"]["s"]["upgrade"] = json!(true);
+        let mut tasks = Vec::new();
+        for n in 1..=5 {
+            let tag = format!("upgrade-{n:032x}");
+            let hash = format!("{n:040x}");
+            let key = format!("movie-{n}");
+            st["_upgrades"][&key] =
+                json!({"movieId":key,"tag":tag,"_expected":hash,"state":"下载中","at":now()});
+            st["_upgrades"][format!("xl-{n}")] = json!({"_xl":{}});
+            let mut t = local_task(&tag, &hash, "downloading");
+            t["dlspeed"] = json!(5 - n);
+            tasks.push(t);
+        }
+        st["_quality"]["manual"]["movie-5"] = json!("Requested upgrade");
+        app.commit(&st).unwrap();
+        let qb = Qb::connect(1).unwrap();
+        let show = st["shows"]["s"].clone();
+        let pick = |n, hash: &str| json!({"n":n,"url":format!("magnet:?xt=urn:btih:{hash}")});
+        with_http(
+            |_| panic!("no valid missing episode to start"),
+            || {
+                app.submit_picks(&qb, &mut st, "s", &show, BTreeMap::new(), &tasks)
+                    .unwrap();
+                {
+                    let _busy = app.transfers.lock().unwrap();
+                    let valid = BTreeMap::from([(2, pick(2, SECOND))]);
+                    app.submit_picks(&qb, &mut st, "s", &show, valid, &tasks)
+                        .unwrap();
+                    assert!(app.read()["status"]["s"]["retryAt"].is_number());
+                }
+                let duplicate = BTreeMap::from([(1, pick(1, &format!("{:040x}", 1)))]);
+                app.submit_picks(&qb, &mut st, "s", &show, duplicate, &tasks)
+                    .unwrap();
+                assert_eq!(st["status"]["s"]["errors"][0], crate::downloads::DUPLICATE);
+                assert!(app.read()["_upgrades"]["movie-5"]["_resuming"].is_null());
+            },
+        );
+        local_episode(base, 1);
+        let mut fresh = tasks.clone();
+        let owner = app.clone();
+        let mut stopped = 0;
+        with_http(
+            move |req| {
+                let _writer = owner.writer.try_lock().unwrap();
+                match req.url().path() {
+                    "/api/v2/torrents/info" => reply(json!(fresh)),
+                    "/api/v2/torrents/stop" => {
+                        assert!(stopped < 2);
+                        let index = 5 - stopped;
+                        assert_eq!(
+                            owner.read()["_upgrades"][format!("movie-{index}")]["_resuming"],
+                            true
+                        );
+                        let body =
+                            std::str::from_utf8(req.body().unwrap().as_bytes().unwrap()).unwrap();
+                        assert!(body.contains(&format!("hashes={index:040x}")));
+                        assert!(body.contains("deleteFiles=false"));
+                        fresh[index - 1]["state"] = json!("stoppedDL");
+                        stopped += 1;
+                        raw("Ok.")
+                    }
+                    "/api/v2/torrents/add" => {
+                        let saved = owner.read();
+                        assert!(
+                            saved["_upgrades"][format!("movie-{}", 6 - stopped)]["_parkedUntil"]
+                                .is_number()
+                        );
+                        let jobs = saved["jobs"].as_object().unwrap();
+                        assert_eq!(jobs.len(), stopped);
+                        let added = jobs.values().find(|j| j["state"] == "提交中").unwrap();
+                        assert_eq!(added["n"], stopped + 1);
+                        assert_eq!(added["_expected"], if stopped == 1 { SECOND } else { HASH });
+                        raw("Ok.")
+                    }
+                    other => panic!("{other}"),
+                }
+            },
+            || {
+                let picks =
+                    BTreeMap::from([(1, pick(1, HASH)), (2, pick(2, SECOND)), (3, pick(3, HASH))]);
+                app.submit_picks(&qb, &mut st, "s", &show, picks, &tasks)
+                    .unwrap();
+            },
+        );
+        let saved = app.read();
+        assert_eq!(saved["jobs"].as_object().unwrap().len(), 2);
+        assert_eq!(crate::recovery::quality_budget(&saved), 0);
+        assert_eq!(saved["_quality"]["manual"]["movie-5"], "Requested upgrade");
+        assert!(saved["_upgrades"]["movie-5"]["_parks"].is_null());
+    });
+}
+
+#[test]
+fn unconfirmed_yield_defers_anime_without_adding_or_forgetting_the_receipt() {
+    mounted(|app, _| {
+        with_env(&[("DOWNLOAD_CONCURRENCY", "1")], || {
+            let mut st = initial(&app);
+            st["jobs"] = json!({});
+            let tag = format!("upgrade-{}", "a".repeat(32));
+            st["_upgrades"]["m"] = json!({"movieId":"m","tag":tag,"_expected":HASH});
+            app.commit(&st).unwrap();
+            let tasks = vec![local_task(&tag, HASH, "stalledDL")];
+            let fresh = tasks.clone();
+            let show = st["shows"]["s"].clone();
+            let qb = Qb::connect(1).unwrap();
+            with_http(
+                move |req| match req.url().path() {
+                    "/api/v2/torrents/info" => reply(json!(fresh)),
+                    "/api/v2/torrents/stop" => Err("timeout"),
+                    other => panic!("{other}"),
+                },
+                || {
+                    let picks = BTreeMap::from([(
+                        1,
+                        json!({"n":1,"url":format!("magnet:?xt=urn:btih:{SECOND}")}),
+                    )]);
+                    app.submit_picks(&qb, &mut st, "s", &show, picks, &tasks)
+                        .unwrap();
+                },
+            );
+            let saved = app.read();
+            assert!(saved["jobs"].as_object().unwrap().is_empty());
+            assert!(saved["status"]["s"]["retryAt"].is_number());
+            assert!(saved["status"]["s"]["errors"].is_null());
+            assert_eq!(saved["_upgrades"]["m"]["_resuming"], true);
+            assert!(saved["_upgrades"]["m"]["_parkedUntil"].is_null());
+        })
+    });
+}
+
+#[test]
 fn delayed_offers_require_the_same_status_and_show_and_capacity() {
     mounted(|service, _| {
         let mut st = initial(&service);

@@ -130,17 +130,21 @@ fn control(qb: &Qb, job: &Value, task: &Value, action: &str) -> Result<()> {
     )
 }
 
-// A successful delivery frees a slot immediately. Uncertain submissions,
-// rejected releases and standby offers still count towards the burst limit.
-pub(crate) fn slots(st: &Value, tasks: &[Value], qb: bool) -> bool {
-    let max = var("DOWNLOAD_CONCURRENCY")
+fn limit() -> usize {
+    var("DOWNLOAD_CONCURRENCY")
         .parse::<usize>()
         .unwrap_or(5)
-        .clamp(1, 64);
-    let owned = entries(&st["jobs"])
+        .clamp(1, 64)
+}
+
+fn owned(st: &Value, qb: bool) -> usize {
+    entries(&st["jobs"])
         .filter(|(_, j)| active(j) && j["_manual"] != true && (qb || j["_xl"].is_object()))
-        .count();
-    let external = tasks
+        .count()
+}
+
+fn external(st: &Value, tasks: &[Value]) -> usize {
+    tasks
         .iter()
         .filter(|t| {
             (downloading(t) || t["state"] == "queuedDL")
@@ -148,8 +152,45 @@ pub(crate) fn slots(st: &Value, tasks: &[Value], qb: bool) -> bool {
                     .split(',')
                     .any(|tag| st["jobs"][tag.trim()].is_object())
         })
+        .count()
+}
+
+// A successful delivery frees a slot immediately. Uncertain submissions,
+// rejected releases and standby offers still count towards the burst limit.
+// None means pausing an upgrade cannot help.
+pub(crate) fn shortage(st: &Value, tasks: &[Value], qb: bool) -> Option<usize> {
+    let max = limit();
+    let owned = owned(st, qb);
+    if owned >= max || recent(st, false, qb) >= max {
+        return None;
+    }
+    Some((owned + external(st, tasks) + 1).saturating_sub(max))
+}
+
+pub(crate) fn slots(st: &Value, tasks: &[Value], qb: bool) -> bool {
+    shortage(st, tasks, qb) == Some(0)
+}
+
+fn anime_in_flight(st: &Value) -> bool {
+    entries(&st["jobs"]).any(|(_, j)| {
+        active(j) && j["_manual"] != true && st["shows"][s(&j["key"])]["kind"] == "anime"
+    })
+}
+
+// An unfilled gap alone never reserves a download. Once a subscription
+// owns a slot, prevent a quality start from immediately taking it back.
+pub(crate) fn quality_budget(st: &Value) -> usize {
+    if !anime_in_flight(st) {
+        return usize::MAX;
+    }
+    let qb = entries(&st["_upgrades"])
+        .filter(|(_, j)| j["_xl"].is_null() && j["_parkedUntil"].is_null())
         .count();
-    owned + external < max && recent(st, false, qb) < max
+    limit().saturating_sub(owned(st, true) + qb)
+}
+
+pub(crate) fn quality_slot(st: &Value, tasks: &[Value]) -> bool {
+    !anime_in_flight(st) || owned(st, true) + external(st, tasks) < limit()
 }
 
 fn recent(st: &Value, include_finished: bool, qb: bool) -> usize {
@@ -165,11 +206,7 @@ fn recent(st: &Value, include_finished: bool, qb: bool) -> usize {
         .sum::<usize>()
 }
 pub fn capacity(st: &Value) -> bool {
-    recent(st, true, true)
-        < var("DOWNLOAD_CONCURRENCY")
-            .parse::<usize>()
-            .unwrap_or(5)
-            .clamp(1, 64)
+    recent(st, true, true) < limit()
 }
 pub(crate) fn observe(j: &mut Value, t: &Value, window: i64, time: i64) -> bool {
     let watch = j["_watch"].take();

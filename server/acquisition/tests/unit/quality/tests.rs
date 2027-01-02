@@ -3840,6 +3840,126 @@ fn quality_transfer_thresholds_and_low_rate_samples_are_bounded() {
 }
 
 #[test]
+fn anime_priority_rejects_external_paused_ambiguous_and_over_budget_transfers() {
+    with_env(
+        &[("DOWNLOAD_CONCURRENCY", "1"), ("QB_STAGE", "/stage")],
+        || {
+            let tag = format!("upgrade-{}", "a".repeat(32));
+            let t = task(&tag, "downloading");
+            let base = json!({"_upgrades":{"k":{"tag":tag,"movieId":"k","_expected":t["hash"]}}});
+            let eligible = |st: &Value, t: &Value| {
+                super::yield_candidate(st, std::slice::from_ref(t)).is_some()
+            };
+            assert!(eligible(&base, &t));
+            for edit in [
+                json!({"_manual":true}),
+                json!({"_stopping":true}),
+                json!({"_resuming":true}),
+                json!({"_xl":{}}),
+                json!({"_parkedUntil":now()}),
+                json!({"movieId":"other"}),
+                json!({"_expected":"b".repeat(40)}),
+            ] {
+                let mut st = base.clone();
+                merge(&mut st["_upgrades"]["k"], edit);
+                assert!(!eligible(&st, &t));
+            }
+            for edit in [
+                json!({"save_path":"/unrelated"}),
+                json!({"tags":"other"}),
+                json!({"force_start":true}),
+                json!({"state":"forcedDL"}),
+                json!({"state":"pausedDL"}),
+                json!({"state":"stoppedDL"}),
+                json!({"progress":1}),
+            ] {
+                let mut changed = t.clone();
+                merge(&mut changed, edit);
+                assert!(!eligible(&base, &changed));
+            }
+            assert!(super::yield_candidate(&base, &[t.clone(), t.clone()]).is_none());
+            assert!(
+                super::yield_candidate(&base, &[t.clone(), task("external", "queuedDL")]).is_none()
+            );
+            for job in [
+                json!({"state":"下载中"}),
+                json!({"state":"取消","at":now()}),
+            ] {
+                let mut st = base.clone();
+                st["jobs"]["other"] = job;
+                assert!(!eligible(&st, &t));
+            }
+        },
+    );
+}
+
+#[test]
+fn anime_priority_resumes_the_exact_receipt_when_the_episode_is_delivered() {
+    with_media(|app, _, item| {
+        with_env(&[("DOWNLOAD_CONCURRENCY", "1")], || {
+            let mut st = app.read();
+            st["live"] = json!(true);
+            st["shows"]["s"] = json!({"kind":"anime","enabled":true});
+            st["status"]["s"] = json!({"gaps":[1],"decisions":[]});
+            let mut j = job(&item);
+            let paused = task("upgrade-1", "stoppedDL");
+            merge(
+                &mut j,
+                json!({"_expected":paused["hash"],"_resuming":true,"_parkedUntil":now()}),
+            );
+            st["_upgrades"]["k"] = j;
+            let plan = json!({"op":"plan","transfers":true});
+            app.commit(&st).unwrap();
+            assert_eq!(super::execute(app, &plan).unwrap()["itemId"], "k");
+            st["jobs"]["new"] = json!({"key":"s","n":1,"state":"等待下载器确认","at":now()});
+            app.commit(&st).unwrap();
+            assert_eq!(super::execute(app, &plan).unwrap(), json!({}));
+            let advance = json!({"op":"advance","transfers":true,"_movie":item});
+            let late = paused.clone();
+            st["_upgrades"]["k"]
+                .as_object_mut()
+                .unwrap()
+                .remove("_parkedUntil");
+            app.commit(&st).unwrap();
+            with_http(
+                move |req| {
+                    assert_eq!(req.url().path(), "/api/v2/torrents/info");
+                    reply(json!([late]))
+                },
+                || assert_eq!(super::execute(app, &advance).unwrap()["waiting"], true),
+            );
+            st = app.read();
+            assert!(st["_upgrades"]["k"]["_parkedUntil"].is_number());
+            st["_quality"]["retry"]["k"] = json!(0);
+            st["jobs"]["new"]["state"] = json!("完成");
+            app.commit(&st).unwrap();
+            assert_eq!(super::execute(app, &plan).unwrap()["itemId"], "k");
+            let owner = app.clone();
+            with_http(
+                move |req| match req.url().path() {
+                    "/api/v2/torrents/info" => reply(json!([paused])),
+                    "/api/v2/torrents/start" => {
+                        let saved = owner.read();
+                        assert!(saved["_upgrades"]["k"]["_parkedUntil"].is_null());
+                        assert_eq!(saved["_upgrades"]["k"]["tag"], "upgrade-1");
+                        let body =
+                            std::str::from_utf8(req.body().unwrap().as_bytes().unwrap()).unwrap();
+                        assert!(body.contains(&format!("hashes={}", "a".repeat(40))));
+                        raw("Ok.")
+                    }
+                    other => panic!("{other}"),
+                },
+                || assert_eq!(super::execute(app, &advance).unwrap()["waiting"], true),
+            );
+            let saved = app.read();
+            assert!(saved["_upgrades"]["k"]["_parkedUntil"].is_null());
+            assert!(saved["_quality"]["cleanup"].is_null());
+            assert!(saved["_quality"]["rejected"].is_null());
+        })
+    });
+}
+
+#[test]
 fn confirmed_partial_pause_frees_one_slot_and_resumes_only_the_original() {
     with_media(|app, _, item| {
         let mut st = app.read();

@@ -1,6 +1,6 @@
 //! Subscription policy and the per-controller programme cache live with the host.
 use crate::{Acquisition, Result, merge, model, now, num, releases, remove, rows, s};
-use mymedia_subscriptions::anime;
+use mymedia_subscriptions::{anime, model::single_special};
 use serde_json::{Value, json};
 
 impl Acquisition {
@@ -23,6 +23,9 @@ impl Acquisition {
 
 // Keep Bangumi numbers in the cache. Only gaps and inventory use season numbers.
 pub(super) fn episode_offset(show: &Value) -> i64 {
+    if single_special(show) {
+        return num(&show["start"]) - 1;
+    }
     let feeds = rows(&show["feeds"]);
     let url = model::feed(num(&show["bgm"]));
     feeds
@@ -36,6 +39,18 @@ pub(super) fn episode_offset(show: &Value) -> i64 {
 // Keep custom feeds and explicit corrections literal. Never guess when the
 // same bare number can identify two different episodes of a split season.
 pub(super) fn release_number(show: &Value, row: &Value) -> i64 {
+    if single_special(show) {
+        let target = num(&show["start"]);
+        return if row["index"] == 0
+            && row["ep"] == 1
+            && row["episodeRange"].is_null()
+            && releases::episode(s(&row["title"])).is_none_or(|pair| pair == (0, target))
+        {
+            target
+        } else {
+            0
+        };
+    }
     if let Some(n) = show["corrections"][s(&row["title"])].as_i64() {
         return n;
     }
@@ -92,6 +107,24 @@ pub fn metadata(
     info: &mut Value,
     guide: &dyn Fn(&Value) -> Result<Option<AnimeGuide>>,
 ) -> Result<Vec<Value>> {
+    if single_special(show) {
+        // Recheck the subject target even when the previous air date is cached.
+        let mapped = guide(show)?.ok_or("缺少番剧特别篇映射")?;
+        if mapped.first != num(&show["start"])
+            || mapped.first != mapped.total
+            || mapped.archive_first != 1
+        {
+            return Err("番剧特别篇映射冲突");
+        }
+        if !mapped.aired {
+            return Err("特别篇尚未确认播出");
+        }
+        merge(
+            info,
+            json!({"metadata":now(),"aired":[1],"confirmedTotal":1}),
+        );
+        return Ok(vec![]);
+    }
     let id = num(&show["bgm"]);
     let interval = if num(&show["total"]) == 0 {
         3600

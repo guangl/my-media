@@ -144,6 +144,31 @@ fn directories_support_padded_and_legacy_seasons_but_block_traversal() {
     })
 }
 #[test]
+fn single_special_verifies_the_file_and_counts_only_its_own_slot() {
+    sandbox(|base| {
+        let show = json!({"kind":"anime","title":"Show (1996) [tmdbid=30983]",
+            "season":0,"start":35,"end":35,"total":1,"bgm":42,
+            "feeds":[{"url":"https://anibt.net/rss/anime.xml?bgmId=42","offset":0}]});
+        let folder = directory(&show).unwrap();
+        assert_eq!(folder, base.join("anime/Show/Season 00"));
+        write(&folder.join("Show S00E01.mkv"), 1);
+        assert!(inventory(&show).unwrap().is_empty());
+        write(&folder.join("Show S00E35.mkv"), 1);
+        assert_eq!(inventory(&show).unwrap(), BTreeSet::from([35]));
+        for (tag, name, ok) in [
+            ("a", "Show S01E01", false),
+            ("b", "Show S00E01", false),
+            ("c", "Show S00E35", true),
+            ("d", "Show 特别篇 30号杀人事件", true),
+        ] {
+            let job = json!({"tag":tag,"n":35,"ep":35});
+            write(&base.join(format!("stage/{tag}/{name}.mkv")), 1);
+            assert_eq!(candidate(&show, &job).is_ok(), ok);
+        }
+    });
+}
+
+#[test]
 fn anime_inventory_checks_episode_year_marker_and_inode_across_aliases() {
     sandbox(|base| {
         let show = json!({"kind":"anime","title":"Show (2023) [tmdbid=123]","season":1,"bgm":42});

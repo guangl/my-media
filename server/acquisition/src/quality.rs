@@ -173,6 +173,116 @@ fn vacancies(jobs: &Value) -> usize {
         )
 }
 
+fn open_slots(st: &Value) -> usize {
+    vacancies(&st["_upgrades"]).min(recovery::quality_budget(st))
+}
+
+pub(crate) const WAIT_FOR_SLOT: &str = "等待下载空位";
+
+// Only a verified, running quality receipt can yield. A manual request for
+// higher quality still owns a resumable receipt, unlike a user-paused task.
+pub(crate) fn yield_candidate<'a>(
+    st: &'a Value,
+    tasks: &'a [Value],
+) -> Option<(&'a str, &'a Value)> {
+    let needed = recovery::shortage(st, tasks, true)?;
+    let mut eligible = entries(&st["_upgrades"])
+        .filter(|(k, j)| {
+            j["movieId"] == k.as_str()
+                && model::active(j)
+                && j["_xl"].is_null()
+                && j["_manual"] != true
+                && j["_stopping"] != true
+                && j["_resuming"] != true
+                && j["_parkedUntil"].is_null()
+                && j["_expected"].is_string()
+                && model::matches(r"^upgrade-[a-f0-9]{32}$", s(&j["tag"]))
+        })
+        .filter_map(|(k, j)| Some((k.as_str(), downloads::task(tasks, j).ok()??)))
+        .filter(|(_, t)| {
+            matches!(
+                s(&t["state"]),
+                "queuedDL" | "stalledDL" | "metaDL" | "downloading"
+            ) && t["force_start"] != true
+                && t["progress"]
+                    .as_f64()
+                    .is_some_and(|p| (0.0..1.0).contains(&p))
+        })
+        .collect::<Vec<_>>();
+    if needed == 0 || eligible.len() < needed {
+        return None;
+    }
+    eligible.sort_by_key(|(_, t)| {
+        (
+            num(&t["dlspeed"]),
+            t["state"] != "queuedDL",
+            (t["progress"].as_f64().unwrap_or_default() * 1_000_000.) as u64,
+        )
+    });
+    eligible.into_iter().next()
+}
+
+// The caller holds both lanes. A durable resume intent precedes stop, so
+// even a crash or lost reply can only lead to polling this same receipt.
+// No network operation runs under the state writer.
+pub(crate) fn make_room(service: &Acquisition, qb: &Qb, pending: &Value) -> Result<()> {
+    let mut tasks = qb.tasks().map_err(|_| WAIT_FOR_SLOT)?;
+    loop {
+        let current = service.revision();
+        let st = &current.data;
+        if service.stopping() || st["live"] != true {
+            return Err(WAIT_FOR_SLOT);
+        }
+        if downloads::contains_hash(&tasks, s(&pending["_expected"]))
+            || downloads::collides(&st["_upgrades"], pending)
+        {
+            return Err(downloads::DUPLICATE);
+        }
+        if recovery::slots(st, &tasks, true) {
+            return Ok(());
+        }
+        let (k, task) = yield_candidate(st, &tasks).ok_or(WAIT_FOR_SLOT)?;
+        let job = &st["_upgrades"][k];
+        {
+            let _writer = service.writer.lock().map_err(|_| "订阅写入不可用")?;
+            let mut next = service.read();
+            if next["_upgrades"][k] != *job || next["live"] != true {
+                return Err(WAIT_FOR_SLOT);
+            }
+            next["_upgrades"][k]["_resuming"] = json!(true);
+            next["_quality"]["retry"][k] = json!(now() + 30);
+            service.commit(&next)?;
+        }
+        let _ = qb.action("stop", task);
+        let fresh = qb.tasks().map_err(|_| WAIT_FOR_SLOT)?;
+        if !downloads::task(&fresh, job)
+            .ok()
+            .flatten()
+            .is_some_and(recovery::stopped)
+        {
+            return Err(WAIT_FOR_SLOT);
+        }
+        {
+            let _writer = service.writer.lock().map_err(|_| "订阅写入不可用")?;
+            let mut next = service.read();
+            let saved = &mut next["_upgrades"][k];
+            if saved["tag"] != job["tag"] || saved["_resuming"] != true {
+                return Err(WAIT_FOR_SLOT);
+            }
+            for key in ["_watch", "_slowWatch", "_slowStop"] {
+                remove(saved, key);
+            }
+            merge(
+                saved,
+                json!({"state":"已暂停，保留进度","speed":0,"_parkedUntil":now()}),
+            );
+            next["_quality"]["retry"][k] = json!(now());
+            service.commit(&next)?;
+        }
+        tasks = fresh;
+    }
+}
+
 // Balance the bulk recheck against manual and monthly requests. Either
 // group can use every vacant slot if the other has no eligible candidate.
 fn waiting(st: &Value) -> Vec<&str> {
@@ -253,6 +363,7 @@ fn due_job<'a>(jobs: &'a Value, q: &Value, open: usize, time: i64) -> Option<&'a
             (
                 job["_stopping"] != true,
                 !deadline_due(job, time),
+                job["_resuming"] != true,
                 !starting,
                 num(retry),
             )
@@ -265,7 +376,7 @@ fn plan(st: &mut Value, b: &Value) -> Result<Value> {
         return Ok(json!({}));
     }
     let jobs = st["_upgrades"].clone();
-    let open = vacancies(&jobs);
+    let open = open_slots(st);
     let q = &mut st["_quality"];
     if !s(&b["month"]).is_empty() && b["month"] != q["month"] {
         if b.get("ids").is_none() {
@@ -1221,7 +1332,7 @@ impl Acquisition {
         };
         // Refresh expiring offers concurrently, bounded by pending starts.
         // A warm cache or a busy reviewer already accounts for that slot.
-        let open = vacancies(&st["_upgrades"]);
+        let open = open_slots(st);
         if open > 0 {
             let order = waiting(st);
             let offers = self.quality_ready.lock().unwrap();
@@ -1353,7 +1464,7 @@ impl Acquisition {
 fn transfer(work: &mut Work<'_>, st: &mut Value, item: &Value) -> Result<Value> {
     let service = work.owner;
     let k = s(&item["itemId"]);
-    if vacancies(&st["_upgrades"]) == 0 || !scheduled(st, k) || st["_quality"]["later"][k] != true {
+    if open_slots(st) == 0 || !scheduled(st, k) || st["_quality"]["later"][k] != true {
         return Ok(json!({}));
     }
     let Some(mut choices) = service.quality_ready.lock().unwrap().remove(k) else {
@@ -1496,7 +1607,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         let mut duplicate = false;
         let mut cooling = false;
         while let Some(best) = best_version(&options, &current) {
-            if vacancies(&st["_upgrades"]) == 0 {
+            if open_slots(st) == 0 {
                 st["_quality"]["later"][k] = json!(true);
                 return Ok(json!({}));
             }
@@ -1583,7 +1694,7 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
         return Ok(json!({"changed":true}));
     }
     if op == "download" && j.is_null() && st["live"] == true {
-        if vacancies(&st["_upgrades"]) == 0 {
+        if open_slots(st) == 0 {
             return Err("画质下载位已满，请稍后重试");
         }
         let choice = service.choices.lock().unwrap()[s(&b["choice"])].clone();
@@ -1595,6 +1706,9 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
             return Err("原电影已改变，请取消本次升级");
         }
         let (qb, tasks) = Qb::poll();
+        if !recovery::quality_slot(st, &tasks) {
+            return Err(RESERVED);
+        }
         let mut job = json!({"movieId":k,"kind":show["kind"],"title":label(item),"n":n,"number":n,"version":choice["version"],"original":prior,"ref":item["ref"],"url":choice["url"],"english":choice["english"]});
         if standby.is_object() {
             job["previousTransfer"] = standby["transferDetail"].clone();
@@ -1657,13 +1771,22 @@ fn operate(work: &mut Work<'_>, st: &mut Value, b: &Value) -> Result<Value> {
     // A suspended qB transfer stays bound to the same tag, hash, path and
     // original. Reserve the slot durably before asking qB to resume.
     if automatic && (j["_parkedUntil"].is_number() || j["_resuming"] == true) {
-        if j["_parkedUntil"].is_number()
-            && (num(&j["_parkedUntil"]) > now() || vacancies(&st["_upgrades"]) == 0)
+        if j["_parkedUntil"].is_number() && (num(&j["_parkedUntil"]) > now() || open_slots(st) == 0)
         {
             st["_upgrades"][k]["state"] = json!("已暂停，保留进度");
             return Ok(json!({"waiting":true}));
         }
         if let Some(task) = t.as_ref() {
+            // A stop acknowledgement can arrive after the first poll.
+            // Recount external downloads as well as our reserved jobs.
+            if j["_xl"].is_null() && recovery::stopped(task) && !recovery::quality_slot(st, &tasks)
+            {
+                let saved = &mut st["_upgrades"][k];
+                saved["_parkedUntil"] = json!(now());
+                saved["state"] = json!("已暂停，保留进度");
+                st["_quality"]["retry"][k] = json!(now() + 30);
+                return Ok(json!({"waiting":true}));
+            }
             if j["_xl"].is_object()
                 && recovery::stopped(task)
                 && downloads::xunlei_load(st) >= downloads::XUNLEI_SLOTS
@@ -1968,11 +2091,12 @@ fn transfer_plan(service: &Acquisition, st: &Value, plan: Value) -> Value {
     let job = &st["_upgrades"][s(&plan["itemId"])];
     if plan["due"] != true
         && job["_stopping"] != true
+        && job["_resuming"] != true
         && !deadline_due(job, now())
         && !selection_due(job, &st["_quality"]["retry"][s(&plan["itemId"])])
         && job["_parkedUntil"].is_null()
         && st["live"] == true
-        && vacancies(&st["_upgrades"]) > 0
+        && open_slots(st) > 0
         && let Some(k) = service.ready_transfer(st)
     {
         return json!({"itemId":k});
@@ -1994,7 +2118,7 @@ pub(crate) fn execute(service: &Acquisition, b: &Value) -> Result<Value> {
             && (!q["month"].is_string() || !q["failures"].is_null())
         {
             let jobs = &st["_upgrades"];
-            let plan = due_job(jobs, q, vacancies(jobs), now())
+            let plan = due_job(jobs, q, open_slots(st), now())
                 .map_or_else(|| json!({}), |k| json!({"itemId":k}));
             return Ok(transfer_plan(service, st, plan));
         }

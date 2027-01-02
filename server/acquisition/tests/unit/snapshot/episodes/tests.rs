@@ -2,6 +2,16 @@ use super::detail;
 use serde_json::json;
 
 #[test]
+fn one_special_has_no_phantom_first_episode() {
+    let st = json!({"shows":{"a":{"kind":"anime","season":0,"total":1,"start":35,"end":35,
+        "bgm":42,"feeds":[{"url":"https://anibt.net/rss/anime.xml?bgmId=42","offset":0}]}},
+        "status":{"a":{"aired":[1],"have":[35]}}});
+    let result = detail(&st, "a");
+    assert_eq!(result["episodes"].as_array().unwrap().len(), 1);
+    assert_eq!(result["episodes"][0]["number"], 35);
+}
+
+#[test]
 fn distinguishes_cour_gaps_specials_and_unconfirmed_files() {
     let mut st = json!({"shows":{"a":{"kind":"anime","season":2,"total":12,"feeds":[{"offset":-12}]}},
         "status":{"a":{"at":100,"have":[1,2,3,4,5,6,8],"aired":[13,14,15,16,17,18,19,20],"gaps":[7],

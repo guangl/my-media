@@ -101,8 +101,25 @@ fn mapped_season(show: &Value, rows: &[SeasonRow]) -> Result<Option<AnimeGuide>,
         return Ok(None);
     };
     let hint = subscription_core::tmdb_hint(show["title"].as_str().unwrap_or_default());
-    if row.tmdb_id <= 0
-        || row.season <= 0
+    // A special owns just one numbered episode. Never infer season zero
+    // from a missing mapping or from a gap in a regular season.
+    if row.season == 0 || show["season"] == 0 {
+        if rows.len() != 1
+            || row.season != 0
+            || show["season"] != 0
+            || row.tmdb_id <= 0
+            || hint != Some(row.tmdb_id.to_string().as_str())
+            || row.first < 1
+            || row.first != row.total
+            || row.archive_first != 1
+            || show["start"] != row.first
+            || show["end"] != row.first
+            || show["total"] != 1
+        {
+            return Err("番剧特别篇映射不完整或冲突");
+        }
+    } else if row.tmdb_id <= 0
+        || row.season < 0
         || row.first <= 0
         || row.first > row.total
         || rows.iter().any(|other| other.total != row.total)
@@ -130,11 +147,14 @@ async fn anime_guide(pool: &Db, show: &Value) -> Result<Option<AnimeGuide>, &'st
         // mapping is not a season length. Check each language independently.
         sql_query(db::projection::render(
             "SELECT CASE WHEN @{target:subject} AND t.kind=@{guide_kind} THEN coalesce(t.tmdb_id,0) ELSE 0 END tmdb_id,
-             coalesce(t.season,0) season, coalesce(t.episode,1) AS first,
-             CASE WHEN min(g.episode)=1 AND count(*)=count(DISTINCT g.episode)
+             coalesce(t.season,-1) season, coalesce(t.episode,1) AS first,
+             CASE WHEN t.season=0 THEN coalesce(t.episode,0)
+                  WHEN min(g.episode)=1 AND count(*)=count(DISTINCT g.episode)
                   AND max(g.episode)=count(*) THEN max(g.episode) ELSE 0 END total,
-             bool_and(g.air IS NOT NULL AND g.air <= (now() AT TIME ZONE 'Asia/Shanghai')::date) aired,
-             CASE WHEN a.expected=max(g.episode)-coalesce(t.episode,1)+1
+             CASE WHEN t.season=0 THEN coalesce(b.aired,false)
+                  ELSE bool_and(g.air IS NOT NULL AND g.air <= (now() AT TIME ZONE 'Asia/Shanghai')::date) END aired,
+             CASE WHEN t.season=0 AND a.expected=1 AND b.listed=1 AND b.first_number=1 THEN 1
+                  WHEN a.expected=max(g.episode)-coalesce(t.episode,1)+1
                        AND a.expected=b.listed AND a.expected=b.distinct_numbers
                        AND a.expected=b.last_number-b.first_number+1 AND b.aired
                   THEN b.first_number ELSE 0 END archive_first
@@ -148,7 +168,7 @@ async fn anime_guide(pool: &Db, show: &Value) -> Result<Option<AnimeGuide>, &'st
              ) b ON true
              LEFT JOIN mymedia.guide_episode g
                ON g.provider=@{guide} AND g.mapping=@{default_mapping} AND g.external_id=t.tmdb_id::text
-              AND g.season=t.season AND g.episode>0
+              AND g.season=t.season AND t.season>0 AND g.episode>0
              WHERE t.bangumi=$1 GROUP BY t.bangumi,t.position,g.language,a.expected,
                 b.listed,b.distinct_numbers,b.first_number,b.last_number,b.aired"))
             .bind::<Integer,_>(id)

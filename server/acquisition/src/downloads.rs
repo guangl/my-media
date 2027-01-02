@@ -390,8 +390,20 @@ impl Qb {
         save: &mut dyn FnMut(&mut Value) -> Result<()>,
         st: &mut Value,
         key: &str,
+        job: Value,
+        tasks: &[Value],
+    ) -> Result<()> {
+        self.submit_checked(save, st, key, job, tasks, |_| Ok(()))
+    }
+
+    pub(crate) fn submit_checked(
+        &self,
+        save: &mut dyn FnMut(&mut Value) -> Result<()>,
+        st: &mut Value,
+        key: &str,
         mut job: Value,
         tasks: &[Value],
+        reserve: impl FnOnce(&Value) -> Result<()>,
     ) -> Result<()> {
         let url = s(&job["url"]);
         let (hash, payload) = if let Some(hash) = magnet(url) {
@@ -502,6 +514,8 @@ impl Qb {
             };
             crate::quality::reserve_space(&delivery::root(kind)?, &st["_upgrades"], size)?;
         }
+        // Only a usable, distinct release may displace an ongoing transfer.
+        reserve(&job)?;
         if let Some(fields) = job.as_object_mut().and_then(|m| m.remove("_metadata")) {
             st["_metadata"][key] = fields;
         }
