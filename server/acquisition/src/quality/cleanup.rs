@@ -215,8 +215,9 @@ fn clear_xunlei(
             let stamp = fingerprint(path)?.ok_or(UNSAFE)?;
             let manifest = &xl["_xl"]["files"];
             // Xunlei may store a single selected file as "name/name".
-            // A rejected upgrade has no published copy. Require a completed
-            // transfer and an exact match to its sole manifest entry instead.
+            // A rejected upgrade has no published copy. Fingerprinting already
+            // rejects empty files. Require a completed transfer and an exact
+            // match to its sole manifest entry.
             let limit = if let Some(size) = manifest[source].as_u64() {
                 size
             } else if paths.len() == 1
@@ -232,7 +233,6 @@ fn clear_xunlei(
                         && receipt["empty"] == false
                         && task["state"] == "stoppedUP"
                         && source == name
-                        && num(&stamp[2]) > 0
                         && entries(required).next().is_none()
                 })
             {

@@ -45,6 +45,9 @@ provider_cases!(
 );
 provider_cases!(
     releases,
+    season_zero_requires_one_explicit_special_and_its_own_subject_feed,
+    special_keeps_subject_number_and_never_searches_the_main_series,
+    special_markers_do_not_bypass_other_episode_filters,
     requires_one_complete_identified_episode_or_movie,
     filters_ranges_specials_links_and_automatic_resolution,
     applies_group_version_soft_preferences_and_subtitle_weights,

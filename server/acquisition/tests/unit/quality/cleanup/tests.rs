@@ -108,20 +108,19 @@ fn cleans_only_exact_completed_single_file_wrappers_after_rejection() {
         let hash = "b".repeat(40);
         let url = format!("magnet:?xt=urn:btih:{hash}");
         let base = root.join(tag);
-        let name = "第 07 集.mkv";
-        let file = base.join(name).join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, "abc").unwrap();
         let job = json!({
             "tag":tag,"_expected":hash,"movieId":"k","kind":"anime",
             "url":url,"_selectFeature":{"kind":"anime"},
-            "_xl":{"digest":hash,"dest":"dir","id":"t","files":{(name):3}}
+            "_xl":{"digest":hash,"dest":"dir","id":"t"}
         });
         with_env(&[("XUNLEI_API_KEY", "test")], || {
             with_http(
                 move |req| match (req.method().as_str(), req.url().path()) {
                     ("GET", "/v1/tasks/t") => reply(json!({
                         "id":"t","destination_id":"dir","url":url,"status":"complete"
+                    })),
+                    ("GET", "/v1/tasks/paused") => reply(json!({
+                        "id":"paused","destination_id":"dir","url":url,"status":"paused"
                     })),
                     ("DELETE", "/v1/tasks/t") => {
                         assert_eq!(req.url().query(), Some("delete_files=true"));
@@ -131,11 +130,31 @@ fn cleans_only_exact_completed_single_file_wrappers_after_rejection() {
                 },
                 || {
                     for case in [
-                        "smaller", "larger", "partial", "empty", "extra", "multiple", "unbound",
+                        "smaller",
+                        "larger",
+                        "partial",
+                        "empty",
+                        "extra",
+                        "multiple",
+                        "unbound",
+                        "invalid_copy",
+                        "paused",
+                        "temporary",
+                        "zero_bytes",
                         "exact",
                     ] {
+                        let name = if case == "temporary" {
+                            "第 07 集.mkv.xltd"
+                        } else {
+                            "第 07 集.mkv"
+                        };
+                        let file = base.join(name).join(name);
+                        let content = if case == "zero_bytes" { "" } else { "abc" };
+                        fs::create_dir_all(file.parent().unwrap()).unwrap();
+                        fs::write(&file, content).unwrap();
                         let mut st = app.read();
                         st["_upgrades"]["k"] = job.clone();
+                        st["_upgrades"]["k"]["_xl"]["files"] = json!({(name):content.len()});
                         enqueue(&mut st, "k", case == "empty");
                         let entry = &mut st["_quality"]["cleanup"][tag];
                         let extra = base.join("other");
@@ -146,6 +165,8 @@ fn cleans_only_exact_completed_single_file_wrappers_after_rejection() {
                             "extra" => fs::write(&extra, "xyz").unwrap(),
                             "multiple" => entry["transfer"]["_xl"]["files"]["b"] = json!(5),
                             "unbound" => entry["copy"] = json!([]),
+                            "invalid_copy" => entry["copy"] = json!({}),
+                            "paused" => entry["transfer"]["_xl"]["id"] = json!("paused"),
                             _ => {}
                         }
                         let result = clear_xunlei(&app, &mut st, tag, &base, &mut json!({}));
@@ -158,8 +179,15 @@ fn cleans_only_exact_completed_single_file_wrappers_after_rejection() {
                                 Ok(true)
                             );
                         } else {
-                            assert_eq!(result, Err(UNSAFE), "{case}");
+                            let error = if case == "zero_bytes" {
+                                "文件已变动或路径无效"
+                            } else {
+                                UNSAFE
+                            };
+                            assert_eq!(result, Err(error), "{case}");
                             assert!(st["_quality"]["cleanup"][tag]["requested"].is_null());
+                            assert_eq!(fs::read(&file).unwrap(), content.as_bytes());
+                            fs::remove_file(&file).unwrap();
                         }
                         if case == "extra" {
                             fs::remove_file(extra).unwrap();

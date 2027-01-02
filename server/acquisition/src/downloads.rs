@@ -393,7 +393,7 @@ impl Qb {
         job: Value,
         tasks: &[Value],
     ) -> Result<()> {
-        self.submit_checked(save, st, key, job, tasks, |_| Ok(()))
+        self.submit_checked(save, st, key, job, tasks, &|_| Ok(()))
     }
 
     pub(crate) fn submit_checked(
@@ -403,7 +403,7 @@ impl Qb {
         key: &str,
         mut job: Value,
         tasks: &[Value],
-        reserve: impl FnOnce(&Value) -> Result<()>,
+        reserve: &dyn Fn(&Value) -> Result<()>,
     ) -> Result<()> {
         let url = s(&job["url"]);
         let (hash, payload) = if let Some(hash) = magnet(url) {

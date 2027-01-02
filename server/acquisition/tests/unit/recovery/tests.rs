@@ -827,7 +827,13 @@ fn restores_the_bound_xunlei_task_and_cancels_a_standby_before_manual_control() 
 #[test]
 fn load_limited_submissions_reuse_finished_slots_without_replaying_unknown_adds() {
     with_env(&[("DOWNLOAD_CONCURRENCY", "2")], || {
-        let mut st = json!({"jobs":{"first":{"at":now(),"state":"完成"},"second":{"at":now(),"state":"提交中"}}});
+        let mut st = json!({
+            "shows":{"s":{"kind":"anime"}},
+            "jobs":{
+                "first":{"key":"s","at":now(),"state":"完成"},
+                "second":{"key":"s","at":now(),"state":"提交中"}
+            }
+        });
         assert!(super::slots(&st, &[], true));
         let mut tagged = old("queuedDL");
         tagged["tags"] = json!("second");
@@ -835,8 +841,10 @@ fn load_limited_submissions_reuse_finished_slots_without_replaying_unknown_adds(
         assert!(!super::slots(&st, &[old("queuedDL")], true));
         st["jobs"]["second"]["_manual"] = json!(true);
         assert!(super::slots(&st, &[old("downloading")], true));
+        assert_eq!(super::quality_budget(&st), usize::MAX);
         st["jobs"]["second"]["_manual"] = json!(false);
         assert!(!super::slots(&st, &[old("downloading")], true));
+        assert_eq!(super::quality_budget(&st), 1);
         st["jobs"]["first"]["state"] = json!("等待下载器确认");
         assert!(!super::slots(&st, &[], true));
         assert!(super::slots(&st, &[], false));

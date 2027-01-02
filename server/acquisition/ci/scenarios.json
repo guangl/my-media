@@ -1,5 +1,18 @@
 {
   "service": [
+    "anime::tests::single_special_uses_one_subject_episode_without_expanding_the_archive_range",
+    "delivery::tests::single_special_verifies_the_file_and_counts_only_its_own_slot",
+    "quality::cleanup::tests::cleans_only_exact_completed_single_file_wrappers_after_rejection",
+    "quality::tests::anime_priority_rechecks_ownership_before_and_after_pausing",
+    "quality::tests::anime_priority_refuses_duplicates_and_inactive_schedulers_before_pausing",
+    "quality::tests::anime_priority_rejects_external_paused_ambiguous_and_over_budget_transfers",
+    "quality::tests::anime_priority_resumes_the_exact_receipt_when_the_episode_is_delivered",
+    "scheduler::tests::auxiliary_outages_preserve_primary_results_and_clear_after_recovery",
+    "scheduler::tests::full_download_queue_defers_movies_upgrades_and_offline_anime",
+    "scheduler::tests::missing_anime_yields_only_the_slowest_verified_upgrade_after_validation",
+    "scheduler::tests::special_requires_a_guide_and_keeps_its_archive_number_when_paused",
+    "scheduler::tests::unconfirmed_yield_defers_anime_without_adding_or_forgetting_the_receipt",
+    "snapshot::episodes::tests::one_special_has_no_phantom_first_episode",
     "discovery::tests::blank_anime_search_supplies_the_calendar_only_for_anime",
     "downloads::tests::task_retry_after_pause_reuses_the_owned_download",
     "scheduler::tests::completed_archive_is_verified_before_the_only_receipt_is_written",
@@ -448,6 +461,10 @@
     "runtime"
   ],
   "providers": [
+    "releases::tests::mikan_counts_only_distinct_valid_candidates",
+    "releases::tests::season_zero_requires_one_explicit_special_and_its_own_subject_feed",
+    "releases::tests::special_keeps_subject_number_and_never_searches_the_main_series",
+    "releases::tests::special_markers_do_not_bypass_other_episode_filters",
     "manifest::tests::rejects_unbounded_or_unrelated_episode_ranges",
     "catalog::tests::only_an_exact_unambiguous_original_can_create_a_subscription",
     "anime::tests::calendar_uses_current_response_without_reusing_previous_requests",

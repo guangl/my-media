@@ -1176,7 +1176,7 @@ impl Acquisition {
                     k,
                     row,
                     tasks,
-                    |job| quality::make_room(self, qb, job),
+                    &|job| quality::make_room(self, qb, job),
                 )
             } else {
                 Err(quality::WAIT_FOR_SLOT)

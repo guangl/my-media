@@ -69,13 +69,23 @@ fn single_special_uses_one_subject_episode_without_expanding_the_archive_range()
     assert_eq!(info["aired"], json!([1]));
     assert_eq!(super::episode_offset(&v), 34);
     assert!(metadata(&mut v, &mut info).is_err());
-    assert!(
-        super::metadata(&mut v, &mut info, &|_| Ok(Some(AnimeGuide {
+    for conflict in [
+        AnimeGuide {
             first: 1,
+            total: 1,
             ..guide
-        })))
-        .is_err()
-    );
+        },
+        AnimeGuide { total: 36, ..guide },
+        AnimeGuide {
+            archive_first: 2,
+            ..guide
+        },
+    ] {
+        assert_eq!(
+            super::metadata(&mut v, &mut info, &|_| Ok(Some(conflict))),
+            Err("番剧特别篇映射冲突")
+        );
+    }
     assert!(
         super::metadata(&mut v, &mut info, &|_| Ok(Some(AnimeGuide {
             aired: false,
@@ -92,6 +102,12 @@ fn single_special_uses_one_subject_episode_without_expanding_the_archive_range()
     ] {
         let row = json!({"title":title,"ep":ep,"index":0});
         assert_eq!(super::release_number(&v, &row), n);
+    }
+    for row in [
+        json!({"title":"Show S00E35","ep":1,"index":1}),
+        json!({"title":"Show S00E35","ep":1,"index":0,"episodeRange":"1-2"}),
+    ] {
+        assert_eq!(super::release_number(&v, &row), 0);
     }
 }
 

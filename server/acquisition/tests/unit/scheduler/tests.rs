@@ -762,6 +762,69 @@ fn confirmed_inventory_recovers_from_an_earlier_feed_outage() {
 }
 
 #[test]
+fn special_requires_a_guide_and_keeps_its_archive_number_when_paused() {
+    mounted(|app, base| {
+        let mut show = anime();
+        merge(
+            &mut show,
+            json!({"season":0,"start":35,"end":35,"total":1,"bgm":42,
+                "automatic":true,"feeds":[{"url":feed(42),"offset":0}]}),
+        );
+        let mut st = app.read();
+        st["live"] = json!(true);
+        st["shows"]["s"] = show;
+        app.commit(&st).unwrap();
+        app.discover_due(|_| panic!("missing special mapping"))
+            .unwrap();
+        let mut st = app.read();
+        assert_eq!(st["status"]["s"]["errors"][0], "缺少番剧特别篇映射");
+        st["status"]["s"]["retryAt"] = json!(now());
+        app.commit(&st).unwrap();
+        let mut offers = Vec::new();
+        with_http(
+            |req| {
+                assert_eq!(req.url().as_str(), feed(42));
+                raw(format!(
+                    "<rss><channel><item><title>Show SP 1080p</title><bgmId>42</bgmId>
+                     <episode>1</episode><link>magnet:?xt=urn:btih:{HASH}</link></item></channel></rss>"
+                ))
+            },
+            || {
+                app.discover_with_guide(
+                    |_| {
+                        Ok(Some(AnimeGuide {
+                            first: 35,
+                            total: 35,
+                            aired: true,
+                            archive_first: 1,
+                        }))
+                    },
+                    |offer| {
+                        offers.push(offer);
+                        Ok(())
+                    },
+                )
+                .unwrap()
+            },
+        );
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].picks[&35]["ep"], 35);
+        assert_eq!(offers[0].status["gaps"], json!([35]));
+        let mut st = app.read();
+        st["shows"]["s"]["enabled"] = json!(false);
+        app.commit(&st).unwrap();
+        let folder = base.join("LIBRARY/Show/Season 00");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Show S00E35.mkv"), b"video").unwrap();
+        app.discover_due(|_| panic!("paused")).unwrap();
+        let info = &app.read()["status"]["s"];
+        assert_eq!(info["have"], json!([35]));
+        assert_eq!(info["gaps"], json!([]));
+        assert_eq!(info["finished"], true);
+    })
+}
+
+#[test]
 fn local_recheck_never_overwrites_a_concurrent_edit() {
     mounted(|app, base| {
         local_episode(base, 2);
@@ -1910,6 +1973,51 @@ fn missing_anime_yields_only_the_slowest_verified_upgrade_after_validation() {
         assert_eq!(crate::recovery::quality_budget(&saved), 0);
         assert_eq!(saved["_quality"]["manual"]["movie-5"], "Requested upgrade");
         assert!(saved["_upgrades"]["movie-5"]["_parks"].is_null());
+    });
+}
+
+#[test]
+fn full_download_queue_defers_movies_upgrades_and_offline_anime() {
+    mounted(|app, _| {
+        with_env(&[("DOWNLOAD_CONCURRENCY", "1")], || {
+            let qb = Qb::connect(1).unwrap();
+            let tag = format!("upgrade-{}", "a".repeat(32));
+            let tasks = [local_task(&tag, HASH, "downloading")];
+            for reason in ["movie", "upgrade", "offline"] {
+                let mut st = initial(&app);
+                st["jobs"] = json!({});
+                st["status"]["s"] = json!({});
+                st["_upgrades"]["m"] = json!({"movieId":"m","tag":tag,"_expected":HASH});
+                let mut row = json!({"n":1,"url":format!("magnet:?xt=urn:btih:{SECOND}")});
+                match reason {
+                    "movie" => st["shows"]["s"] = movie(),
+                    "upgrade" => row["movieId"] = json!("another"),
+                    _ => st["jobs"]["xl"] = json!({"key":"other","_xl":{},"at":now()}),
+                }
+                app.commit(&st).unwrap();
+                let show = st["shows"]["s"].clone();
+                let picks = BTreeMap::from([(1, row)]);
+                with_http(
+                    |_| panic!("no upgrade should be paused"),
+                    || {
+                        if reason == "offline" {
+                            app.submit_picks(&Qb::disconnected(), &mut st, "s", &show, picks, &[])
+                        } else {
+                            app.submit_picks(&qb, &mut st, "s", &show, picks, &tasks)
+                        }
+                    },
+                )
+                .unwrap();
+                let saved = app.read();
+                assert!(saved["status"]["s"]["retryAt"].is_number(), "{reason}");
+                assert!(saved["status"]["s"]["errors"].is_null(), "{reason}");
+                assert_eq!(saved["_upgrades"]["m"]["_resuming"], Value::Null);
+                assert_eq!(
+                    saved["jobs"].as_object().unwrap().len(),
+                    usize::from(reason == "offline")
+                );
+            }
+        })
     });
 }
 
